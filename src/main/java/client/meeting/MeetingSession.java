@@ -98,6 +98,11 @@ public final class MeetingSession implements AutoCloseable {
     private volatile boolean leavingRoom;
     private volatile long mediaRevision = -1;
     private volatile String mediaRevisionRoom;
+    private final RoomInteraction interaction = new RoomInteraction();
+
+    public RoomInteraction interaction() {
+        return interaction;
+    }
 
     public CompletableFuture<JsonObject> videoRequest(
             String type, JsonObject body, String requestId) {
@@ -476,9 +481,46 @@ public final class MeetingSession implements AutoCloseable {
 
     private void clearChat() {
         chatDraft = "";
+        interaction.reset();
         for (ChatListener listener : chatListeners) {
             listener.onChatCleared();
         }
+    }
+
+    public CompletableFuture<JsonObject> interact(String type, JsonObject body) {
+        var transport = client;
+        var expected = snapshot;
+        if (closed.get() || recovery != null || transport == null || expected == null)
+            return CompletableFuture.failedFuture(new SignalException("CONNECTION_STATE"));
+        return transport.request(type, expected.roomId(), body).thenApply(SignalMessage::body);
+    }
+
+    public CompletableFuture<Void> setHand(boolean raised) {
+        var body = new JsonObject();
+        body.addProperty("raised", raised);
+        return interact("HAND_SET", body).thenApply(r -> (Void) null);
+    }
+
+    public void react(String kind) {
+        var body = new JsonObject();
+        body.addProperty("kind", kind);
+        interact("REACTION_SEND", body).exceptionally(e -> null);
+    }
+
+    private void syncInteraction() {
+        interaction.beginSync();
+        syncPage(0).exceptionally(e -> null);
+    }
+
+    private CompletableFuture<Void> syncPage(int after) {
+        var body = new JsonObject();
+        body.addProperty("after", after);
+        return interact("INTERACTION_SYNC", body).thenCompose(r -> {
+            interaction.applySnapshot(r);
+            return r.get("done").getAsBoolean()
+                    ? CompletableFuture.<Void>completedFuture(null)
+                    : syncPage(r.get("next").getAsInt());
+        });
     }
 
     public MeetingSession(
@@ -686,6 +728,7 @@ public final class MeetingSession implements AutoCloseable {
         admissionPending = false;
         roomTerminated.set(false);
         watchMediaSources();
+        syncInteraction();
         publish(State.CONNECTED, "Thành viên đã đồng bộ; âm thanh và hình ảnh chưa kết nối.");
         return snapshot;
     }
@@ -1195,6 +1238,7 @@ public final class MeetingSession implements AutoCloseable {
                                     recovery = null;
                                     if (video != null) video.controlConnected(true);
                                     watchMediaSources();
+                                    syncInteraction();
                                     publish(
                                             State.CONNECTED,
                                             "Đã kết nối lại. Bạn có thể bật lại camera và mic.");
@@ -1394,6 +1438,12 @@ public final class MeetingSession implements AutoCloseable {
                         chatMsg,
                         b.has("clientMessageId") ? b.get("clientMessageId").getAsString() : null);
             }
+            return;
+        }
+        if (message.type().startsWith("HAND_")
+                || message.type().startsWith("REACTION")
+                || message.type().startsWith("WB_")) {
+            interaction.onEvent(message.type(), message.body());
             return;
         }
         if (recovery != null) return;
