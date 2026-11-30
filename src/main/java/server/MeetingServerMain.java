@@ -203,6 +203,7 @@ public final class MeetingServerMain {
             System.err.println(
                     "MMR_MEETING_STARTUP_FAILED: check reviewed schema, server configuration"
                             + " and ports.");
+            failure.printStackTrace(System.err);
             throw new IllegalStateException("MEETING_STARTUP_FAILED");
         } finally {
             server.database.DatabaseConnection.close();

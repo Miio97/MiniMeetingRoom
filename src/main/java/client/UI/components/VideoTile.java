@@ -207,6 +207,20 @@ public final class VideoTile extends StackPane {
         pinButton.setOnAction(e -> action.run());
     }
 
+    private Label handBadge;
+
+    public void handRaised(boolean raised) {
+        if (handBadge == null) {
+            if (!raised) return;
+            handBadge = Ui.label("✋", "tile-tag");
+            handBadge.getStyleClass().add("hand-badge");
+            StackPane.setAlignment(handBadge, Pos.TOP_LEFT);
+            StackPane.setMargin(handBadge, new Insets(10));
+            getChildren().add(handBadge);
+        }
+        handBadge.setVisible(raised);
+    }
+
     public void dispose() {
         pulse.stop();
         if (realVideo != null) {

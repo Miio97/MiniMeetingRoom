@@ -1,0 +1,62 @@
+param(
+    [string]$JavaHome = 'C:/Program Files/Java/jdk-22',
+    [switch]$Offline
+)
+. (Join-Path $PSScriptRoot 'common.ps1')
+$taskJpackage = Join-Path $JavaHome 'bin/jpackage.exe'
+if (-not (Test-Path -LiteralPath $taskJpackage)) {
+    throw 'JavaHome must point to a full JDK with jpackage.'
+}
+
+# Reuse the portable build and its explicit public-certificate allowlist.
+$taskPortableOutput = $null
+& (Join-Path $PSScriptRoot 'package-portable.ps1') -JavaHome $JavaHome -Roles Client -Offline:$Offline |
+    ForEach-Object {
+        if ("$_" -match '^PORTABLE_OUTPUT=(.+)$') { $taskPortableOutput = $Matches[1] }
+        $_ | Out-Host
+    }
+if (-not $taskPortableOutput) { throw 'Portable build did not produce an output directory.' }
+$taskPortable = Join-Path $taskPortableOutput 'MiniMeetingRoom-Client-Windows-x64'
+$taskInput = Join-Path $taskPortableOutput 'exe-input'
+$taskDestination = Join-Path $taskPortableOutput 'exe'
+New-Item -ItemType Directory -Path $taskInput | Out-Null
+Copy-Item -LiteralPath (Join-Path $taskPortable 'app/MiniMeetingRoom.jar') -Destination $taskInput
+Get-ChildItem -LiteralPath (Join-Path $taskPortable 'lib') -Filter '*.jar' |
+    ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $taskInput }
+Copy-Item -LiteralPath (Join-Path $taskPortable 'javafx') -Destination (Join-Path $taskInput 'javafx') -Recurse
+
+# jpackage expands $APPDIR at launch, so Java NIO paths also work when a
+# shortcut or another application starts the EXE with a different working directory.
+$taskArguments = @(
+    '--type', 'app-image', '--name', 'MiniMeetingRoom',
+    '--app-version', '1.0.0', '--vendor', 'MiniMeetingRoom',
+    '--description', 'Mini Meeting Room Windows client',
+    '--input', $taskInput, '--dest', $taskDestination,
+    '--main-jar', 'MiniMeetingRoom.jar', '--main-class', 'client.Main',
+    '--runtime-image', (Join-Path $taskPortable 'runtime'),
+    '--java-options', '--module-path=$APPDIR/javafx',
+    '--java-options', '--add-modules=javafx.controls',
+    '--java-options', '-Duser.dir=$APPDIR/..'
+)
+& $taskJpackage @taskArguments
+if ($LASTEXITCODE -ne 0) { throw 'EXE packaging failed.' }
+$taskImage = Join-Path $taskDestination 'MiniMeetingRoom'
+Copy-Item -LiteralPath (Join-Path $taskPortable 'config') -Destination (Join-Path $taskImage 'config') -Recurse
+$taskReadme = @'
+MINIMEETINGROOM - CLIENT WINDOWS x64
+Giai nen TOAN BO ZIP vao thu muc co quyen ghi, sau do mo MiniMeetingRoom.exe.
+Khong can cai Java, Maven hoac NetBeans. Khong chay truc tiep trong ZIP.
+Giu nguyen app, runtime va config ben canh MiniMeetingRoom.exe.
+May server phai dang chay va may nay phai co ket noi mang toi server.
+Neu server dung Radmin VPN, hay ket noi cung mang Radmin voi server.
+Dia chi server nam trong config/auth-client.properties.
+Khi doi server, can cap nhat host va chung chi cong khai phu hop.
+Khong tat kiem tra TLS. Khong chep cau hinh rieng/keystore cua server vao goi client.
+Du lieu dang nhap va quyen thiet bi duoc luu rieng theo tai khoan Windows.
+'@
+[IO.File]::WriteAllText((Join-Path $taskImage 'HUONG-DAN.txt'), $taskReadme, [Text.UTF8Encoding]::new($false))
+$taskZip = Join-Path $taskPortableOutput 'MiniMeetingRoom-Client-EXE-Windows-x64.zip'
+Compress-Archive -LiteralPath $taskImage -DestinationPath $taskZip -CompressionLevel Optimal
+Get-FileHash -LiteralPath $taskZip -Algorithm SHA256 | Format-List
+Write-Output "CLIENT_EXE=$taskImage/MiniMeetingRoom.exe"
+Write-Output "CLIENT_EXE_ZIP=$taskZip"

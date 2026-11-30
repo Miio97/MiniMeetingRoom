@@ -48,6 +48,14 @@ public final class ControlBar extends HBox {
         return b;
     }
 
+    public IconButton addExtra(String icon, String text, Runnable action) {
+        int index = getChildren().size();
+        IconButton button = add(icon, text, action);
+        javafx.scene.Node item = getChildren().remove(index);
+        getChildren().add(Math.max(0, index - 1), item);
+        return button;
+    }
+
     public void mic(boolean on) {
         mic.setIcon(on ? "mic" : "mic-off");
         mic.active(on);

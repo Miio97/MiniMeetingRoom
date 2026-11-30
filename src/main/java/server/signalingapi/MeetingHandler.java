@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 
 import common.meeting.CreateRoomParams;
+import common.meeting.RoomRole;
 import common.signaling.SignalException;
 import common.signaling.SignalMessage;
 
@@ -40,6 +41,12 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
     private final ConcurrentHashMap<String, ChatRateLimiter> chatLimits = new ConcurrentHashMap<>();
     private final RoomChatStore chat = new RoomChatStore();
     private final Runnable removeChatListener;
+    private static final java.util.Set<String> INTERACTIONS = java.util.Set.of(
+            "HAND_SET", "HAND_LOWER", "REACTION_SEND", "WB_STROKE", "WB_UNDO", "WB_CLEAR", "INTERACTION_SYNC");
+    private final RoomInteractionStore interactions = new RoomInteractionStore();
+    private final ConcurrentHashMap<String, Long> lastReaction = new ConcurrentHashMap<>();
+    private final Runnable removeInteractionListener;
+    private volatile SignalingServer signaling;
 
     @FunctionalInterface
     public interface ChatDispatcher {
@@ -84,6 +91,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
         this.dispatcher = dispatcher;
         this.catalog = new server.meeting.RoomCatalog(this.connections);
         this.removeChatListener = rooms.onLiveRoomClosed(chat::removeRoom);
+        this.removeInteractionListener = rooms.onLiveRoomClosed(interactions::removeRoom);
     }
 
     public void setDispatcher(ChatDispatcher dispatcher) {
@@ -91,6 +99,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
     }
 
     public void bindSignaling(SignalingServer signaling) {
+        this.signaling = signaling;
         catalog.bind(signaling);
         this.dispatcher =
                 (connId, rId, body) -> signaling.event(connId, "CHAT_MESSAGE", rId, null, body);
@@ -358,6 +367,8 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
     @Override
     public java.util.concurrent.CompletionStage<SignalMessage> handleAsync(
             SignalingServer.Connection connection, SignalMessage request) throws Exception {
+        if (INTERACTIONS.contains(request.type()))
+            return CompletableFuture.completedFuture(interact(connection, request));
         if (!java.util.Set.of("CHAT_SEND", "CHAT_HISTORY", "CHAT_STATUS").contains(request.type()))
             return SignalingServer.Handler.super.handleAsync(connection, request);
         // Membership, chat mutation and enqueue are fenced against leave/kick/close, entirely in
@@ -486,6 +497,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
         catalog.unsubscribe(connection.id());
         catalog.invalidate();
         chatLimits.remove(connection.id());
+        lastReaction.remove(connection.id());
         if (video != null) video.revoke(connection.id());
         if (java.util.Set.of("MAT_KET_NOI", "REQUEST_TIMEOUT").contains(reason))
             rooms.suspend(connection.id());
@@ -505,7 +517,82 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
         catalog.close();
         chat.close();
         removeChatListener.run();
+        removeInteractionListener.run();
         chatLimits.clear();
+    }
+
+    private void push(String roomId, String exceptConnection, String type, JsonObject body) {
+        var s = signaling;
+        if (s == null) return;
+        for (String target : rooms.roomConnections(roomId))
+            if (!target.equals(exceptConnection)) s.event(target, type, roomId, null, body);
+    }
+
+    private JsonObject handsBody(SignalingServer.Connection c, String roomId) throws Exception {
+        var live = rooms.getRoom(c.id(), roomId).participants().stream()
+                .map(common.meeting.ParticipantView::participantId).toList();
+        var b = new JsonObject();
+        b.add("raised", interactions.hands(roomId, live));
+        return b;
+    }
+
+    private SignalMessage interact(SignalingServer.Connection connection, SignalMessage request) throws Exception {
+        String roomId = request.roomId();
+        return rooms.withChatMember(connection.id(), roomId, () -> {
+            connection.principal(); // phiên còn hợp lệ
+            var auth = rooms.assertMember(connection.id(), roomId);
+            String me = auth.participantId();
+            boolean host = auth.role() == RoomRole.HOST;
+            JsonObject body = request.body(), out = new JsonObject();
+            try {
+                switch (request.type()) {
+                    case "HAND_SET" -> {
+                        interactions.hand(roomId, me, bool(body, "raised", false));
+                        push(roomId, null, "HAND_CHANGED", handsBody(connection, roomId));
+                    }
+                    case "HAND_LOWER" -> {
+                        if (!host) throw new SignalException("HOST_REQUIRED");
+                        interactions.hand(roomId, text(body, "targetParticipantId", 96), false);
+                        push(roomId, null, "HAND_CHANGED", handsBody(connection, roomId));
+                    }
+                    case "REACTION_SEND" -> {
+                        String kind = text(body, "kind", 16);
+                        if (!RoomInteractionStore.REACTIONS.contains(kind)) throw new SignalException("INVALID_REQUEST");
+                        long now = System.nanoTime();
+                        Long last = lastReaction.put(connection.id(), now);
+                        if (last != null && now - last < 500_000_000L) throw new SignalException("RATE_LIMIT");
+                        var e = new JsonObject();
+                        e.addProperty("participantId", me);
+                        e.addProperty("kind", kind);
+                        push(roomId, connection.id(), "REACTION", e);
+                    }
+                    case "WB_STROKE" -> push(roomId, connection.id(), "WB_STROKE",
+                            interactions.stroke(roomId, me, body));
+                    case "WB_UNDO" -> {
+                        String id = interactions.undo(roomId, me);
+                        out.addProperty("id", id == null ? "" : id);
+                        if (id != null) {
+                            var e = new JsonObject();
+                            e.addProperty("id", id);
+                            push(roomId, connection.id(), "WB_UNDONE", e);
+                        }
+                    }
+                    case "WB_CLEAR" -> {
+                        if (!host) throw new SignalException("HOST_REQUIRED");
+                        interactions.clear(roomId);
+                        push(roomId, connection.id(), "WB_CLEARED", new JsonObject());
+                    }
+                    case "INTERACTION_SYNC" -> {
+                        interactions.page(roomId, body.has("after") ? integer(body, "after") : 0, out);
+                        out.add("hands", handsBody(connection, roomId).get("raised"));
+                    }
+                    default -> throw new SignalException("UNKNOWN_OPERATION");
+                }
+            } catch (RuntimeException invalid) { // JSON sai kiểu
+                throw new SignalException("INVALID_REQUEST");
+            }
+            return connection.message("INTERACTION_REPLY", request.requestId(), roomId, null, out);
+        });
     }
 
     private static String text(JsonObject body, String field, int maximum) throws SignalException {

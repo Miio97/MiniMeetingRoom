@@ -116,7 +116,9 @@ public final class SignalingServer implements AutoCloseable {
                     "SCREEN_AUDIO_STATE",
                     "SCREEN_AUDIO_STOP");
     private static final java.util.Set<String> RAM_CHAT_ACTIONS =
-            java.util.Set.of("CHAT_SEND", "CHAT_HISTORY", "CHAT_STATUS");
+            java.util.Set.of("CHAT_SEND", "CHAT_HISTORY", "CHAT_STATUS",
+                    "HAND_SET", "HAND_LOWER", "REACTION_SEND",
+                    "WB_STROKE", "WB_UNDO", "WB_CLEAR", "INTERACTION_SYNC");
     private static final java.util.Set<String> DATABASE_GRACE_ACTIONS =
             java.util.Set.of(
                     "VIDEO_STATE",
