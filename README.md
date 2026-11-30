@@ -14,8 +14,7 @@ và `server.Main`.
 - Thống kê media tại client, chất lượng video AUTO tối đa 720p/30 FPS.
 - Phục hồi signaling tối đa hai phút; dọn nội dung phòng đóng trước khi mở lại.
 
-Mặc định 20 người/phòng, trần cấu hình 50. Đây là giới hạn chính sách,
-không phải cam kết 50 người cùng phát media trên mọi máy server.
+Mặc định 10 người/phòng. Tối đa 20 người/ phòng
 
 ## Chạy nhanh
 
@@ -43,24 +42,24 @@ src/main/java/server/   Auth, phòng, signaling, tệp và điều khiển SFU
 src/main/java/common/   DTO, giao thức và validation dùng chung
 src/main/resources/    CSS và helper âm thanh hệ thống Windows
 media/video/           Go/Pion SFU production
-config/                Mẫu cấu hình; file riêng trên máy được Git bỏ qua
-database/              Schema nền, migration, procedure và rollback
+config/                Cấu hình cục bộ, không được Git theo dõi
+database/              SQL cục bộ, không được Git theo dõi
 scripts/               Khởi tạo công cụ, build, chạy và đóng gói
-docs/                  Tài liệu chính thức
+docs/                  Tài liệu cục bộ, không được Git theo dõi
 ```
 
 Bộ test, probe, benchmark và nhật ký phát triển được lưu ngoài source bàn giao.
 Chúng không phải thành phần cần chạy ứng dụng. `.tools`, `target`, `logs` và
 `storage` là công cụ/dữ liệu cục bộ; không đưa chúng vào gói source công khai.
 
-## Tài liệu
+## Bảng đóng góp thành viên
 
-- [Kiến trúc và luồng hoạt động](docs/architecture.md)
-- [Cài đặt, NetBeans, local và Radmin](docs/running.md)
-- [Database và stored procedure](docs/database.md)
-- [Đóng gói client/server](docs/packaging.md)
-- [Hướng dẫn đọc source](docs/source-guide.md)
-- [Kiểm chứng và giới hạn bàn giao](docs/verification.md)
+Bảng được đối chiếu ngày **26/10/2026**
 
-Các script SQL phải được người quản trị xem xét và chạy thủ công. Server không
-tự áp dụng migration. Dọn source không đồng nghĩa xóa dữ liệu database/storage.
+| MSSV | Họ và Tên | Công việc đã thực hiện | Merge Requests |
+| --- | --- | --- | --- |
+| 2380600750 | Nguyễn Hiếu Học (`HieuHoc`) | Xây dựng giao diện client, kết nối database; SFU/signaling và video call realtime; chất lượng video; tối ưu chat, truy vấn, tạo/vào/thoát phòng, bật/tắt mic/camera; dọn source và tài liệu bàn giao. Minh chứng: [f548366](https://github.com/Miio97/MiniMeetingRoom/commit/f548366), [9d1e8a3](https://github.com/Miio97/MiniMeetingRoom/commit/9d1e8a3), [17aab3e](https://github.com/Miio97/MiniMeetingRoom/commit/17aab3e). | [#1](https://github.com/Miio97/MiniMeetingRoom/pull/1), [#6](https://github.com/Miio97/MiniMeetingRoom/pull/6), [#7](https://github.com/Miio97/MiniMeetingRoom/pull/7), [#15](https://github.com/Miio97/MiniMeetingRoom/pull/15), [#16](https://github.com/Miio97/MiniMeetingRoom/pull/16), [#20](https://github.com/Miio97/MiniMeetingRoom/pull/20), [#22](https://github.com/Miio97/MiniMeetingRoom/pull/22), [#24](https://github.com/Miio97/MiniMeetingRoom/pull/24), [#27](https://github.com/Miio97/MiniMeetingRoom/pull/27), [#29](https://github.com/Miio97/MiniMeetingRoom/pull/29), [#32](https://github.com/Miio97/MiniMeetingRoom/pull/32) |
+| 2380601469 | Nguyễn Thị Trúc Ngọc (`nguyenngoc205917`) | Xây dựng và sửa truyền tệp; giao diện cài đặt người dùng; tối ưu gửi tệp. Minh chứng: [e53f917](https://github.com/Miio97/MiniMeetingRoom/commit/e53f917), [5e75b0e](https://github.com/Miio97/MiniMeetingRoom/commit/5e75b0e), [58407bc](https://github.com/Miio97/MiniMeetingRoom/commit/58407bc).
+| 2380602267 | Lại Mỹ Toàn (`Miio97`) | Khởi tạo dự án Maven; bố cục PreJoin, theme và sidebar; chat realtime, thống kê mạng và giới hạn số người; sửa âm thanh phòng; lưu/khôi phục phiên đăng nhập theo thiết bị; chia sẻ âm thanh hệ thống; tích hợp các nhánh; dọn source và tài liệu bàn giao. Minh chứng: [151aaba](https://github.com/Miio97/MiniMeetingRoom/commit/151aaba), [1f9d03b](https://github.com/Miio97/MiniMeetingRoom/commit/1f9d03b), [45bab98](https://github.com/Miio97/MiniMeetingRoom/commit/45bab98). | [#3](https://github.com/Miio97/MiniMeetingRoom/pull/3), [#11](https://github.com/Miio97/MiniMeetingRoom/pull/11), [#13](https://github.com/Miio97/MiniMeetingRoom/pull/13), [#14](https://github.com/Miio97/MiniMeetingRoom/pull/14), [#19](https://github.com/Miio97/MiniMeetingRoom/pull/19), [#21](https://github.com/Miio97/MiniMeetingRoom/pull/21), [#23](https://github.com/Miio97/MiniMeetingRoom/pull/23), [#26](https://github.com/Miio97/MiniMeetingRoom/pull/26), [#28](https://github.com/Miio97/MiniMeetingRoom/pull/28), [#30](https://github.com/Miio97/MiniMeetingRoom/pull/30) |
+| 2380601083 | Trần Văn Khoa (`VanKhoa2005`) | Xây dựng đăng nhập/đăng ký, tạo phòng; sửa logic phòng; xác thực email qua Gmail/OTP. Minh chứng: [5a678d3](https://github.com/Miio97/MiniMeetingRoom/commit/5a678d3), [7c4ee89](https://github.com/Miio97/MiniMeetingRoom/commit/7c4ee89), [4e27beb](https://github.com/Miio97/MiniMeetingRoom/commit/4e27beb), [c1890e1](https://github.com/Miio97/MiniMeetingRoom/commit/c1890e1). | [#4](https://github.com/Miio97/MiniMeetingRoom/pull/4), [#10](https://github.com/Miio97/MiniMeetingRoom/pull/10), [#18](https://github.com/Miio97/MiniMeetingRoom/pull/18), [#25](https://github.com/Miio97/MiniMeetingRoom/pull/25) |
+| 2380600544 | Phạm Quý Gia Đức (tên nhóm cung cấp: `pduc2905`) | Quản lý phòng, chat realtime, theo dõi/thống kê mạng; tích hợp phòng, chat, video và truyền tệp trên nhánh `Duc`. Minh chứng: [94ac1a4](https://github.com/Miio97/MiniMeetingRoom/commit/94ac1a4), [85fff88](https://github.com/Miio97/MiniMeetingRoom/commit/85fff88), [33a7df0](https://github.com/Miio97/MiniMeetingRoom/commit/33a7df0). | [#9](https://github.com/Miio97/MiniMeetingRoom/pull/9) |
