@@ -753,6 +753,7 @@ public final class SceneManager {
                         "Phòng đã được mở. Hãy làm mới danh sách và tham gia phòng.";
                 case "ROOM_NOT_STARTED" -> "Chủ phòng chưa vào phòng. Vui lòng thử lại sau.";
                 case "HOST_REQUIRED" -> "Chỉ chủ phòng mới được thực hiện thao tác này.";
+                case "WB_FORBIDDEN" -> "Bạn không có quyền chỉnh sửa bảng trắng.";
                 case "HISTORY_UNAVAILABLE" ->
                         "Máy chủ đang lưu trạng thái phòng. Vui lòng thử lại sau.";
                 case "ROOM_CLEANING" -> "Đang dọn dữ liệu phòng. Có thể mở lại ngay khi hoàn tất.";
@@ -1343,6 +1344,13 @@ public final class SceneManager {
     public void settings() {
         if (hasSession()) {
             SettingsScreen view = new SettingsScreen(this, false);
+            show(view, 1100, 700, true, view::dispose);
+        }
+    }
+
+    public void docs() {
+        if (hasSession()) {
+            DocsScreen view = new DocsScreen(this);
             show(view, 1100, 700, true, view::dispose);
         }
     }

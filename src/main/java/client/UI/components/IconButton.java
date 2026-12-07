@@ -46,10 +46,17 @@ public class IconButton extends Button {
                     Map.entry("copy", "M8 8h13v13H8z M16 4V2H2v14h2"),
                     Map.entry("send", "M2 3l20 9-20 9 4-9z M6 12h16"),
                     Map.entry("file", "M5 2h9l5 5v15H5z M14 2v6h5 M8 13h8 M8 17h8"),
+                    Map.entry(
+                            "volume",
+                            "M11 5L6 9H2v6h4l5 4z M15.5 8.5a5 5 0 0 1 0 7 M18.5 6a8.5 8.5 0 0 1 0"
+                                    + " 12"),
                     Map.entry("close", "M5 5l14 14 M19 5L5 19"),
                     Map.entry("plus", "M12 3v18 M3 12h18"),
                     Map.entry("arrow", "M5 12h14 M13 6l6 6-6 6"),
                     Map.entry("chevron-left", "M15 6l-6 6 6 6"),
+                    Map.entry("chevron-up", "M6 15l6-6 6 6"),
+                    Map.entry("chevron-down", "M6 9l6 6 6-6"),
+                    Map.entry("more", "M12 4h.01 M12 12h.01 M12 20h.01"),
                     Map.entry("chevron-right", "M9 6l6 6-6 6"),
                     Map.entry("check", "M4 12l5 5L20 6"),
                     Map.entry(

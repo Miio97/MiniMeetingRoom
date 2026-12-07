@@ -1,0 +1,68 @@
+/* Sharing surfaces follow the supplied dark popup palette, independently of the meeting theme. */
+.share-root, .share-source-dialog {
+    -bg-main: #0F1117; -bg-surface: #181B23; -bg-elevated: #21252F; -border: #2C313D;
+    -primary: #6C5CE7; -primary-hover: #7D6FF0; -accent: #00C2A8;
+    -text-main: #F3F4F6; -text-muted: #9AA0AE; -text-selected: #C5BAFF;
+    -bg-hover: #303543; -bg-selected: #342D55; -success: #2ECC71; -danger: #FF5D5D;
+    -fx-font-family: "Segoe UI"; -fx-font-size: 13px; -fx-background-color: transparent;
+}
+.share-shell { -fx-padding: 10; -fx-spacing: 8; -fx-alignment: top-center; -fx-background-color: transparent; }
+.share-bar, .share-draw-bar {
+    -fx-padding: 8 12; -fx-background-color: rgba(33,37,47,.98); -fx-background-radius: 22;
+    -fx-border-radius: 22; -fx-border-color: #2C313D;
+    -fx-effect: dropshadow(gaussian, rgba(0,0,0,.35), 16, 0, 0, 4);
+}
+.share-draw-bar { -fx-background-radius: 16; -fx-border-radius: 16; }
+.share-root .label { -fx-text-fill: #F3F4F6; }
+.share-button, .share-source-dialog .button {
+    -fx-background-color: #21252F; -fx-text-fill: #F3F4F6; -fx-border-color: #2C313D;
+    -fx-background-radius: 10; -fx-border-radius: 10; -fx-padding: 6 12;
+    -fx-min-height: 36; -fx-font-size: 13px; -fx-font-weight: bold; -fx-cursor: hand;
+}
+.share-button:hover { -fx-background-color: #303543; }
+.share-button:selected { -fx-background-color: #342D55; -fx-text-fill: #C5BAFF; -fx-border-color: #6C5CE7; }
+.share-button:disabled { -fx-opacity: .45; }
+.share-icon { -fx-fill: transparent; -fx-stroke: #9AA0AE; -fx-stroke-width: 1.8; -fx-stroke-line-cap: round; -fx-stroke-line-join: round; }
+.share-source-button { -fx-background-color: #181B23; }
+.share-source-button .share-icon, .share-button:selected .share-icon { -fx-stroke: #C5BAFF; }
+.share-audio:selected { -fx-background-color: #173B2C; -fx-text-fill: #2ECC71; -fx-border-color: #24573F; }
+.share-audio:selected .share-icon { -fx-stroke: #2ECC71; }
+.share-draw .share-icon { -fx-stroke: #00C2A8; }
+.share-stop { -fx-background-color: #C34753; -fx-text-fill: white; }
+.share-stop:hover { -fx-background-color: #E5484D; }
+.share-stop .share-icon { -fx-stroke: white; }
+.share-divider { -fx-min-width: 1; -fx-pref-width: 1; -fx-max-width: 1; -fx-min-height: 20; -fx-pref-height: 20; -fx-max-height: 20; -fx-background-color: #2C313D; }
+.share-grip { -fx-text-fill: #9AA0AE !important; -fx-font-size: 17px; -fx-padding: 0 2; }
+.share-source-number { -fx-background-color: #342D55; -fx-background-radius: 6; -fx-text-fill: #C5BAFF !important; -fx-padding: 3 6; -fx-font-size: 11px; -fx-font-weight: bold; }
+.share-icon-only { -fx-padding: 6; -fx-min-width: 36; -fx-pref-width: 36; }
+.share-pen:selected { -fx-background-color: #6C5CE7; -fx-text-fill: white; }
+.share-pen:selected .share-icon { -fx-stroke: white; }
+.share-clear { -fx-text-fill: #FF5D5D; -fx-background-color: #181B23; }
+.share-clear .share-icon { -fx-stroke: #FF5D5D; }
+.share-swatch { -fx-min-width: 26; -fx-min-height: 26; -fx-pref-width: 26; -fx-pref-height: 26; -fx-padding: 2; -fx-background-radius: 20; -fx-border-radius: 20; -fx-border-color: transparent; -fx-background-color: transparent; }
+.share-swatch:selected { -fx-border-color: white; -fx-background-color: transparent; }
+.share-width { -fx-min-width: 28; -fx-pref-width: 28; -fx-min-height: 28; -fx-pref-height: 28; -fx-padding: 4; -fx-background-color: transparent; -fx-background-radius: 8; -fx-border-radius: 8; -fx-border-color: transparent; }
+.share-width:selected { -fx-background-color: #342D55; }
+.share-status { -fx-font-size: 11px; -fx-text-fill: #FFB020 !important; -fx-background-color: #181B23; -fx-background-radius: 8; -fx-padding: 5 10; }
+.share-menu { -fx-background-color: #21252F; -fx-background-radius: 12; -fx-border-color: #2C313D; -fx-border-radius: 12; -fx-padding: 6; }
+.share-menu .menu-item { -fx-padding: 8 12; -fx-background-radius: 8; }
+.share-menu .menu-item .label { -fx-text-fill: #F3F4F6; -fx-font-size: 13px; }
+.share-menu .menu-item:focused { -fx-background-color: #342D55; }
+.share-menu .share-danger .label { -fx-text-fill: #FF5D5D; }
+.share-source-menu { -fx-min-width: 320; -fx-max-width: 480; }
+.share-source-menu .radio-menu-item:selected .label { -fx-text-fill: #C5BAFF; }
+.share-source-menu .menu-item:disabled { -fx-opacity: .7; }
+.share-source-dialog { -fx-background-color: #181B23; -fx-background-radius: 16; -fx-border-radius: 16; -fx-border-color: #2C313D; -fx-padding: 24; }
+.share-source-dialog > .content { -fx-padding: 0; }
+.share-source-dialog .label { -fx-text-fill: #F3F4F6; }
+.share-source-dialog .share-muted { -fx-text-fill: #9AA0AE; -fx-font-size: 11px; }
+.share-source-dialog .share-dialog-title { -fx-font-size: 20px; -fx-font-weight: bold; }
+.share-source-dialog .button-bar { -fx-padding: 16 0 0; -fx-border-color: #2C313D transparent transparent transparent; }
+.share-source-dialog .button:default { -fx-background-color: #6C5CE7; -fx-border-color: #6C5CE7; }
+.share-source-tabs { -fx-background-color: #0F1117; -fx-padding: 4; -fx-background-radius: 12; -fx-border-color: #2C313D; -fx-border-radius: 12; }
+.share-source-tabs .toggle-button { -fx-background-color: transparent; -fx-border-color: transparent; -fx-padding: 6 12; -fx-text-fill: #9AA0AE; -fx-font-size: 12px; -fx-background-radius: 9; -fx-border-radius: 9; }
+.share-source-tabs .toggle-button:selected { -fx-background-color: #21252F; -fx-text-fill: #F3F4F6; }
+.share-source-dialog .combo-box { -fx-background-color: #21252F; -fx-border-color: #2C313D; -fx-padding: 5 8; }
+.share-source-dialog .combo-box .list-cell { -fx-text-fill: #F3F4F6; -fx-background-color: #21252F; }
+.share-preview { -fx-background-color: #0F1117; -fx-background-radius: 14; -fx-border-color: #2C313D; -fx-border-radius: 14; -fx-padding: 10; }
+.share-preview-tag { -fx-background-color: #342D55; -fx-text-fill: #C5BAFF !important; -fx-font-size: 11px; -fx-padding: 5 8; -fx-background-radius: 8; }

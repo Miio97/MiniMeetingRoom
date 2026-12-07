@@ -1,0 +1,48 @@
+.meeting-settings-dialog {
+    -fx-padding: 0; -fx-background-color: -bg-surface; -fx-background-radius: 16;
+    -fx-border-color: -border; -fx-border-radius: 16;
+    -fx-effect: dropshadow(gaussian, rgba(10,15,30,.18), 24, 0, 0, 8);
+}
+.meeting-settings-dialog .content { -fx-padding: 0; }
+.meeting-settings-dialog .settings-header {
+    -fx-padding: 20 24; -fx-border-color: transparent transparent -border transparent;
+}
+.meeting-settings-dialog .settings-title { -fx-font-size: 20; -fx-font-weight: bold; }
+.meeting-settings-dialog .settings-subtitle { -fx-font-size: 12; -fx-text-fill: -text-muted; }
+.meeting-settings-dialog .settings-section-title { -fx-font-size: 14; -fx-font-weight: bold; }
+.meeting-settings-dialog .settings-option-title { -fx-font-size: 13; -fx-font-weight: bold; }
+.meeting-settings-dialog .settings-body { -fx-padding: 20 24; }
+.meeting-settings-dialog .settings-room-options {
+    -fx-padding: 12; -fx-background-color: -bg-elevated; -fx-background-radius: 12;
+    -fx-border-color: -border; -fx-border-radius: 12;
+}
+.meeting-settings-dialog .settings-host-badge {
+    -fx-padding: 4 8; -fx-font-size: 11; -fx-font-weight: bold;
+    -fx-text-fill: -text-selected; -fx-background-color: -bg-selected; -fx-background-radius: 6;
+}
+.meeting-settings-dialog .settings-quality {
+    -fx-padding: 5 10; -fx-font-size: 11; -fx-text-fill: -text-muted;
+    -fx-background-color: -bg-elevated; -fx-background-radius: 20;
+}
+.meeting-settings-dialog .combo-box { -fx-pref-width: 260; -fx-padding: 2 6; }
+.meeting-settings-dialog .combo-box .list-cell { -fx-font-size: 12; -fx-padding: 7 4; }
+.meeting-settings-dialog .button { -fx-padding: 9 16; -fx-font-size: 12; -fx-background-radius: 10; -fx-border-radius: 10; }
+.meeting-settings-dialog .icon-button {
+    -fx-min-width: 36; -fx-pref-width: 36; -fx-max-width: 36;
+    -fx-min-height: 36; -fx-pref-height: 36; -fx-max-height: 36; -fx-padding: 6;
+}
+.meeting-settings-dialog .field-label { -fx-font-size: 11; -fx-text-fill: -text-muted; }
+.meeting-settings-dialog .separator .line { -fx-border-color: -border; -fx-border-width: 1 0 0 0; }
+.meeting-settings-dialog .scroll-pane,
+.meeting-settings-dialog .scroll-pane > .viewport { -fx-background-color: transparent; }
+.meeting-settings-dialog > .button-bar {
+    -fx-padding: 14 24; -fx-border-color: -border transparent transparent transparent;
+}
+.meeting-settings-dialog .theme-selector {
+    -fx-background-color: -bg-elevated; -fx-border-color: -border;
+    -fx-background-radius: 12; -fx-border-radius: 12; -fx-padding: 4;
+}
+.meeting-settings-dialog .theme-selector .button { -fx-padding: 6 12; }
+.meeting-settings-dialog .theme-selector .theme-choice:selected {
+    -fx-background-color: -primary; -fx-text-fill: white; -fx-border-color: -primary;
+}

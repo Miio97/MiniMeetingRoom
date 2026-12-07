@@ -9,6 +9,8 @@ import java.util.*;
 /** RAM only, giống RoomChatStore. Gọi bên trong rooms.withChatMember(...). */
 final class RoomInteractionStore {
     static final Set<String> REACTIONS = Set.of("LIKE", "CLAP", "HEART", "LAUGH", "WOW", "PARTY");
+    private static final Set<String> KINDS = Set.of("PEN", "LINE", "ARROW", "RECT", "ELLIPSE", "TEXT", "IMAGE");
+    private static final Set<String> LAYERS = Set.of("board", "screen");
     private static final int MAX_STROKES = 1000, MAX_POINTS = 60_000, MAX_STROKE_POINTS = 2000,
             MAX_CHUNK = 200, PAGE_POINTS = 4000;
 
@@ -19,6 +21,103 @@ final class RoomInteractionStore {
 
     private final Map<String, Board> boards = new HashMap<>();
     private final Map<String, Set<String>> hands = new HashMap<>();
+    private final Map<String, Boolean> open = new HashMap<>();
+    private final Map<String, Set<String>> editors = new HashMap<>();
+    private final Map<String, JsonObject> documents = new HashMap<>();
+
+    synchronized JsonObject document(String room) {
+        return documents.computeIfAbsent(room, r -> {
+            var doc = new JsonObject();
+            doc.addProperty("title", "Tài liệu cuộc họp");
+            doc.addProperty("text", "");
+            doc.addProperty("revision", 0);
+            return doc;
+        }).deepCopy();
+    }
+
+    synchronized JsonObject saveDocument(String room, JsonObject in) throws SignalException {
+        String title = string(in, "title"), text = string(in, "text");
+        if (title.length() > 120 || text.length() > 16000) throw invalid();
+        if (!in.has("revision") || !in.get("revision").isJsonPrimitive()
+                || !in.getAsJsonPrimitive("revision").isNumber()) throw invalid();
+        JsonObject current = document(room);
+        boolean accepted = in.get("revision").getAsBigDecimal().intValueExact() == current.get("revision").getAsInt();
+        if (accepted) {
+            current.addProperty("title", title);
+            current.addProperty("text", text);
+            current.addProperty("revision", current.get("revision").getAsInt() + 1);
+            documents.put(room, current.deepCopy());
+        }
+        current.addProperty("accepted", accepted);
+        return current;
+    }
+
+    synchronized JsonObject updateText(String room, String owner, boolean host, JsonObject in) throws SignalException {
+        var board = boards.get(boardKey(room, "board"));
+        var s = board == null ? null : board.strokes.get(string(in, "id"));
+        if (s == null || !Set.of("TEXT", "IMAGE").contains(s.get("kind").getAsString())) throw invalid();
+        if (!host && !owner.equals(s.get("owner").getAsString())) throw new SignalException("FORBIDDEN");
+        String text = string(in, "text");
+        for (String field : List.of("x", "y"))
+            if (!in.has(field) || !in.get(field).isJsonPrimitive()
+                    || !in.getAsJsonPrimitive(field).isNumber()) throw invalid();
+        double x = in.get("x").getAsDouble(), y = in.get("y").getAsDouble();
+        if (text.isBlank() || text.length() > 200 || !(x >= 0 && x <= 1 && y >= 0 && y <= 1)) throw invalid();
+        var pts = new JsonArray();
+        pts.add(x); pts.add(y);
+        boolean image = "IMAGE".equals(s.get("kind").getAsString());
+        double w = 0, h = 0;
+        if (image) {
+            if (!text.equals(s.get("text").getAsString())) throw invalid();
+            for (String field : List.of("w", "h"))
+                if (!in.has(field) || !in.get(field).isJsonPrimitive() || !in.getAsJsonPrimitive(field).isNumber()) throw invalid();
+            w = in.get("w").getAsDouble(); h = in.get("h").getAsDouble();
+            if (!(w >= .01 && h >= .01 && x+w <= 1.000001 && y+h <= 1.000001)) throw invalid();
+            pts.add(Math.min(1, x+w)); pts.add(Math.min(1, y+h));
+        }
+        s.add("pts", pts);
+        s.addProperty("text", text);
+        var out = new JsonObject();
+        out.addProperty("id", s.get("id").getAsString());
+        out.addProperty("text", text);
+        out.addProperty("x", x); out.addProperty("y", y);
+        if (image) { out.addProperty("w", w); out.addProperty("h", h); }
+        return out;
+    }
+
+    synchronized boolean canDraw(String room, String who, boolean host) {
+        return host || open.getOrDefault(room, true) || editors.getOrDefault(room, Set.of()).contains(who);
+    }
+
+    synchronized void setOpen(String room, boolean v) {
+        open.put(room, v);
+    }
+
+    synchronized void setEditor(String room, String participantId, boolean on) {
+        var set = editors.computeIfAbsent(room, r -> new LinkedHashSet<>());
+        if (on) set.add(participantId);
+        else set.remove(participantId);
+    }
+
+    synchronized JsonObject permissions(String room) {
+        var out = new JsonObject();
+        out.addProperty("open", open.getOrDefault(room, true));
+        var arr = new JsonArray();
+        editors.getOrDefault(room, Set.of()).forEach(arr::add);
+        out.add("editors", arr);
+        return out;
+    }
+
+    private static String boardKey(String room, String layer) {
+        return room + ":" + layer;
+    }
+
+    static String layer(JsonObject in) throws SignalException {
+        if (!in.has("layer")) return "board";
+        String l = string(in, "layer");
+        if (!LAYERS.contains(l)) throw invalid();
+        return l;
+    }
 
     synchronized void hand(String room, String participant, boolean up) {
         var set = hands.computeIfAbsent(room, r -> new LinkedHashSet<>());
@@ -36,6 +135,9 @@ final class RoomInteractionStore {
     synchronized JsonObject stroke(String room, String owner, JsonObject in) throws SignalException {
         String id = string(in, "id");
         if (!id.matches("[A-Za-z0-9_-]{8,36}")) throw invalid();
+        String layer = layer(in);
+        String kind = in.has("kind") ? string(in, "kind") : "PEN";
+        if (!KINDS.contains(kind)) throw invalid();
         JsonArray pts = in.has("pts") && in.get("pts").isJsonArray() ? in.getAsJsonArray("pts") : null;
         if (pts == null || pts.isEmpty() || pts.size() % 2 != 0 || pts.size() > MAX_CHUNK * 2) throw invalid();
         for (var p : pts) {
@@ -43,22 +145,42 @@ final class RoomInteractionStore {
             double v = p.getAsDouble();
             if (!(v >= 0 && v <= 1)) throw invalid();
         }
-        Board board = boards.computeIfAbsent(room, r -> new Board());
+        Board board = boards.computeIfAbsent(boardKey(room, layer), r -> new Board());
         JsonObject stroke = board.strokes.get(id);
         if (stroke == null) {
+            if (!kind.equals("PEN") && pts.size() != (kind.equals("TEXT") ? 2 : 4)) throw invalid();
             if (board.strokes.size() >= MAX_STROKES) throw new SignalException("WHITEBOARD_FULL");
+            if (kind.equals("IMAGE")) {
+                if (!"board".equals(layer) || board.strokes.values().stream()
+                        .filter(s -> "IMAGE".equals(s.get("kind").getAsString())).count() >= 12) throw invalid();
+                String file = string(in, "text");
+                if (!file.matches("[1-9][0-9]{0,18}") || pts.get(2).getAsDouble() <= pts.get(0).getAsDouble()
+                        || pts.get(3).getAsDouble() <= pts.get(1).getAsDouble()) throw invalid();
+            }
             String color = string(in, "color");
             if (!color.matches("#[0-9a-fA-F]{6}")) throw invalid();
-            int width = Math.max(1, Math.min(40, in.get("width").getAsInt()));
+            int maxW = kind.equals("TEXT") ? 96 : 40;
+            int minW = kind.equals("TEXT") ? 10 : 1;
+            int width = Math.max(minW, Math.min(maxW, in.get("width").getAsInt()));
             stroke = new JsonObject();
             stroke.addProperty("id", id);
             stroke.addProperty("owner", owner);
             stroke.addProperty("color", color);
             stroke.addProperty("width", width);
-            stroke.addProperty("eraser", in.has("eraser") && in.get("eraser").getAsBoolean());
+            stroke.addProperty("eraser", kind.equals("PEN") && in.has("eraser") && in.get("eraser").getAsBoolean());
+            stroke.addProperty("kind", kind);
+            stroke.addProperty("fill", in.has("fill") && in.get("fill").getAsBoolean());
+            stroke.addProperty("layer", layer);
+            if (kind.equals("TEXT") || kind.equals("IMAGE")) {
+                String text = string(in, "text");
+                if (text.isBlank() || text.length() > 200) throw invalid();
+                stroke.addProperty("text", text);
+            }
             stroke.addProperty("seq", board.nextSeq++);
             stroke.add("pts", new JsonArray());
             board.strokes.put(id, stroke);
+        } else if (!kind.equals("PEN")) {
+            throw invalid();
         } else if (!owner.equals(stroke.get("owner").getAsString())) throw new SignalException("FORBIDDEN");
         JsonArray all = stroke.getAsJsonArray("pts");
         if (all.size() + pts.size() > MAX_STROKE_POINTS * 2
@@ -72,8 +194,8 @@ final class RoomInteractionStore {
     }
 
     /** Xóa nét cuối cùng của chính người gọi. */
-    synchronized String undo(String room, String owner) {
-        Board board = boards.get(room);
+    synchronized String undo(String room, String owner, String layer) {
+        Board board = boards.get(boardKey(room, layer));
         if (board == null) return null;
         String found = null;
         for (var e : board.strokes.entrySet())
@@ -83,16 +205,32 @@ final class RoomInteractionStore {
         return found;
     }
 
-    synchronized void clear(String room) { boards.remove(room); }
+    synchronized boolean erase(String room, String owner, boolean host, String id, String layer) throws SignalException {
+        var board = boards.get(boardKey(room, layer));
+        var stroke = board == null ? null : board.strokes.get(id);
+        if (stroke == null) return false;
+        if (!host && !owner.equals(stroke.get("owner").getAsString())) throw new SignalException("FORBIDDEN");
+        board.points -= board.strokes.remove(id).getAsJsonArray("pts").size()/2;
+        return true;
+    }
 
-    synchronized void removeRoom(String room) { boards.remove(room); hands.remove(room); }
+    synchronized void clear(String room, String layer) { boards.remove(boardKey(room, layer)); }
+
+    synchronized void removeRoom(String room) {
+        boards.remove(boardKey(room, "board"));
+        boards.remove(boardKey(room, "screen"));
+        hands.remove(room);
+        open.remove(room);
+        editors.remove(room);
+        documents.remove(room);
+    }
 
     /** Một trang snapshot, giữ dưới giới hạn frame. */
     synchronized void page(String room, int after, JsonObject out) {
         var strokes = new JsonArray();
         int budget = 0, last = after;
         boolean done = true;
-        Board board = boards.get(room);
+        Board board = boards.get(boardKey(room, "board"));
         if (board != null)
             for (var s : board.strokes.values()) {
                 int seq = s.get("seq").getAsInt();
@@ -106,6 +244,12 @@ final class RoomInteractionStore {
         out.add("strokes", strokes);
         out.addProperty("done", done);
         out.addProperty("next", last);
+        if (after == 0) {
+            var screen = new JsonArray();
+            Board sb = boards.get(boardKey(room, "screen"));
+            if (sb != null) sb.strokes.values().forEach(s -> screen.add(s.deepCopy()));
+            out.add("screenStrokes", screen);
+        }
     }
 
     private static String string(JsonObject o, String k) throws SignalException {

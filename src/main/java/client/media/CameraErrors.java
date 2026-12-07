@@ -33,6 +33,7 @@ public final class CameraErrors {
                 && Set.of(
                                 "SYSTEM_AUDIO_UNAVAILABLE",
                                 "SYSTEM_AUDIO_FAILED",
+                                "SYSTEM_AUDIO_SOURCE_UNAVAILABLE",
                                 "CAMERA_PERMISSION_REQUIRED",
                                 "CAMERA_FORMAT_UNAVAILABLE",
                                 "CAMERA_NOT_FOUND",
@@ -152,6 +153,8 @@ public final class CameraErrors {
             case "SYSTEM_AUDIO_FAILED" ->
                     "Âm thanh máy tính đã dừng. Bạn có thể bật lại; mic và hình chia sẻ vẫn hoạt"
                             + " động độc lập.";
+            case "SYSTEM_AUDIO_SOURCE_UNAVAILABLE" ->
+                    "Không lấy được âm thanh ứng dụng đã chọn. Hãy chọn lại cửa sổ của ứng dụng; âm thanh của MiniMeeting không được chia sẻ lại.";
             case "AUDIO_CONNECTION_FAILED" ->
                     "Không kết nối được âm thanh. Kiểm tra mạng rồi chủ động bật lại mic.";
             case "SCREEN_CONNECTION_FAILED", "ALREADY_SUBSCRIBED" ->

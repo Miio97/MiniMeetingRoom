@@ -96,7 +96,20 @@ public final class AudioCallController implements AutoCloseable {
     private final ReadOnlyBooleanWrapper pending = new ReadOnlyBooleanWrapper();
     private final CameraSwitch microphone = new CameraSwitch(this::changed);
     private final Map<String, Subscription> subscriptions = new ConcurrentHashMap<>();
+    private final Map<String, Double> personVolume = new ConcurrentHashMap<>();
     private final Map<String, AtomicLong> samplesBySource = new ConcurrentHashMap<>();
+    public void personVolume(String participantId, double v) {
+        if (participantId == null || participantId.isBlank()) return;
+        double clamped = Double.isFinite(v) ? Math.max(0.0, Math.min(2.0, v)) : 1.0;
+        personVolume.put(participantId, clamped);
+        Subscription sub = subscriptions.get(participantId);
+        if (sub != null) sub.peer().volume(clamped);
+    }
+
+    public double personVolume(String participantId) {
+        if (participantId == null) return 1.0;
+        return personVolume.getOrDefault(participantId, 1.0);
+    }
 
     public long receivedSamples(String participant) {
         var value = samplesBySource.get(participant);
@@ -149,6 +162,10 @@ public final class AudioCallController implements AutoCloseable {
 
     private AudioDevice selectedMicrophone;
     private volatile AudioDevice selectedSpeaker;
+    public String notificationSpeakerName() {
+        AudioDevice device = preferredSpeaker();
+        return device == null ? null : device.getName();
+    }
     private Runnable speakerChanged = () -> {};
 
     void onSpeakerChanged(Runnable listener) {
@@ -774,6 +791,7 @@ public final class AudioCallController implements AutoCloseable {
                     continue;
                 }
                 subscriptions.put(source.getKey(), ready);
+                peer.volume(personVolume.getOrDefault(source.getKey(), 1.0));
             } catch (Exception | Error failure) {
                 if (transport != null)
                     try {

@@ -25,7 +25,8 @@ public final class Icons {
                     "search", "M18 10A8 8 0 1 0 2 10A8 8 0 1 0 18 10 M16 16L22 22",
                     "calendar",
                             "M19 4h-1V2h-2v2H8V2H6v2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0"
-                                + " 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V10h14v10zm0-12H5V6h14v2z");
+                                + " 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V10h14v10zm0-12H5V6h14v2z",
+                    "doc", "M5 2h9l5 5v15H5z M14 2v6h5 M8 13h8 M8 17h8");
 
     public static StackPane icon(String name, double size) {
         SVGPath path = new SVGPath();

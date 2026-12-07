@@ -46,6 +46,18 @@ final class SystemAudioController implements AutoCloseable {
     private NativeAudioSession.Peer publisher;
     private SystemAudioInput input;
     private Supplier<AudioDevice> speaker = () -> null;
+    private long audioProcess;
+
+    CompletableFuture<Void> selectProcess(long pid) {
+        return submit(() -> {
+            if (audioProcess != pid) {
+                audioProcess = pid;
+                stopSend(true);
+                reconcile();
+            }
+            return null;
+        });
+    }
 
     SystemAudioController(
             VideoCallController.Signaling signaling,
@@ -197,6 +209,7 @@ final class SystemAudioController implements AutoCloseable {
                 return;
             }
             input = inputs.get();
+            if (input instanceof WindowsSystemAudioInput windows) windows.targetProcess(audioProcess);
             input.start(
                     pcm -> {
                         // Off/cancel takes effect immediately, even while a native start is

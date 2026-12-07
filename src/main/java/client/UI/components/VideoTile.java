@@ -26,6 +26,7 @@ public final class VideoTile extends StackPane {
     private Boolean currentMuted;
     private javafx.scene.image.ImageView realVideo;
     private IconButton pinButton;
+    private StackPane placeholder;
 
     public VideoTile(
             common.meeting.ParticipantView participant,
@@ -36,7 +37,7 @@ public final class VideoTile extends StackPane {
         setMinSize(90, 100);
         setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
         clipCorners();
-        setStyle("-fx-background-color: #181b29;");
+        setStyle("-fx-background-color: #28243D;");
         realVideo = new javafx.scene.image.ImageView();
         realVideo.setPreserveRatio(true);
         realVideo.setSmooth(true);
@@ -50,18 +51,44 @@ public final class VideoTile extends StackPane {
         cameraState = Ui.label("Camera đang tắt hoặc đang chờ video", "caption");
         cameraState.visibleProperty().bind(image.isNull());
         cameraState.managedProperty().bind(cameraState.visibleProperty());
+        placeholder = avatar(participant.displayName());
+        placeholder.visibleProperty().bind(image.isNull());
+        StackPane.setMargin(placeholder, new Insets(8, 8, 28, 8));
         name = Ui.label(participant.displayName() + (self ? " (Bạn)" : ""), "tile-name");
+        name.setWrapText(false);
+        name.setMinWidth(0);
+        name.setMaxWidth(Double.MAX_VALUE);
+        name.setTooltip(new Tooltip(name.getText()));
+        HBox.setHgrow(name, Priority.ALWAYS);
         setMuted(!participant.mediaState().audioPublishing());
         hostTag =
                 Ui.label(
                         participant.role() == common.meeting.RoomRole.HOST ? "HOST" : "",
                         "tile-tag");
+        hostTag.setManaged(participant.role() == common.meeting.RoomRole.HOST);
+        hostTag.setVisible(hostTag.isManaged());
+        hostTag.setWrapText(false);
+        hostTag.setMinWidth(USE_PREF_SIZE);
         HBox footer = Ui.row(8, mic, name, Ui.spacer(), hostTag);
         footer.setMaxHeight(USE_PREF_SIZE);
         footer.getStyleClass().add("tile-footer");
         StackPane.setAlignment(footer, Pos.BOTTOM_CENTER);
-        getChildren().addAll(realVideo, cameraState, footer);
+        getChildren().addAll(realVideo, placeholder, footer);
         pulse = new Timeline();
+    }
+
+    private StackPane avatar(String displayName) {
+        var size = Bindings.min(76, Bindings.max(32, heightProperty().subtract(68)));
+        var circle = new Circle();
+        circle.radiusProperty().bind(size.divide(2));
+        circle.setStyle("-fx-fill: " + DisplayFormat.avatarColor(displayName));
+        var letters = Ui.label(DisplayFormat.initials(displayName), "avatar-text");
+        letters.styleProperty().bind(Bindings.concat("-fx-font-size: ", size.multiply(.32), "px;"));
+        var avatar = new StackPane(circle, letters);
+        avatar.setMouseTransparent(true);
+        avatar.minWidthProperty().bind(size); avatar.maxWidthProperty().bind(size);
+        avatar.minHeightProperty().bind(size); avatar.maxHeightProperty().bind(size);
+        return avatar;
     }
 
     public VideoTile(MeetingUiModels.Participant participant, boolean self) {
@@ -167,10 +194,15 @@ public final class VideoTile extends StackPane {
 
     public void updateParticipant(common.meeting.ParticipantView participant, boolean self) {
         String display = participant.displayName() + (self ? " (Bạn)" : "");
-        if (!Objects.equals(name.getText(), display)) name.setText(display);
+        if (!Objects.equals(name.getText(), display)) {
+            name.setText(display);
+            if (name.getTooltip() != null) name.getTooltip().setText(display);
+        }
         setMuted(!participant.mediaState().audioPublishing());
         String roleText = participant.role() == common.meeting.RoomRole.HOST ? "HOST" : "";
         if (!Objects.equals(hostTag.getText(), roleText)) hostTag.setText(roleText);
+        hostTag.setVisible(!roleText.isEmpty());
+        hostTag.setManaged(!roleText.isEmpty());
     }
 
     public void setMuted(boolean muted) {
@@ -223,6 +255,7 @@ public final class VideoTile extends StackPane {
 
     public void dispose() {
         pulse.stop();
+        if (placeholder != null) placeholder.visibleProperty().unbind();
         if (realVideo != null) {
             realVideo.imageProperty().unbind();
             realVideo.setImage(null);

@@ -22,6 +22,7 @@ public final class ParticipantPanel extends BorderPane {
     private final java.util.function.Predicate<Participant> sharing;
     private HostMenuPopup activeMenu;
     private long menuTarget;
+    private javafx.stage.Popup volumePopup;
     private final javafx.beans.property.BooleanProperty pending =
             new javafx.beans.property.SimpleBooleanProperty();
 
@@ -40,6 +41,18 @@ public final class ParticipantPanel extends BorderPane {
             BiConsumer<String, Long> command,
             java.util.function.Predicate<Participant> sharing,
             java.util.function.LongConsumer stopShare) {
+        this(people, selfId, command, sharing, stopShare, userId -> null, id -> 1.0, (id, v) -> {});
+    }
+
+    public ParticipantPanel(
+            ObservableList<Participant> people,
+            long selfId,
+            BiConsumer<String, Long> command,
+            java.util.function.Predicate<Participant> sharing,
+            java.util.function.LongConsumer stopShare,
+            java.util.function.LongFunction<String> participantOf,
+            java.util.function.ToDoubleFunction<String> volumeOf,
+            java.util.function.BiConsumer<String, Double> onVolume) {
         this.people = people;
         this.sharing = sharing;
         ListView<Participant> list = new ListView<>(people);
@@ -60,7 +73,10 @@ public final class ParticipantPanel extends BorderPane {
         sceneProperty()
                 .addListener(
                         (obs, before, after) -> {
-                            if (after == null && activeMenu != null) activeMenu.hide();
+                            if (after == null) {
+                                if (activeMenu != null) activeMenu.hide();
+                                if (volumePopup != null) volumePopup.hide();
+                            }
                         });
         list.setCellFactory(
                 view ->
@@ -91,10 +107,19 @@ public final class ParticipantPanel extends BorderPane {
                                                         person.camera() ? "camera" : "camera-off"));
                                 if (person.host())
                                     row.getChildren().add(Ui.label("Host", "host-badge"));
+                                String pid = person.userId() != selfId ? participantOf.apply(person.userId()) : null;
+                                if (pid != null) {
+                                    IconButton volBtn = new IconButton("volume", "Âm lượng " + person.name());
+                                    volBtn.setId("participant-volume-" + person.userId());
+                                    volBtn.getStyleClass().add("participant-action");
+                                    volBtn.setOnAction(ev -> showVolumePopup(volBtn, person.name(), pid, volumeOf, onVolume));
+                                    row.getChildren().add(volBtn);
+                                }
                                 if (host && person.userId() != selfId) {
                                     IconButton menu =
                                             new IconButton("settings", "Quản lý " + person.name());
                                     menu.setId("participant-menu-" + person.userId());
+                                    menu.getStyleClass().add("participant-action");
                                     menu.disableProperty().bind(pending);
                                     menu.setOnAction(
                                             event -> {
@@ -194,5 +219,37 @@ public final class ParticipantPanel extends BorderPane {
             no.setOnAction(event -> command.accept("ROOM_PENDING_REJECT", person.userId()));
             queue.getChildren().add(Ui.row(6, name, yes, no));
         }
+    }
+
+    private void showVolumePopup(
+            javafx.scene.Node anchor,
+            String name,
+            String participantId,
+            java.util.function.ToDoubleFunction<String> volumeOf,
+            java.util.function.BiConsumer<String, Double> onVolume) {
+        var bounds = anchor.localToScreen(anchor.getBoundsInLocal());
+        if (bounds == null) return;
+        double initPct = Math.round(volumeOf.applyAsDouble(participantId) * 100.0);
+        Slider slider = new Slider(0, 200, initPct);
+        slider.setMajorTickUnit(100);
+        slider.setShowTickMarks(true);
+        slider.setPrefWidth(150);
+        Label pctLabel = Ui.label(Math.round(initPct) + "%", "strong");
+        slider.valueProperty().addListener((o, old, v) -> {
+            int pct = (int) Math.round(v.doubleValue());
+            pctLabel.setText(pct + "%");
+            onVolume.accept(participantId, pct / 100.0);
+        });
+        slider.setId("participant-volume-slider");
+        slider.setAccessibleText("Âm lượng của " + name + " trên máy của bạn");
+        VBox box = Ui.column(6, Ui.label("Âm lượng: " + name, "caption"), Ui.row(8, slider, pctLabel),
+                Ui.label("Chỉ thay đổi âm thanh bạn nghe từ người này.", "caption"));
+        box.getStyleClass().add("volume-popover");
+        javafx.stage.Popup popup = new javafx.stage.Popup();
+        if (volumePopup != null) volumePopup.hide();
+        volumePopup = popup;
+        popup.setAutoHide(true);
+        popup.getContent().add(box);
+        popup.show(this, bounds.getMinX() - 120, bounds.getMaxY() + 6);
     }
 }

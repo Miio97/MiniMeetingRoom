@@ -75,7 +75,7 @@ public final class Sidebar extends VBox {
         sectionLabel = Ui.label("KHÔNG GIAN LÀM VIỆC", "eyebrow");
         sectionLabel.setPadding(new Insets(0, 8, 4, 8));
 
-        // Nút điều hướng (Sảnh chính và Cài đặt)
+        // Nút điều hướng (Sảnh chính, Tài liệu và Cài đặt)
         Button lobbyNav = nav("Sảnh chính", "home", selected.equals("lobby"), manager::lobby);
         Button settingsNav =
                 nav("Cài đặt", "settings", selected.equals("settings"), manager::settings);

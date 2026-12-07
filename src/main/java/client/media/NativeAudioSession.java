@@ -4,6 +4,11 @@ import dev.onvoid.webrtc.*;
 import dev.onvoid.webrtc.media.*;
 import dev.onvoid.webrtc.media.audio.*;
 
+import javax.sound.sampled.AudioFormat;
+import javax.sound.sampled.AudioSystem;
+import javax.sound.sampled.DataLine;
+import javax.sound.sampled.Mixer;
+import javax.sound.sampled.SourceDataLine;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -26,8 +31,10 @@ public final class NativeAudioSession implements AutoCloseable {
 
     public NativeAudioSession(
             boolean headless, boolean capture, AudioDevice microphone, AudioDevice speaker) {
+        // Receive sessions use HeadlessAudioDeviceModule and render scaled PCM via SourceDataLine
+        // so each remote peer supports independent 0-200% gain without double playback.
         AudioDeviceModuleBase adm =
-                headless ? new HeadlessAudioDeviceModule() : new AudioDeviceModule();
+                (headless || !capture) ? new HeadlessAudioDeviceModule() : new AudioDeviceModule();
         PeerConnectionFactory created = null;
         AudioTrackSource input = null;
         AudioTrack local = null;
@@ -121,6 +128,13 @@ public final class NativeAudioSession implements AutoCloseable {
         private RTCRtpSender sender;
         private boolean inputPaused;
         private volatile boolean presentationPaused;
+        private volatile double gain = 1.0;
+        private SourceDataLine playbackLine;
+        private int playbackRate, playbackChannels;
+
+        public void volume(double gain) {
+            this.gain = Double.isFinite(gain) ? Math.max(0.0, Math.min(2.0, gain)) : 1.0;
+        }
 
         public void pausePresentation(boolean paused) {
             if (presentationPaused != paused) rtpWatchdog.reset(System.nanoTime());
@@ -138,8 +152,12 @@ public final class NativeAudioSession implements AutoCloseable {
 
             this.binding =
                     (data, bits, rate, channels, frames) -> {
-                        if (!closing.get() && !presentationPaused && frames > 0)
+                        if (!closing.get() && !presentationPaused && frames > 0) {
                             sink.onData(data, bits, rate, channels, frames);
+                            if (physicalPlayback && !publisher) {
+                                writeScaledPcm(data, bits, rate, channels, frames);
+                            }
+                        }
                     };
             sending = publisher;
             connection = factory.createPeerConnection(new RTCConfiguration(), this);
@@ -305,22 +323,60 @@ public final class NativeAudioSession implements AutoCloseable {
 
         public void answer(String sdp) throws Exception {
             set(new RTCSessionDescription(RTCSdpType.ANSWER, sdp), true);
-            // Decoding callbacks can run even when Windows' render session is inactive.
-            // Start the shared receiver ADM once, outside WebRTC's signaling callback.
             if (!sending && physicalPlayback && !playbackStarted) {
+                playbackStarted = true;
+            }
+        }
+
+        private void writeScaledPcm(byte[] data, int bits, int rate, int channels, int frames) {
+            if (bits != 16 || data == null) return;
+            int bytesNeeded = frames * channels * 2;
+            if (data.length < bytesNeeded) return;
+            try {
+                if (playbackLine == null || playbackRate != rate || playbackChannels != channels) {
+                    closePlaybackLine();
+                    AudioFormat format = new AudioFormat(rate, 16, channels, true, false);
+                    SourceDataLine opened = openLineForDevice(format, playbackDevice);
+                    opened.open(format, Math.max(bytesNeeded * 8, 4096));
+                    opened.start();
+                    playbackLine = opened;
+                    playbackRate = rate;
+                    playbackChannels = channels;
+                }
+                byte[] out = scalePcm16(data, bytesNeeded, gain);
+                playbackLine.write(out, 0, bytesNeeded);
+            } catch (Exception ignored) {
+            }
+        }
+
+        private void closePlaybackLine() {
+            SourceDataLine line = playbackLine;
+            playbackLine = null;
+            if (line != null) {
                 try {
-                    // WebRTC initializes its first audio channel with the Windows
-                    // communications device. Reopen after SDP to apply the actual
-                    // selected endpoint, rather than only changing its index.
-                    audio.stopPlayout();
-                    audio.setPlayoutDevice(playbackDevice);
-                    audio.initPlayout();
-                    audio.startPlayout();
-                    playbackStarted = true;
-                } catch (RuntimeException | Error failure) {
-                    throw new IllegalStateException("AUDIO_OUTPUT_FAILED", failure);
+                    line.stop();
+                    line.close();
+                } catch (Exception ignored) {
                 }
             }
+        }
+
+        private static SourceDataLine openLineForDevice(AudioFormat format, AudioDevice device)
+                throws Exception {
+            if (device != null && device.getName() != null && !device.getName().isBlank()) {
+                String wanted = device.getName().toLowerCase(Locale.ROOT);
+                DataLine.Info info = new DataLine.Info(SourceDataLine.class, format);
+                for (Mixer.Info mixerInfo : AudioSystem.getMixerInfo()) {
+                    String mixerName = mixerInfo.getName().toLowerCase(Locale.ROOT);
+                    if (mixerName.contains(wanted) || wanted.contains(mixerName)) {
+                        Mixer mixer = AudioSystem.getMixer(mixerInfo);
+                        if (mixer.isLineSupported(info)) {
+                            return (SourceDataLine) mixer.getLine(info);
+                        }
+                    }
+                }
+            }
+            return AudioSystem.getSourceDataLine(format);
         }
 
         private final SingleFlightStats statsFlight = new SingleFlightStats();
@@ -382,6 +438,7 @@ public final class NativeAudioSession implements AutoCloseable {
                 AudioTrack received = remote;
                 if (received != null) received.removeSink(binding);
             }
+            closePlaybackLine();
 
             synchronized (statsLifecycle) {
                 connection.close();
@@ -394,6 +451,20 @@ public final class NativeAudioSession implements AutoCloseable {
             receivers.clear();
             peers.remove(this);
         }
+    }
+
+    static byte[] scalePcm16(byte[] data, int length, double gain) {
+        byte[] out = new byte[length];
+        if (gain == 1.0) System.arraycopy(data, 0, out, 0, length);
+        else if (gain != 0.0) {
+            for (int i = 0; i < length; i += 2) {
+                short sample = (short) ((data[i] & 0xff) | (data[i + 1] << 8));
+                long scaled = Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, Math.round(sample * gain)));
+                out[i] = (byte) scaled;
+                out[i + 1] = (byte) (scaled >> 8);
+            }
+        }
+        return out;
     }
 
     @Override

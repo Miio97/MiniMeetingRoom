@@ -19,6 +19,7 @@ import java.io.File;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.Consumer;
 
 /** Existing file tab, now connected to the room-authorized TLS service. */
 public final class FilePanel extends BorderPane implements AutoCloseable {
@@ -27,6 +28,7 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
     private final String token;
     private final String roomIdentity;
     private final long roomId;
+    private final Consumer<FileMetadata> onNewFile;
     private final VBox list = new VBox(12);
     private final Label status = Ui.label("Đang lấy danh sách tệp…", "caption");
     private final Map<Long, TransferRow> files = new HashMap<>();
@@ -45,10 +47,16 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
                     runnable -> daemon(runnable, "mini-meeting-file-events"));
     private final Cancellation eventCancellation = new Cancellation();
     private volatile boolean disposed;
+    private boolean primed;
     private long afterId;
 
     public FilePanel(SceneManager manager) {
+        this(manager, file -> {});
+    }
+
+    public FilePanel(SceneManager manager, Consumer<FileMetadata> onNewFile) {
         this.manager = manager;
+        this.onNewFile = Objects.requireNonNull(onNewFile);
         client = manager.fileTransferClient();
         token = manager.sessionToken();
         roomId = manager.serverRoom().id();
@@ -80,6 +88,15 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
             for (FileMetadata file : available) afterId = Math.max(afterId, file.id());
             fx(
                     () -> {
+                        if (primed) {
+                            long selfId = manager.authenticatedUser().id();
+                            for (FileMetadata file : available) {
+                                if (!files.containsKey(file.id()) && file.userId() != selfId) {
+                                    onNewFile.accept(file);
+                                }
+                            }
+                        }
+                        primed = true;
                         available.forEach(this::addFile);
                         status.setText(
                                 files.isEmpty()

@@ -81,10 +81,23 @@ public final class ScreenCallController implements AutoCloseable {
     private volatile NativeVideoSession.Peer publisher;
     private volatile boolean networkPaused;
     private boolean appliedNetworkPause;
+    private volatile boolean userPaused;
+    private final ReadOnlyBooleanWrapper sharingPaused = new ReadOnlyBooleanWrapper();
+    public ReadOnlyBooleanProperty sharingPausedProperty() { return sharingPaused.getReadOnlyProperty(); }
+    public CompletableFuture<Void> setSharingPaused(boolean value) {
+        return submit(() -> {
+            if (!active) throw new SignalException("NOT_SHARING");
+            userPaused = value;
+            applyNetworkPause();
+            systemAudio.prioritizeVoice(networkPaused || userPaused);
+            Platform.runLater(() -> sharingPaused.set(value));
+            return null;
+        });
+    }
 
     CompletableFuture<Void> prioritizeVoice(boolean value) {
         networkPaused = value;
-        var audioPause = systemAudio.prioritizeVoice(value);
+        var audioPause = systemAudio.prioritizeVoice(value || userPaused);
         return submit(
                         () -> {
                             applyNetworkPause();
@@ -95,7 +108,7 @@ public final class ScreenCallController implements AutoCloseable {
 
     private void applyNetworkPause() throws Exception {
         // A new publisher must deliver RTP before entering voice priority.
-        boolean pause = networkPaused && publicationConfirmed;
+        boolean pause = (networkPaused || userPaused) && publicationConfirmed;
         if (publisher != null && appliedNetworkPause != pause) publisher.pauseTransmission(pause);
         appliedNetworkPause = pause;
         if (networkPaused) {
@@ -131,7 +144,7 @@ public final class ScreenCallController implements AutoCloseable {
                             current,
                             MediaStatsSource.Kind.SCREEN,
                             true,
-                            networkPaused,
+                            networkPaused || userPaused,
                             current::statsAsync));
         for (var sub : subscriptions.values())
             target.add(
@@ -147,6 +160,8 @@ public final class ScreenCallController implements AutoCloseable {
     private VideoInput input;
     private long lastSourceCheck;
     private volatile boolean prepared;
+    private volatile ScreenVideoInput.Choice selectedSource;
+    public ScreenVideoInput.Choice selectedSource() { return selectedSource; }
 
     public ScreenCallController(
             VideoCallController.Signaling signaling,
@@ -283,8 +298,59 @@ public final class ScreenCallController implements AutoCloseable {
         return submit(catalog::get);
     }
 
+    /** Keep the current publication alive while a replacement capture is checked locally. */
+    public CompletableFuture<Void> changeSource(ScreenVideoInput.Choice choice) {
+        Objects.requireNonNull(choice);
+        long process = choice.window() ? WindowsDesktop.processId(choice.id()) : 0;
+        if (choice.window() && process == 0)
+            return CompletableFuture.failedFuture(new SignalException("SCREEN_CAPTURE_FAILED"));
+        return submit(() -> {
+            if (!active || publisher == null || !sharing.wanted()) throw new SignalException("NOT_SHARING");
+            if (selectedSource != null && selectedSource.id() == choice.id() && selectedSource.window() == choice.window()) return null;
+            var peer = publisher;
+            VideoInput next = inputFactory.apply(choice);
+            boolean installed = false;
+            try {
+                try (var probe = new VideoFrameMailbox(); var local = nativeSession.preview(next, probe)) {
+                    next.start();
+                    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                    while (probe.receivedFrames() == 0) {
+                        if (closed.get() || !sharing.wanted()) throw new CancellationException();
+                        if (!next.available()) throw new SignalException("SCREEN_CAPTURE_FAILED");
+                        if (System.nanoTime() >= deadline) throw new SignalException("SCREEN_NO_FRAMES");
+                        Thread.sleep(30);
+                    }
+                }
+                if (closed.get() || !sharing.wanted()) throw new CancellationException();
+                var previous = input;
+                peer.pauseInput();
+                try {
+                    peer.resumeInput(next);
+                } catch (Exception | LinkageError failure) {
+                    // The old input remains open until the new track is attached successfully.
+                    try { peer.resumeInput(previous); }
+                    catch (Exception | LinkageError rollback) {
+                        failure.addSuppressed(rollback);
+                        sharing.resetOff();
+                        try { stop(true); } catch (Exception cleanup) { failure.addSuppressed(cleanup); }
+                    }
+                    throw failure;
+                }
+                input = next; installed = true; selectedSource = choice; lastSourceCheck = 0;
+                peer.pauseTransmission((networkPaused || userPaused) && publicationConfirmed);
+                previous.close();
+                show("");
+                return null;
+            } finally {
+                if (!installed) next.close();
+            }
+        }).thenCompose(ignored -> systemAudio.selectProcess(process));
+    }
+
     public CompletableFuture<Void> preview(ScreenVideoInput.Choice choice) {
-        return previewInput(() -> inputFactory.apply(choice));
+        long pid = choice.window() ? WindowsDesktop.processId(choice.id()) : 0;
+        return systemAudio.selectProcess(pid).thenCompose(ignored -> previewInput(() -> inputFactory.apply(choice)))
+                .thenRun(() -> selectedSource = choice);
     }
 
     public CompletableFuture<Void> previewInput(Supplier<VideoInput> factory) {
@@ -326,7 +392,9 @@ public final class ScreenCallController implements AutoCloseable {
     }
 
     public CompletableFuture<Void> toggle(ScreenVideoInput.Choice choice) {
-        return toggleInput(() -> inputFactory.apply(choice));
+        long pid = choice.window() ? WindowsDesktop.processId(choice.id()) : 0;
+        return systemAudio.selectProcess(pid).thenCompose(ignored -> toggleInput(() -> inputFactory.apply(choice)))
+                .thenRun(() -> selectedSource = choice);
     }
 
     public CompletableFuture<Void> toggleInput(Supplier<VideoInput> factory) {
@@ -461,6 +529,9 @@ public final class ScreenCallController implements AutoCloseable {
     }
 
     private void stopLocal() {
+        userPaused = false;
+        Platform.runLater(() -> sharingPaused.set(false));
+        systemAudio.prioritizeVoice(networkPaused);
         systemAudio.publication(null);
         active = false;
         prepared = false;
