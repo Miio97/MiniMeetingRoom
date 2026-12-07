@@ -65,19 +65,22 @@ namespace MiniMeeting {
         static void Check(int hr) {if(hr<0) Marshal.ThrowExceptionForHR(hr);}
         static volatile bool stopped;
         public static void Run(uint process) {
+            Run(process, false);
+        }
+        public static void Run(uint process, bool include) {
             if(IntPtr.Size!=8 || Environment.OSVersion.Version.Build<20348) throw new NotSupportedException();
-            var worker=new Thread(delegate() {Capture(process);});worker.SetApartmentState(ApartmentState.MTA);
+            var worker=new Thread(delegate() {Capture(process, include);});worker.SetApartmentState(ApartmentState.MTA);
             var stopReader=new Thread(delegate() {try {Console.ReadLine();} catch {} stopped=true;});
             stopReader.IsBackground=true;stopReader.Start();worker.Start();worker.Join();
         }
-        static void Capture(uint process) {
+        static void Capture(uint process, bool include) {
             int initialized=CoInitializeEx(IntPtr.Zero,0);
             IAudioClient client=null;ICaptureClient capture=null;IActivation operation=null;
             var completion=new Completion();
             IntPtr data=IntPtr.Zero;
             try {
                 Check(initialized);
-                var parameters=new ActivationParams {Type=1,Process=process,Mode=1}; // EXCLUDE_TARGET_PROCESS_TREE
+                var parameters=new ActivationParams {Type=1,Process=process,Mode=include ? 0 : 1};
                 data=Marshal.AllocHGlobal(Marshal.SizeOf(parameters));Marshal.StructureToPtr(parameters,data,false);
                 var variant=new Variant {Type=65,Size=(uint)Marshal.SizeOf(parameters),Data=data}; // VT_BLOB
                 Guid iid=new Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2");

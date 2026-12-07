@@ -18,6 +18,13 @@ public final class WindowsSystemAudioInput implements SystemAudioInput {
     private Process process;
     private Path directory;
     private Thread reader;
+    private long targetProcess;
+
+    /** Zero captures all other applications; positive PID restricts capture to that process tree. */
+    public synchronized void targetProcess(long pid) {
+        if (process != null) throw new IllegalStateException("SYSTEM_AUDIO_ALREADY_STARTED");
+        targetProcess = pid;
+    }
 
     public static boolean supported() {
         return System.getProperty("os.name", "").startsWith("Windows");
@@ -27,6 +34,8 @@ public final class WindowsSystemAudioInput implements SystemAudioInput {
     public synchronized void start(Consumer<byte[]> samples) throws Exception {
         if (!supported()) throw new IllegalStateException("SYSTEM_AUDIO_UNAVAILABLE");
         if (closed.get() || process != null) throw new IllegalStateException("SYSTEM_AUDIO_FAILED");
+        if (targetProcess < 0 || targetProcess == ProcessHandle.current().pid())
+            throw new IllegalStateException("SYSTEM_AUDIO_SOURCE_UNAVAILABLE");
         try {
             directory = Files.createTempDirectory("mmr-system-audio-");
             Path source = directory.resolve("SystemAudioLoopback.cs");
@@ -40,7 +49,8 @@ public final class WindowsSystemAudioInput implements SystemAudioInput {
                     "$ErrorActionPreference='Stop'; try { Add-Type -Path '"
                             + source.toString().replace("'", "''")
                             + "'; [MiniMeeting.SystemAudioLoopback]::Run([uint32]"
-                            + ProcessHandle.current().pid()
+                            + (targetProcess == 0 ? ProcessHandle.current().pid() : targetProcess)
+                            + ", " + (targetProcess > 0 ? "$true" : "$false")
                             + ") } catch { exit 2 }";
             String command =
                     Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE));

@@ -52,6 +52,8 @@ public final class ScreenVideoInput implements VideoInput {
     }
 
     public static List<Choice> choices() {
+        try { Class.forName("dev.onvoid.webrtc.PeerConnectionFactory"); }
+        catch (ClassNotFoundException e) { throw new IllegalStateException("SCREEN_CAPTURE_FAILED", e); }
         List<Choice> result = new ArrayList<>();
         for (boolean window : new boolean[] {false, true}) {
             DesktopCapturer capturer = window ? new WindowCapturer() : new ScreenCapturer();

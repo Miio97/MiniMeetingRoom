@@ -7,7 +7,7 @@ import dev.onvoid.webrtc.media.audio.AudioDevice;
 import javafx.application.Platform;
 import javafx.beans.value.ChangeListener;
 import javafx.scene.control.*;
-import javafx.scene.layout.VBox;
+import javafx.scene.layout.*;
 import javafx.stage.Window;
 
 import java.util.concurrent.*;
@@ -18,6 +18,11 @@ public final class AudioControls extends VBox {
     private final AudioCallController audio;
     private final Function<Window, CompletableFuture<Boolean>> prompt;
     private final Button toggle;
+    private final Label level = Ui.label("Mức mic: Chưa có dữ liệu", "caption");
+    private VBox inputField, outputField;
+    private ComboBox<AudioDevice> inputChoices, outputChoices;
+    private AudioDeviceTester speakerTester;
+    private boolean refreshingDevices, popoverLayout;
     private final Label error = Ui.label("", "error-text");
     private final ChangeListener<String> statusChanged =
             (o, b, a) -> error.setText(a == null ? "" : a);
@@ -27,6 +32,7 @@ public final class AudioControls extends VBox {
     private boolean disposed, loaded, prompting;
     private Alert permissionDialog;
     private CompletableFuture<Void> operation;
+    private record DeviceChoices(MicrophoneConsentStore.Choice preference, java.util.List<AudioDevice> devices) {}
 
     public AudioControls(AudioCallController audio) {
         this(audio, null, true);
@@ -44,7 +50,7 @@ public final class AudioControls extends VBox {
         error.setWrapText(true);
         error.visibleProperty().bind(error.textProperty().isNotEmpty());
         error.managedProperty().bind(error.visibleProperty());
-        getChildren().addAll(toggle, Ui.label("Mức mic: Chưa có dữ liệu", "caption"), error);
+        getChildren().addAll(toggle, level, error);
         audio.requestedProperty().addListener(changed);
         audio.pendingProperty().addListener(changed);
         audio.statusProperty().addListener(statusChanged);
@@ -68,6 +74,8 @@ public final class AudioControls extends VBox {
 
     private void addDevices(boolean input) {
         ComboBox<AudioDevice> choices = new ComboBox<>();
+        if (input) inputChoices = choices; else outputChoices = choices;
+        choices.setAccessibleText(input ? "Chọn microphone" : "Chọn loa");
         choices.setPrefWidth(320);
         choices.setId(input ? "audio-input-device" : "audio-output-device");
         DeviceChoiceStyle.apply(choices, AudioDevice::getName);
@@ -83,26 +91,13 @@ public final class AudioControls extends VBox {
                         return null;
                     }
                 });
-        choices.setOnShowing(
-                event ->
-                        (input ? audio.microphones() : audio.speakers())
-                                .whenComplete(
-                                        (list, failure) ->
-                                                Platform.runLater(
-                                                        () -> {
-                                                            if (disposed) return;
-                                                            if (failure != null)
-                                                                error.setText(
-                                                                        "Không đọc được danh sách"
-                                                                                + " thiết bị âm"
-                                                                                + " thanh.");
-                                                            else choices.getItems().setAll(list);
-                                                        })));
+        choices.setOnShowing(event -> refreshDevices(input));
         if (input)
             choices.disableProperty().bind(audio.requestedProperty().or(audio.pendingProperty()));
         choices.setOnAction(
                 event -> {
-                    if (choices.getValue() == null) return;
+                    if (refreshingDevices || choices.getValue() == null) return;
+                    error.setText("");
                     (input
                                     ? audio.selectMicrophone(choices.getValue())
                                     : audio.selectSpeaker(choices.getValue()))
@@ -116,7 +111,87 @@ public final class AudioControls extends VBox {
                                                                             + " microphone.");
                                                     }));
                 });
-        getChildren().add(Ui.field(input ? "Microphone" : "Loa", choices));
+        var field = Ui.field(input ? "Microphone" : "Loa", choices);
+        field.setMinWidth(0);
+        if (input) inputField = field; else outputField = field;
+        getChildren().add(field);
+    }
+
+    private void refreshDevices(boolean input) {
+        var choices = input ? inputChoices : outputChoices;
+        audio.choice().thenCombine(input ? audio.microphones() : audio.speakers(),
+                DeviceChoices::new)
+                .whenComplete((result, failure) -> Platform.runLater(() -> {
+                    if (disposed) return;
+                    if (failure != null) {
+                        error.setText("Không đọc được danh sách thiết bị âm thanh.");
+                        return;
+                    }
+                    var choice = result.preference();
+                    var devices = result.devices();
+                    String preferred = input ? choice.preferredDevice() : choice.preferredSpeaker();
+                    refreshingDevices = true;
+                    try {
+                        choices.getItems().setAll(devices);
+                        choices.setValue(devices.stream().filter(d -> d.getDescriptor().equals(preferred)).findFirst().orElse(null));
+                        choices.setPromptText(devices.isEmpty() ? (input ? "Không có microphone" : "Không có loa")
+                                : input ? "Microphone mặc định Windows" : "Loa mặc định Windows");
+                    } finally { refreshingDevices = false; }
+                }));
+    }
+
+    /** Compact selectors for the footer popover; opening never starts capture. */
+    public void usePopoverLayout(Runnable settings) {
+        popoverLayout = true;
+        getChildren().clear();
+        setSpacing(12);
+        var micStatus = Ui.label("", "caption");
+        micStatus.setId("meeting-microphone-state");
+        micStatus.textProperty().bind(javafx.beans.binding.Bindings.when(audio.pendingProperty())
+                .then("Đang chuyển trạng thái micro…").otherwise(javafx.beans.binding.Bindings.when(audio.requestedProperty())
+                        .then("Micro đang bật · Tắt mic để đổi thiết bị").otherwise("Micro đang tắt")));
+        var test = Ui.button("Kiểm tra loa", "device-menu-link", () -> {});
+        test.setId("meeting-test-speaker");
+        test.setOnAction(e -> {
+            if (speakerTester == null) speakerTester = new AudioDeviceTester();
+            test.setDisable(true); test.setText("Đang phát thử…"); error.setText("");
+            speakerTester.playSpeakerTest(outputChoices.getValue()).whenComplete((v, failure) -> Platform.runLater(() -> {
+                if (disposed) return;
+                test.setDisable(false); test.setText("Kiểm tra loa");
+                if (failure != null) error.setText("Không phát được âm thanh thử. Vui lòng kiểm tra loa đã chọn.");
+            }));
+        });
+        var advanced = Ui.button("Cài đặt âm thanh", "device-menu-link", settings);
+        advanced.setId("meeting-audio-settings");
+        getChildren().addAll(popoverField(inputField, "MICROPHONE", "mic"), micStatus,
+                new Separator(), popoverField(outputField, "LOA", "volume"), Ui.row(8, test, Ui.spacer(), advanced), error);
+        getProperties().put("popover-status", micStatus);
+        refreshDevices(true); refreshDevices(false);
+    }
+
+    private VBox popoverField(VBox field, String title, String icon) {
+        var control = field.getChildren().removeLast();
+        HBox.setHgrow(control, Priority.ALWAYS);
+        return Ui.column(6, Ui.label(title, "device-menu-heading"), Ui.row(8, IconButton.icon(icon), control));
+    }
+
+    /** Reuses the live device fields and toggle in the in-meeting settings layout. */
+    public void useMeetingLayout() {
+        getChildren().clear();
+        setSpacing(12);
+        getStyleClass().add("meeting-audio-settings");
+        var title = Ui.column(4, Ui.label("Âm thanh", "settings-section-title"), level);
+        var header = Ui.row(12, title, Ui.spacer(), toggle);
+        var devices = new GridPane();
+        devices.setHgap(12);
+        for (int i = 0; i < 2; i++) {
+            var column = new ColumnConstraints(); column.setPercentWidth(50);
+            column.setMinWidth(0); column.setHgrow(Priority.ALWAYS);
+            devices.getColumnConstraints().add(column);
+        }
+        if (inputField != null) devices.add(inputField, 0, 0);
+        if (outputField != null) devices.add(outputField, 1, 0);
+        getChildren().addAll(header, devices, error);
     }
 
     private CompletableFuture<Boolean> ask(Window owner) {
@@ -260,6 +335,10 @@ public final class AudioControls extends VBox {
 
     public void dispose() {
         disposed = true;
+        if (inputChoices != null) inputChoices.hide();
+        if (outputChoices != null) outputChoices.hide();
+        if (speakerTester != null) speakerTester.close();
+        if (popoverLayout && getProperties().get("popover-status") instanceof Label status) status.textProperty().unbind();
         audio.requestedProperty().removeListener(changed);
         audio.pendingProperty().removeListener(changed);
         audio.statusProperty().removeListener(statusChanged);

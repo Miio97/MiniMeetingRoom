@@ -501,15 +501,16 @@ public final class MeetingSession implements AutoCloseable {
         return interact("HAND_SET", body).thenApply(r -> (Void) null);
     }
 
-    public void react(String kind) {
+    public CompletableFuture<Void> react(String kind) {
         var body = new JsonObject();
         body.addProperty("kind", kind);
-        interact("REACTION_SEND", body).exceptionally(e -> null);
+        return interact("REACTION_SEND", body).thenApply(r -> (Void) null);
     }
 
     private void syncInteraction() {
         interaction.beginSync();
-        syncPage(0).exceptionally(e -> null);
+        syncPage(0).thenCompose(ignored -> interact("DOC_GET", new JsonObject()))
+                .thenAccept(interaction::updateDocument).exceptionally(e -> null);
     }
 
     private CompletableFuture<Void> syncPage(int after) {
@@ -1442,7 +1443,8 @@ public final class MeetingSession implements AutoCloseable {
         }
         if (message.type().startsWith("HAND_")
                 || message.type().startsWith("REACTION")
-                || message.type().startsWith("WB_")) {
+                || message.type().startsWith("WB_")
+                || message.type().startsWith("DOC_")) {
             interaction.onEvent(message.type(), message.body());
             return;
         }

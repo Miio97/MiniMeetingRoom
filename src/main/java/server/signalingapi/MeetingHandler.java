@@ -42,7 +42,8 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
     private final RoomChatStore chat = new RoomChatStore();
     private final Runnable removeChatListener;
     private static final java.util.Set<String> INTERACTIONS = java.util.Set.of(
-            "HAND_SET", "HAND_LOWER", "REACTION_SEND", "WB_STROKE", "WB_UNDO", "WB_CLEAR", "INTERACTION_SYNC");
+            "HAND_SET", "HAND_LOWER", "REACTION_SEND",
+            "WB_STROKE", "WB_UNDO", "WB_ERASE", "WB_CLEAR", "WB_PERMISSION", "WB_TEXT_UPDATE", "DOC_GET", "DOC_SAVE", "INTERACTION_SYNC");
     private final RoomInteractionStore interactions = new RoomInteractionStore();
     private final ConcurrentHashMap<String, Long> lastReaction = new ConcurrentHashMap<>();
     private final Runnable removeInteractionListener;
@@ -176,6 +177,11 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                     rooms.assertMember(connection.id(), request.roomId());
                     if (video == null) throw new SignalException("MEDIA_NOT_READY");
                     response = video.handle(connection, request);
+                    if ("SCREEN_PUBLISH".equals(request.type())) {
+                        interactions.clear(request.roomId(), "screen");
+                        var reset = new JsonObject(); reset.addProperty("layer", "screen");
+                        push(request.roomId(), null, "WB_CLEARED", reset);
+                    }
                     type = request.type().substring(0, request.type().lastIndexOf('_')) + "_REPLY";
                 }
                 case "CHAT_SEND", "CHAT_HISTORY" -> {
@@ -566,25 +572,64 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                         e.addProperty("kind", kind);
                         push(roomId, connection.id(), "REACTION", e);
                     }
-                    case "WB_STROKE" -> push(roomId, connection.id(), "WB_STROKE",
-                            interactions.stroke(roomId, me, body));
+                    case "WB_STROKE" -> {
+                        if (!interactions.canDraw(roomId, me, host)) throw new SignalException("WB_FORBIDDEN");
+                        push(roomId, connection.id(), "WB_STROKE",
+                                interactions.stroke(roomId, me, body));
+                    }
+                    case "WB_TEXT_UPDATE" -> {
+                        if (!interactions.canDraw(roomId, me, host)) throw new SignalException("WB_FORBIDDEN");
+                        out = interactions.updateText(roomId, me, host, body);
+                        push(roomId, connection.id(), "WB_TEXT_UPDATED", out);
+                    }
+                    case "DOC_GET" -> out = interactions.document(roomId);
+                    case "DOC_SAVE" -> {
+                        out = interactions.saveDocument(roomId, body);
+                        if (out.get("accepted").getAsBoolean()) push(roomId, connection.id(), "DOC_CHANGED", out);
+                    }
+                    case "WB_ERASE" -> {
+                        if (!interactions.canDraw(roomId, me, host)) throw new SignalException("WB_FORBIDDEN");
+                        String id = text(body, "id", 36), layer = RoomInteractionStore.layer(body);
+                        boolean removed = interactions.erase(roomId, me, host, id, layer);
+                        out.addProperty("id", id); out.addProperty("layer", layer);
+                        if (removed) push(roomId, connection.id(), "WB_UNDONE", out);
+                    }
                     case "WB_UNDO" -> {
-                        String id = interactions.undo(roomId, me);
+                        if (!interactions.canDraw(roomId, me, host)) throw new SignalException("WB_FORBIDDEN");
+                        String layer = RoomInteractionStore.layer(body);
+                        String id = interactions.undo(roomId, me, layer);
                         out.addProperty("id", id == null ? "" : id);
+                        out.addProperty("layer", layer);
                         if (id != null) {
                             var e = new JsonObject();
                             e.addProperty("id", id);
+                            e.addProperty("layer", layer);
                             push(roomId, connection.id(), "WB_UNDONE", e);
                         }
                     }
                     case "WB_CLEAR" -> {
                         if (!host) throw new SignalException("HOST_REQUIRED");
-                        interactions.clear(roomId);
-                        push(roomId, connection.id(), "WB_CLEARED", new JsonObject());
+                        String layer = RoomInteractionStore.layer(body);
+                        interactions.clear(roomId, layer);
+                        var e = new JsonObject();
+                        e.addProperty("layer", layer);
+                        push(roomId, connection.id(), "WB_CLEARED", e);
+                    }
+                    case "WB_PERMISSION" -> {
+                        if (!host) throw new SignalException("HOST_REQUIRED");
+                        if (body.has("open")) interactions.setOpen(roomId, bool(body, "open", true));
+                        if (body.has("targetParticipantId")) {
+                            interactions.setEditor(
+                                    roomId,
+                                    text(body, "targetParticipantId", 96),
+                                    bool(body, "allowed", false));
+                        }
+                        push(roomId, null, "WB_PERMISSION", interactions.permissions(roomId));
                     }
                     case "INTERACTION_SYNC" -> {
                         interactions.page(roomId, body.has("after") ? integer(body, "after") : 0, out);
                         out.add("hands", handsBody(connection, roomId).get("raised"));
+                        out.add("wb", interactions.permissions(roomId));
                     }
                     default -> throw new SignalException("UNKNOWN_OPERATION");
                 }

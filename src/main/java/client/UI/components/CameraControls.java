@@ -32,6 +32,8 @@ public final class CameraControls extends VBox {
     private boolean loading, prompting, applying, disposed, started, initialized;
     private Alert permissionDialog;
     private CompletableFuture<Void> cameraOperation;
+    private javafx.scene.image.ImageView popoverPreview;
+    private Label popoverState, popoverQuality, popoverHint;
 
     public CameraControls(VideoCallController video, boolean previewOnly) {
         this(video, previewOnly, null);
@@ -317,6 +319,63 @@ public final class CameraControls extends VBox {
         return toggle;
     }
 
+    public void useMeetingLayout() {
+        var button = separatePreviewToggle();
+        var field = (VBox) getChildren().getFirst();
+        ((Label) field.getChildren().getFirst()).setText("Thiết bị camera");
+        field.setMinWidth(0);
+        getChildren().clear();
+        var row = Ui.row(12, field, button);
+        row.setAlignment(javafx.geometry.Pos.BOTTOM_LEFT);
+        javafx.scene.layout.HBox.setHgrow(field, javafx.scene.layout.Priority.ALWAYS);
+        getChildren().addAll(row, status);
+        getStyleClass().add("meeting-camera-settings");
+    }
+
+    /** Displays existing local frames; the popover never opens the camera itself. */
+    public void usePopoverLayout(String self, Runnable settings) {
+        separatePreviewToggle();
+        var field = (VBox) getChildren().getFirst();
+        field.getChildren().remove(cameras);
+        getChildren().clear();
+        setSpacing(10);
+        cameras.setAccessibleText("Chọn camera");
+        popoverPreview = new javafx.scene.image.ImageView();
+        popoverPreview.setPreserveRatio(true);
+        popoverPreview.setFitHeight(112);
+        popoverPreview.setFitWidth(266);
+        popoverPreview.imageProperty().bind(javafx.beans.binding.Bindings.when(video.cameraRequestedProperty())
+                .then(video.frames(self).imageProperty()).otherwise((javafx.scene.image.Image) null));
+        popoverState = Ui.label("", "device-camera-state");
+        popoverState.setId("meeting-camera-preview-state");
+        popoverState.textProperty().bind(javafx.beans.binding.Bindings.when(video.cameraPendingProperty())
+                .then("Đang chuyển trạng thái camera…").otherwise(javafx.beans.binding.Bindings.when(video.cameraRequestedProperty())
+                        .then("Đang chờ hình ảnh camera…").otherwise("Camera đang tắt")));
+        popoverState.visibleProperty().bind(popoverPreview.imageProperty().isNull());
+        var placeholderIcon = IconButton.icon("camera-off");
+        placeholderIcon.getStyleClass().add("device-camera-placeholder-icon");
+        var placeholder = Ui.column(6, placeholderIcon, popoverState);
+        placeholder.setAlignment(javafx.geometry.Pos.CENTER);
+        placeholder.visibleProperty().bind(popoverState.visibleProperty());
+        var preview = new javafx.scene.layout.StackPane(popoverPreview, placeholder);
+        preview.setId("meeting-camera-preview");
+        preview.getStyleClass().add("device-camera-preview");
+        preview.setMinHeight(112); preview.setPrefHeight(112); preview.setMaxHeight(112);
+        javafx.scene.layout.HBox.setHgrow(cameras, javafx.scene.layout.Priority.ALWAYS);
+        popoverQuality = Ui.label("", "caption");
+        popoverQuality.setId("meeting-camera-auto-quality");
+        popoverQuality.textProperty().bind(javafx.beans.binding.Bindings.createStringBinding(
+                () -> "AUTO · " + video.qualityProperty().get().height + "p", video.qualityProperty()));
+        var advanced = Ui.button("Cài đặt video", "device-menu-link", settings);
+        advanced.setId("meeting-video-settings");
+        popoverHint = Ui.label("", "caption");
+        popoverHint.textProperty().bind(javafx.beans.binding.Bindings.when(video.cameraRequestedProperty())
+                .then("Tắt camera trước khi đổi thiết bị.").otherwise("Bật camera để sử dụng thiết bị đã chọn."));
+        getChildren().addAll(Ui.label("CAMERA", "device-menu-heading"), preview,
+                Ui.row(8, IconButton.icon("camera"), cameras), popoverHint, new Separator(),
+                Ui.row(8, popoverQuality, Ui.spacer(), advanced), status);
+    }
+
     public javafx.beans.property.ReadOnlyStringProperty errorProperty() {
         return status.textProperty();
     }
@@ -345,6 +404,12 @@ public final class CameraControls extends VBox {
 
     public void dispose() {
         disposed = true;
+        cameras.hide();
+        if (popoverPreview != null) {
+            popoverPreview.imageProperty().unbind(); popoverPreview.setImage(null);
+            popoverState.textProperty().unbind(); popoverState.visibleProperty().unbind();
+            popoverQuality.textProperty().unbind(); popoverHint.textProperty().unbind();
+        }
         video.cameraRequestedProperty().removeListener(listener);
         video.cameraPendingProperty().removeListener(listener);
         if (permissionDialog != null) permissionDialog.close();

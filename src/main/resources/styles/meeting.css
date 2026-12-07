@@ -1,0 +1,143 @@
+/* MeetingScreen v2, translated from the supplied HTML into JavaFX controls and layouts. */
+.meeting-screen { -primary: #5B4BD6; -fx-background-color: -bg-main; }
+.light-mode .meeting-screen { -primary: #6350D8; -primary-hover: #5940BF; }
+.meeting-screen .meeting-top { -fx-padding: 12 24; -fx-min-height: 76; }
+.meeting-screen .meeting-brand {
+    -fx-min-width: 36; -fx-max-width: 36; -fx-min-height: 36; -fx-max-height: 36;
+    -fx-background-color: -primary; -fx-background-radius: 10;
+}
+.meeting-screen .meeting-brand .vector-icon { -fx-stroke: white; }
+.meeting-screen .meeting-top .icon-button {
+    -fx-min-width: 36; -fx-pref-width: 36; -fx-max-width: 36;
+    -fx-min-height: 36; -fx-pref-height: 36; -fx-max-height: 36; -fx-padding: 6;
+    -fx-background-radius: 10; -fx-border-radius: 10;
+}
+.meeting-screen .meeting-title { -fx-font-size: 17; }
+.meeting-screen .meeting-time { -fx-font-size: 14; -fx-padding: 0 4; }
+.meeting-screen .meeting-panel { -fx-min-height: 0; }
+.meeting-screen .meeting-panel .icon-button { -fx-min-width: 36; -fx-min-height: 36; -fx-padding: 6; }
+.meeting-screen .meeting-footer {
+    -fx-padding: 12 24; -fx-background-color: -bg-surface;
+    -fx-border-color: -border transparent transparent transparent;
+}
+.meeting-screen .meeting-footer-time { -fx-font-family: "Consolas"; -fx-font-size: 14; }
+.meeting-screen .meeting-footer-activity { -fx-font-size: 12; -fx-text-fill: -text-muted; }
+.meeting-screen .meeting-footer .icon-button {
+    -fx-min-width: 40; -fx-pref-width: 40; -fx-max-width: 40;
+    -fx-min-height: 40; -fx-pref-height: 40; -fx-max-height: 40; -fx-padding: 8;
+    -fx-background-radius: 40; -fx-border-radius: 40;
+}
+.meeting-screen .meeting-footer .icon-button:active {
+    -fx-background-color: -primary; -fx-border-color: -primary;
+}
+.meeting-screen .meeting-footer .icon-button:active .vector-icon { -fx-stroke: white; }
+.meeting-screen .meeting-footer .vector-icon { -fx-scale-x: .82; -fx-scale-y: .82; }
+.meeting-screen .meeting-controls {
+    -fx-background-color: -bg-elevated; -fx-padding: 6 12;
+    -fx-background-radius: 40; -fx-border-radius: 40;
+    -fx-effect: dropshadow(gaussian, rgba(20,25,40,.07), 6, 0, 0, 2);
+}
+.meeting-screen .meeting-controls .icon-button { -fx-background-color: -bg-surface; }
+.meeting-screen .meeting-controls .icon-button:hover { -fx-background-color: -bg-hover; }
+.meeting-screen .meeting-controls .icon-button:active { -fx-background-color: -primary; }
+.meeting-screen .meeting-device-group {
+    -fx-background-color: -bg-surface; -fx-background-radius: 40;
+    -fx-border-color: -border; -fx-border-radius: 40;
+}
+.meeting-screen .meeting-device-group .icon-button { -fx-border-color: transparent; -fx-background-color: transparent; }
+.meeting-screen .meeting-device-group .meeting-device-picker {
+    -fx-min-width: 24; -fx-pref-width: 24; -fx-max-width: 24; -fx-padding: 0;
+}
+.meeting-screen .meeting-device-picker .vector-icon { -fx-scale-x: .58; -fx-scale-y: .58; }
+/* Split pills keep the device menu and media toggle as separate targets. */
+.meeting-screen .meeting-device-group {
+    -fx-padding: 3; -fx-spacing: 3; -fx-alignment: center;
+}
+.meeting-screen .meeting-device-group .icon-button,
+.meeting-screen .meeting-device-group .icon-button:active {
+    -fx-min-height: 36; -fx-pref-height: 36; -fx-max-height: 36;
+    -fx-background-color: -bg-elevated; -fx-border-color: transparent;
+}
+.meeting-screen .meeting-device-group .icon-button:active .vector-icon { -fx-stroke: -text-main; }
+.meeting-screen .meeting-device-group .meeting-device-picker,
+.meeting-screen .meeting-device-group .meeting-device-picker:active {
+    -fx-min-width: 28; -fx-pref-width: 28; -fx-max-width: 28;
+    -fx-background-color: transparent;
+}
+.meeting-screen .meeting-device-group .icon-button:hover { -fx-background-color: -bg-hover; }
+.meeting-screen .meeting-device-group:muted {
+    -fx-background-color: -bg-danger; -fx-border-color: transparent;
+}
+.meeting-screen .meeting-device-group:muted .icon-button {
+    -fx-background-color: #C93546;
+}
+.meeting-screen .meeting-device-group:muted .icon-button .vector-icon { -fx-stroke: white; }
+.meeting-screen .meeting-device-group:muted .meeting-device-picker {
+    -fx-background-color: transparent;
+}
+.meeting-screen .meeting-device-group:muted .meeting-device-picker .vector-icon { -fx-stroke: -danger; }
+.meeting-screen .meeting-device-group .meeting-device-picker:active { -fx-background-color: -bg-hover; }
+.meeting-screen #show-meeting-toolbar {
+    -fx-min-width: 40; -fx-pref-width: 40; -fx-max-width: 40;
+    -fx-min-height: 40; -fx-pref-height: 40; -fx-max-height: 40;
+    -fx-padding: 8; -fx-background-color: -bg-surface; -fx-background-radius: 40;
+    -fx-border-color: -border; -fx-border-radius: 40;
+    -fx-effect: dropshadow(gaussian, rgba(20,25,40,.16), 10, 0, 0, 3);
+}
+.meeting-screen.device-menu-surface { -fx-background-color: transparent; }
+.meeting-device-popover {
+    -fx-background-color: -bg-surface; -fx-background-radius: 12;
+    -fx-border-color: -border; -fx-border-radius: 12; -fx-padding: 16;
+    -fx-effect: dropshadow(gaussian, rgba(20,25,40,.18), 12, 0, 0, 3);
+}
+.meeting-device-popover .device-menu-heading {
+    -fx-font-size: 10; -fx-font-weight: bold; -fx-text-fill: -text-muted;
+}
+.meeting-device-popover .combo-box {
+    -fx-min-height: 34; -fx-pref-height: 34; -fx-padding: 2 8;
+    -fx-background-color: -bg-elevated; -fx-background-radius: 8; -fx-border-radius: 8;
+}
+.meeting-device-popover .combo-box .list-cell { -fx-font-size: 12; -fx-padding: 4 0; }
+.meeting-device-popover .vector-icon { -fx-stroke: -primary; -fx-scale-x: .75; -fx-scale-y: .75; }
+.meeting-device-popover .device-menu-link {
+    -fx-background-color: transparent; -fx-border-color: transparent;
+    -fx-text-fill: -primary; -fx-font-size: 11; -fx-padding: 4 0;
+}
+.meeting-device-popover .device-menu-link:hover { -fx-underline: true; }
+.meeting-device-popover .device-menu-link:focused { -fx-border-color: -primary; }
+.meeting-device-popover .device-camera-preview {
+    -fx-background-color: #202530; -fx-background-radius: 8;
+    -fx-border-color: #3B4354; -fx-border-radius: 8;
+}
+.meeting-device-popover .device-camera-state { -fx-text-fill: #F3F4F6; -fx-font-size: 12; }
+.meeting-device-popover .device-camera-placeholder-icon .vector-icon { -fx-stroke: #F3F4F6; -fx-scale-x: 1; -fx-scale-y: 1; }
+.meeting-screen .meeting-controls #leave-meeting {
+    -fx-min-width: 60; -fx-pref-width: 60; -fx-max-width: 60;
+    -fx-background-color: #C93546; -fx-border-color: #C93546;
+}
+.meeting-screen #leave-meeting .vector-icon { -fx-stroke: white; }
+.meeting-screen .video-tile .tile-footer { -fx-padding: 8; }
+.meeting-screen .video-tile .tile-name { -fx-text-fill: #F3F4F6; -fx-font-size: 11; }
+.meeting-screen .video-tile .tile-tag { -fx-text-fill: #F3F4F6; }
+.meeting-screen .video-tile .pin-action { -fx-min-width: 28; -fx-min-height: 28; -fx-padding: 2; }
+.meeting-screen .whiteboard-tools {
+    -fx-background-color: -bg-surface; -fx-padding: 8;
+    -fx-border-color: -border; -fx-border-radius: 12; -fx-background-radius: 12;
+}
+.meeting-screen .whiteboard-tools .flow-pane { -fx-padding: 0; }
+.meeting-screen .whiteboard-tools .button,
+.meeting-screen .whiteboard-tools .toggle-button,
+.meeting-screen .whiteboard-tools .menu-button {
+    -fx-padding: 5 10; -fx-font-size: 11; -fx-min-height: 30;
+    -fx-background-radius: 8; -fx-border-radius: 8;
+}
+.meeting-screen .whiteboard-tools .combo-box { -fx-pref-width: 64; -fx-padding: 0 4; -fx-min-height: 30; }
+.meeting-screen .whiteboard-tools .board-color {
+    -fx-min-width: 28; -fx-pref-width: 28; -fx-max-width: 28;
+    -fx-min-height: 28; -fx-pref-height: 28; -fx-max-height: 28;
+    -fx-padding: 4; -fx-background-radius: 28; -fx-border-radius: 28;
+}
+.meeting-screen .board-color:selected { -fx-border-color: -primary; -fx-border-width: 2; }
+.meeting-screen .whiteboard-holder {
+    -fx-background-color: -bg-elevated; -fx-border-color: -border; -fx-border-radius: 12;
+}

@@ -4,6 +4,8 @@ import common.auth.AuthUser;
 
 import java.io.IOException;
 import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.*;
 import java.time.Clock;
 import java.time.Instant;
@@ -29,6 +31,10 @@ public final class DeviceSessionStore {
 
     private static final int MAX_ACCOUNTS = 10;
     private static final Map<Path, Object> LOCKS = new ConcurrentHashMap<>();
+    // Retain the channel/lock for the JVM lifetime. Windows releases it even after a crash.
+    private static LocalProfile localProfile;
+
+    private record LocalProfile(DeviceSessionStore store, FileChannel channel, FileLock lease) {}
     private final Path path;
     private final Clock clock;
 
@@ -41,16 +47,51 @@ public final class DeviceSessionStore {
         this.clock = Objects.requireNonNull(clock);
     }
 
-    public static DeviceSessionStore local() {
+    public static synchronized DeviceSessionStore local() {
         String override = System.getProperty("mmr.session.store");
         if (override != null && !override.isBlank())
             return new DeviceSessionStore(Path.of(override));
+        if (localProfile != null) return localProfile.store();
         String local = System.getenv("LOCALAPPDATA");
         Path directory =
                 local == null || local.isBlank()
                         ? Path.of(System.getProperty("user.home"), ".minimeetingroom")
                         : Path.of(local, "MiniMeetingRoom");
-        return new DeviceSessionStore(directory.resolve("device-sessions.properties"));
+        localProfile = reserveLocalProfile(directory);
+        return localProfile.store();
+    }
+
+    private static LocalProfile reserveLocalProfile(Path directory) {
+        try {
+            Files.createDirectories(directory);
+            for (int slot = 1; slot <= 64; slot++) {
+                String filename =
+                        slot == 1
+                                ? "device-sessions.properties"
+                                : "device-sessions-" + slot + ".properties";
+                Path sessions = directory.resolve(filename);
+                FileChannel channel =
+                        FileChannel.open(
+                                sessions.resolveSibling(filename + ".instance.lock"),
+                                StandardOpenOption.CREATE,
+                                StandardOpenOption.WRITE);
+                boolean reserved = false;
+                try {
+                    FileLock lease = channel.tryLock();
+                    if (lease != null) {
+                        reserved = true;
+                        return new LocalProfile(new DeviceSessionStore(sessions), channel, lease);
+                    }
+                } catch (OverlappingFileLockException occupied) {
+                    // Another class loader in this JVM already owns this profile.
+                } finally {
+                    if (!reserved) channel.close();
+                }
+            }
+        } catch (IOException unavailable) {
+            // Login can still work without saving a bearer token on this device.
+        }
+        return new LocalProfile(noop(), null, null);
     }
 
     public static DeviceSessionStore noop() {

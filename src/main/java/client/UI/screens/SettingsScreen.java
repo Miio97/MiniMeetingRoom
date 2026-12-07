@@ -67,9 +67,18 @@ public final class SettingsScreen extends BorderPane {
         microphoneTest.setId("audio-settings-test-microphone");
         speakerTest.setId("audio-settings-test-speaker");
 
+        CheckBox notifySound = new CheckBox("Phát âm thanh thông báo (tin nhắn, tệp, cảm xúc, giơ tay)");
+        notifySound.setSelected(Boolean.parseBoolean(manager.preference("notifySound", "true")));
+        notifySound.selectedProperty().addListener((o, old, v) -> {
+            manager.preferenceSet("notifySound", Boolean.toString(v));
+            Sounds.enabled(v);
+        });
+
         devices.getChildren()
                 .addAll(
                         Ui.field("Giao diện", ThemeManager.selector()),
+                        Ui.field("Thông báo", notifySound),
+                        Ui.label("Chỉnh âm lượng từng người trong phòng: Thành viên → biểu tượng loa cạnh tên.", "caption"),
                         Ui.field("Camera trên máy của bạn", cameras),
                         Ui.field(
                                 "Chất lượng video tối đa",
@@ -496,4 +505,5 @@ public final class SettingsScreen extends BorderPane {
         combo.valueProperty().addListener((o, old, value) -> manager.preferenceSet(key, value));
         return combo;
     }
+
 }
