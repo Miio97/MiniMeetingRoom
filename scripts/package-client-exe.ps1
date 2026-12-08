@@ -49,6 +49,7 @@ Khong can cai Java, Maven hoac NetBeans. Khong chay truc tiep trong ZIP.
 Giu nguyen app, runtime va config ben canh MiniMeetingRoom.exe.
 May server phai dang chay va may nay phai co ket noi mang toi server.
 Neu server dung Radmin VPN, hay ket noi cung mang Radmin voi server.
+Tep tai truc tiep tu may gui. May gui can o trong phong va cho phep ket noi den qua mang Radmin.
 Dia chi server nam trong config/auth-client.properties.
 Khi doi server, can cap nhat host va chung chi cong khai phu hop.
 Khong tat kiem tra TLS. Khong chep cau hinh rieng/keystore cua server vao goi client.

@@ -1,5 +1,6 @@
 package client.meeting;
 
+import client.filetransfer.PeerFileClient;
 import client.signalingapi.SignalingClient;
 
 import com.google.gson.Gson;
@@ -14,6 +15,7 @@ import javafx.beans.property.*;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 
+import java.io.IOException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -91,6 +93,11 @@ public final class MeetingSession implements AutoCloseable {
     private volatile RoomSnapshot snapshot;
     private volatile String self;
     private volatile client.media.VideoCallController video;
+    private final Object peerFilesLock = new Object();
+    private final List<PeerFilesWatch> peerFilesWatches = new CopyOnWriteArrayList<>();
+    private PeerFileClient peerFiles;
+    private String peerFilesRoom;
+    private SignalingClient peerFilesTransport;
     // Media requests never wait on the room owner thread. Each media kind retains wire order.
     private final Object mediaAdmission = new Object();
     private final java.util.Map<String, CompletableFuture<Void>> mediaTails =
@@ -574,6 +581,85 @@ public final class MeetingSession implements AutoCloseable {
 
     public RoomSnapshot snapshot() {
         return snapshot;
+    }
+
+    private record PeerFilesWatch(String roomId, Runnable changed) {}
+
+    public Runnable watchPeerFiles(String roomId, Runnable changed) {
+        var watch = new PeerFilesWatch(roomId, changed);
+        peerFilesWatches.add(watch);
+        return () -> peerFilesWatches.remove(watch);
+    }
+
+    private void notifyPeerFilesChanged(String roomId) {
+        for (var watch : peerFilesWatches) {
+            if (watch.roomId().equals(roomId)) watch.changed().run();
+        }
+    }
+
+    public PeerFileClient peerFiles(String roomId) throws IOException {
+        synchronized (peerFilesLock) {
+            SignalingClient transport = client;
+            requirePeerFileRoom(transport, roomId);
+            if (peerFiles != null
+                    && peerFilesTransport == transport
+                    && roomId.equals(peerFilesRoom)) return peerFiles;
+            if (peerFiles != null) peerFiles.close();
+            peerFiles = new PeerFileClient(
+                    () -> {
+                        try {
+                            requirePeerFileRoom(transport, roomId);
+                            return transport.localAddress();
+                        } catch (SignalException inactive) {
+                            return null;
+                        }
+                    },
+                    (type, body) -> peerFileCommand(transport, roomId, type, body));
+            peerFilesTransport = transport;
+            peerFilesRoom = roomId;
+            return peerFiles;
+        }
+    }
+
+    private void requirePeerFileRoom(SignalingClient transport, String roomId)
+            throws SignalException {
+        RoomSnapshot current = snapshot;
+        if (closed.get() || recovery != null || leavingRoom || applicationLeaving.get()
+                || roomTerminated.get() || transport == null || transport != client
+                || transport.state() != SignalingClient.State.CONNECTED
+                || current == null || !roomId.equals(current.roomId()))
+            throw new SignalException("CONNECTION_STATE");
+    }
+
+    private JsonObject peerFileCommand(
+            SignalingClient transport, String roomId, String type, JsonObject body)
+            throws IOException {
+        requirePeerFileRoom(transport, roomId);
+        try {
+            SignalMessage reply = transport.request(type, roomId, body).get(16, TimeUnit.SECONDS);
+            requirePeerFileRoom(transport, roomId);
+            return reply.body();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new SignalException("CONNECTION_STATE");
+        } catch (TimeoutException timeout) {
+            throw new SignalException("REQUEST_TIMEOUT");
+        } catch (ExecutionException failed) {
+            if (failed.getCause() instanceof SignalException signal
+                    && "UNKNOWN_OPERATION".equals(signal.code()))
+                throw new SignalException("SERVER_UPDATE_REQUIRED");
+            if (failed.getCause() instanceof IOException failure) throw failure;
+            throw new SignalException("CONNECTION_FAILED");
+        }
+    }
+
+    private void closePeerFiles() {
+        synchronized (peerFilesLock) {
+            if (peerFiles != null) peerFiles.close();
+            peerFiles = null;
+            peerFilesRoom = null;
+            peerFilesTransport = null;
+        }
     }
 
     public long elapsedSeconds() {
@@ -1227,6 +1313,7 @@ public final class MeetingSession implements AutoCloseable {
                     new Recovery(
                             snapshot.roomId(), self, System.nanoTime() + recoveryGrace.toNanos());
             recovery = pending;
+            closePeerFiles();
             if (video != null) video.controlConnected(false);
             publish(State.RECONNECTING, "Mất kết nối. Đang kết nối lại (tối đa 2 phút)…");
             recoveryTimer.schedule(
@@ -1286,6 +1373,7 @@ public final class MeetingSession implements AutoCloseable {
                                             State.CONNECTED,
                                             "Đã kết nối lại. Bạn có thể bật lại camera và mic.");
                                     for (var listener : chatListeners) listener.onChatResync();
+                                    notifyPeerFilesChanged(pending.roomId());
                                 }
                             } catch (Exception failure) {
                                 Throwable cause = failure;
@@ -1402,6 +1490,7 @@ public final class MeetingSession implements AutoCloseable {
                             closeVideo();
                             snapshot = null;
                             self = null;
+                            closePeerFiles();
                             publish(
                                     State.DISCONNECTED,
                                     "Kết nối phòng họp đã kết thúc. Không tự bật lại media.");
@@ -1415,6 +1504,10 @@ public final class MeetingSession implements AutoCloseable {
         String expectedRoom =
                 active != null ? active.roomId() : preview == null ? null : preview.roomId();
         if (!Objects.equals(expectedRoom, message.roomId())) return;
+        if ("P2P_FILES_CHANGED".equals(message.type())) {
+            if (active != null && recovery == null) notifyPeerFilesChanged(active.roomId());
+            return;
+        }
         if ("ROOM_LEFT".equals(message.type())
                 && message.body().has("reason")
                 && "DEVICE_REPLACED".equals(message.body().get("reason").getAsString())) {
@@ -1442,6 +1535,8 @@ public final class MeetingSession implements AutoCloseable {
             return;
         }
         if ("ROOM_CLOSED".equals(message.type()) || "ROOM_LEFT".equals(message.type())) {
+            roomTerminated.set(true);
+            closePeerFiles();
             submit(
                     () -> {
                         RoomSnapshot current = snapshot;
@@ -1639,6 +1734,7 @@ public final class MeetingSession implements AutoCloseable {
             client = null;
             if (current != null) current.close();
         }
+        closePeerFiles();
     }
 
     @Override
@@ -1662,6 +1758,7 @@ public final class MeetingSession implements AutoCloseable {
         jobs.clear();
         catalogListeners.clear();
         chatListeners.clear();
+        peerFilesWatches.clear();
         chatDraft = "";
         publish(State.CLOSED, "Session đã đóng.");
     }

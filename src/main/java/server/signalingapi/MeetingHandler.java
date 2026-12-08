@@ -42,6 +42,9 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
     private final ConcurrentHashMap<String, ChatRateLimiter> chatLimits = new ConcurrentHashMap<>();
     private final RoomChatStore chat = new RoomChatStore();
     private final Runnable removeChatListener;
+    private final PeerFileSignals peerFiles = new PeerFileSignals();
+    private final Runnable removePeerFileRoomListener;
+    private final Runnable removePeerFileConnectionListener;
     private static final java.util.Set<String> INTERACTIONS = java.util.Set.of(
             "HAND_SET", "HAND_LOWER", "REACTION_SEND",
             "WB_STROKE", "WB_UNDO", "WB_ERASE", "WB_CLEAR", "WB_PERMISSION", "WB_TEXT_UPDATE", "DOC_GET", "DOC_SAVE", "INTERACTION_SYNC");
@@ -94,6 +97,8 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
         this.catalog = new server.meeting.RoomCatalog(this.connections);
         this.removeChatListener = rooms.onLiveRoomClosed(chat::removeRoom);
         this.removeInteractionListener = rooms.onLiveRoomClosed(interactions::removeRoom);
+        this.removePeerFileRoomListener = rooms.onLiveRoomClosed(peerFiles::removeRoom);
+        this.removePeerFileConnectionListener = rooms.onLiveConnectionRemoved(this::removePeerFiles);
     }
 
     public void setDispatcher(ChatDispatcher dispatcher) {
@@ -192,6 +197,9 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                 }
                 case "CHAT_STATUS" -> {
                     return handleAsync(connection, request).toCompletableFuture().getNow(null);
+                }
+                case "P2P_FILE_SHARE", "P2P_FILE_LIST", "P2P_FILE_REQUEST", "P2P_FILE_UNSHARE" -> {
+                    return peerFileSignal(connection, request);
                 }
                 case "NETWORK_STATS" -> {
                     // Transitional ACK for older clients. No queue, sample parsing, persistence or
@@ -393,6 +401,8 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
     @Override
     public java.util.concurrent.CompletionStage<SignalMessage> handleAsync(
             SignalingServer.Connection connection, SignalMessage request) throws Exception {
+        if (PeerFileSignals.ACTIONS.contains(request.type()))
+            return CompletableFuture.completedFuture(peerFileSignal(connection, request));
         if (INTERACTIONS.contains(request.type()))
             return CompletableFuture.completedFuture(interact(connection, request));
         if (!java.util.Set.of("CHAT_SEND", "CHAT_HISTORY", "CHAT_STATUS").contains(request.type()))
@@ -510,6 +520,45 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
         return CompletableFuture.completedFuture(reply);
     }
 
+    private SignalMessage peerFileSignal(SignalingServer.Connection connection, SignalMessage request)
+            throws Exception {
+        String roomId = request.roomId();
+        return rooms.withChatMember(connection.id(), roomId, () -> {
+            var principal = connection.principal();
+            var now = rooms.clock().instant();
+            if (!principal.expiresAt().isAfter(now)) throw new SignalException("SESSION_INVALID");
+            var body = request.body();
+            var response = switch (request.type()) {
+                case "P2P_FILE_SHARE" -> {
+                    long storedRoom = rooms.currentStoredRoomIdForConnection(connection.id());
+                    var publication = peerFiles.publish(roomId, storedRoom, connection.id(),
+                            connection.remoteAddress(), principal, now, body);
+                    if (publication.added()) push(roomId, null, "P2P_FILES_CHANGED", new JsonObject());
+                    var result = new JsonObject();
+                    result.add("file", JSON.toJsonTree(publication.file()));
+                    yield result;
+                }
+                case "P2P_FILE_LIST" -> peerFiles.list(roomId, body);
+                case "P2P_FILE_REQUEST" -> peerFiles.request(roomId, now, body,
+                        id -> signaling != null && signaling.isConnected(id));
+                case "P2P_FILE_UNSHARE" -> {
+                    if (peerFiles.unpublish(roomId, connection.id(), body))
+                        push(roomId, null, "P2P_FILES_CHANGED", new JsonObject());
+                    var result = new JsonObject();
+                    result.addProperty("ok", true);
+                    yield result;
+                }
+                default -> throw new SignalException("UNKNOWN_OPERATION");
+            };
+            return connection.message("P2P_FILE_REPLY", request.requestId(), roomId, null, response);
+        });
+    }
+
+    private void removePeerFiles(String roomId, String connectionId) {
+        if (peerFiles.removePeer(roomId, connectionId))
+            push(roomId, connectionId, "P2P_FILES_CHANGED", new JsonObject());
+    }
+
     int chatRoomCount() {
         return chat.roomCount();
     }
@@ -544,6 +593,9 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
         chat.close();
         removeChatListener.run();
         removeInteractionListener.run();
+        removePeerFileConnectionListener.run();
+        removePeerFileRoomListener.run();
+        peerFiles.clear();
         chatLimits.clear();
     }
 

@@ -19,7 +19,7 @@ public record SignalMessage(
     public SignalMessage {
         if (version != VERSION
                 || type == null
-                || !type.matches("[A-Z_]{2,48}")
+                || !type.matches("[A-Z_][A-Z0-9_]{1,47}")
                 || generation < 0
                 || !safeId(requestId)
                 || !safeId(serverEpoch)

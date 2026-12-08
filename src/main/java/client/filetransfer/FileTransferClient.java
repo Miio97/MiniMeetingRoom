@@ -100,7 +100,7 @@ public final class FileTransferClient implements AutoCloseable {
             return cancelled;
         }
 
-        private synchronized void bind(Socket value) throws IOException {
+        synchronized void bind(Socket value) throws IOException {
             if (cancelled) {
                 value.close();
                 throw new TransferException("CANCELLED", "Đã dừng truyền tệp.");
@@ -108,7 +108,7 @@ public final class FileTransferClient implements AutoCloseable {
             socket = value;
         }
 
-        private synchronized void unbind(Socket value) {
+        synchronized void unbind(Socket value) {
             if (socket == value) socket = null;
         }
 
@@ -123,7 +123,7 @@ public final class FileTransferClient implements AutoCloseable {
                 }
         }
 
-        private void check() throws IOException {
+        void check() throws IOException {
             if (isCancelled() || Thread.currentThread().isInterrupted())
                 throw new TransferException("CANCELLED", "Đã dừng truyền tệp.");
         }
@@ -559,7 +559,7 @@ public final class FileTransferClient implements AutoCloseable {
         return result;
     }
 
-    private static void validateFile(FileMetadata file) throws IOException {
+    static void validateFile(FileMetadata file) throws IOException {
         if (file == null
                 || file.id() <= 0
                 || file.sizeBytes() < 0
@@ -589,7 +589,7 @@ public final class FileTransferClient implements AutoCloseable {
         return (int) value;
     }
 
-    private static void checkSource(Upload upload) throws IOException {
+    static void checkSource(Upload upload) throws IOException {
         BasicFileAttributes current =
                 Files.readAttributes(
                         upload.source(), BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
@@ -608,7 +608,7 @@ public final class FileTransferClient implements AutoCloseable {
         }
     }
 
-    private static String hash(FileChannel source, long length, Cancellation cancellation)
+    static String hash(FileChannel source, long length, Cancellation cancellation)
             throws IOException {
         MessageDigest digest;
         try {
@@ -643,7 +643,7 @@ public final class FileTransferClient implements AutoCloseable {
                 "SOURCE_CHANGED", "Tệp nguồn đã thay đổi. Hãy hủy tác vụ và chọn lại tệp.");
     }
 
-    private static final class Reporter {
+    static final class Reporter {
         private final ProgressListener listener;
         private final String status;
         private final long total, initial, start = System.nanoTime();

@@ -1247,7 +1247,7 @@ public final class MeetingScreen extends BorderPane {
                     (f.senderName() == null || f.senderName().isBlank())
                             ? "Thành viên"
                             : f.senderName();
-            toasts.show(sender, "Đã gửi tệp: " + f.originalName(), () -> togglePanel(2));
+            toasts.show(sender, "Đang chia sẻ tệp: " + f.originalName(), () -> togglePanel(2));
         }
         Sounds.play(Sounds.Kind.FILE);
     }
