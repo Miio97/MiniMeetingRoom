@@ -41,6 +41,7 @@ public final class ChatPanel extends BorderPane {
     private final TextField input = new TextField();
     private final IconButton send = new IconButton("send", "Gửi tin nhắn");
     private final Label status = Ui.label("", "error-text");
+    private final Button older = Ui.button("Tải tin nhắn cũ hơn", "secondary", this::loadOlder);
     private final TreeMap<Long, ChatMessage> received = new TreeMap<>();
     private final PauseTransition reconnect = new PauseTransition(Duration.seconds(2));
     private final SceneManager manager;
@@ -69,6 +70,9 @@ public final class ChatPanel extends BorderPane {
         messages.setId("chat-messages");
         messages.setPadding(new Insets(16));
         if (isVideo) {
+            older.setVisible(false);
+            older.managedProperty().bind(older.visibleProperty());
+            setTop(older);
             virtualMessages.setId("chat-messages");
             virtualMessages.setCellFactory(
                     list ->
@@ -167,6 +171,7 @@ public final class ChatPanel extends BorderPane {
                                         () -> {
                                             if (disposed) return;
                                             append(batch, false);
+                                            older.setVisible(batch.size() == 50 && received.size() < MAX_MESSAGES);
                                         }))
                 .exceptionally(
                         error -> {
@@ -177,6 +182,23 @@ public final class ChatPanel extends BorderPane {
                                     });
                             return null;
                         });
+    }
+
+    private void loadOlder() {
+        if (disposed || received.isEmpty() || older.isDisabled()) return;
+        long before = received.firstKey();
+        older.setDisable(true);
+        session.chatHistory(before, 50).whenComplete((batch, error) -> Platform.runLater(() -> {
+            if (disposed) return;
+            older.setDisable(false);
+            if (error != null) {
+                status.setText(SceneManager.connectionError(error));
+                return;
+            }
+            append(batch, false);
+            older.setVisible(batch.size() == 50 && received.firstKey() < before && rows.size() < MAX_MESSAGES);
+            if (!batch.isEmpty()) virtualMessages.scrollTo(0);
+        }));
     }
 
     private void resyncChat() {
@@ -451,6 +473,7 @@ public final class ChatPanel extends BorderPane {
     }
 
     private void clear() {
+        older.setVisible(false);
         received.clear();
         rows.clear();
         pending.clear();

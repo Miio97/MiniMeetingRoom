@@ -52,6 +52,7 @@ public final class RoomInteraction {
     private volatile boolean wbOpen = true;
     private volatile Set<String> wbEditors = Set.of();
     private JsonObject document;
+    private long boardRevision = -1;
 
     public synchronized JsonObject document() { return document == null ? null : document.deepCopy(); }
 
@@ -142,6 +143,7 @@ public final class RoomInteraction {
 
     public void reset() {
         synchronized (this) {
+            boardRevision = -1;
             strokes.clear();
             screenStrokes.clear();
             document = null;
@@ -156,10 +158,20 @@ public final class RoomInteraction {
 
     public void beginSync() {
         synchronized (this) {
-            strokes.clear();
             screenStrokes.clear();
         }
         listeners.forEach(Listener::redraw);
+    }
+
+    public synchronized boolean replaceBoard(JsonArray page, long revision) {
+        if (revision >= 0 && revision < boardRevision) return false;
+        var restored = new LinkedHashMap<String, Stroke>();
+        addSnapshotStrokes(page, restored, "board");
+        strokes.clear();
+        strokes.putAll(restored);
+        boardRevision = revision;
+        listeners.forEach(Listener::redraw);
+        return true;
     }
 
     public void applySnapshot(JsonObject reply) {
@@ -199,8 +211,13 @@ public final class RoomInteraction {
         }
     }
 
-    public void onEvent(String type, JsonObject b) {
+    public synchronized void onEvent(String type, JsonObject b) {
         try {
+            if (b.has("boardRevision")) {
+                long revision = b.get("boardRevision").getAsLong();
+                if (revision <= boardRevision) return;
+                boardRevision = revision;
+            }
             switch (type) {
                 case "HAND_CHANGED" -> setHands(b.getAsJsonArray("raised"));
                 case "REACTION" -> listeners.forEach(l ->

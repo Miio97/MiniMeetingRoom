@@ -132,6 +132,7 @@ public final class MeetingScreen extends BorderPane {
                 && reconnecting
                 && state == client.meeting.MeetingSession.State.CONNECTED) {
             restoreFileTransfers();
+            if (whiteboardOpen && whiteboard != null) whiteboard.reload();
             roomError.setText("Đã kết nối lại. Bạn có thể bật lại camera và mic.");
         }
         reconnecting = waiting;
@@ -1215,6 +1216,7 @@ public final class MeetingScreen extends BorderPane {
         whiteboardOpen = !whiteboardOpen;
         if (whiteboardOpen) { documentOpen = false; documentButton.active(false); }
         if (whiteboardOpen && whiteboard == null) whiteboard = new WhiteboardPane(mediaSession, this::toggleBoard, new BoardImages(manager));
+        if (whiteboardOpen) whiteboard.reload();
         boardButton.active(whiteboardOpen);
         renderVideos();
     }

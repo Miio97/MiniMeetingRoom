@@ -99,6 +99,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
         this.removeInteractionListener = rooms.onLiveRoomClosed(interactions::removeRoom);
         this.removePeerFileRoomListener = rooms.onLiveRoomClosed(peerFiles::removeRoom);
         this.removePeerFileConnectionListener = rooms.onLiveConnectionRemoved(this::removePeerFiles);
+        interactions.startCache();
     }
 
     public void setDispatcher(ChatDispatcher dispatcher) {
@@ -407,8 +408,23 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
             return CompletableFuture.completedFuture(interact(connection, request));
         if (!java.util.Set.of("CHAT_SEND", "CHAT_HISTORY", "CHAT_STATUS").contains(request.type()))
             return SignalingServer.Handler.super.handleAsync(connection, request);
-        // Membership, chat mutation and enqueue are fenced against leave/kick/close, entirely in
-        // RAM.
+        // Disk reads run outside the membership lock. Recheck membership before returning the result.
+        com.google.gson.JsonArray history = null;
+        if ("CHAT_HISTORY".equals(request.type())) {
+            rooms.assertMember(connection.id(), request.roomId());
+            var input = request.body();
+            Long before = null;
+            if (input.has("beforeId") && !input.get("beforeId").isJsonNull()) {
+                var value = input.get("beforeId");
+                if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber())
+                    throw new SignalException("INVALID_REQUEST");
+                try { before = value.getAsBigDecimal().longValueExact(); }
+                catch (ArithmeticException invalid) { throw new SignalException("INVALID_REQUEST"); }
+            }
+            int limit = input.has("limit") ? Math.clamp(integer(input, "limit"), 1, 100) : 50;
+            history = chat.history(request.roomId(), before, limit);
+        }
+        var historyPage = history;
         var reply =
                 rooms.withChatMember(
                         connection.id(),
@@ -426,32 +442,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                             String type;
                             switch (request.type()) {
                                 case "CHAT_HISTORY" -> {
-                                    Long before = null;
-                                    if (request.body().has("beforeId")
-                                            && !request.body().get("beforeId").isJsonNull()) {
-                                        var value = request.body().get("beforeId");
-                                        if (!value.isJsonPrimitive()
-                                                || !value.getAsJsonPrimitive().isNumber())
-                                            throw new SignalException("INVALID_REQUEST");
-                                        try {
-                                            before = value.getAsBigDecimal().longValueExact();
-                                        } catch (ArithmeticException invalid) {
-                                            throw new SignalException("INVALID_REQUEST");
-                                        }
-                                    }
-                                    int limit =
-                                            request.body().has("limit")
-                                                    ? Math.min(
-                                                            100,
-                                                            Math.max(
-                                                                    1,
-                                                                    integer(
-                                                                            request.body(),
-                                                                            "limit")))
-                                                    : 50;
-                                    body.add(
-                                            "messages",
-                                            chat.history(request.roomId(), before, limit));
+                                    body.add("messages", historyPage);
                                     type = "CHAT_HISTORY_RESULT";
                                 }
                                 case "CHAT_STATUS" -> {
@@ -591,6 +582,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
     public void close() {
         catalog.close();
         chat.close();
+        interactions.close();
         removeChatListener.run();
         removeInteractionListener.run();
         removePeerFileConnectionListener.run();
@@ -600,6 +592,9 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
     }
 
     private void push(String roomId, String exceptConnection, String type, JsonObject body) {
+        if (java.util.Set.of("WB_STROKE", "WB_TEXT_UPDATED", "WB_UNDONE", "WB_CLEARED").contains(type)
+                && !(body.has("layer") && "screen".equals(body.get("layer").getAsString())))
+            interactions.stampBoardChange(roomId, body);
         var s = signaling;
         if (s == null) return;
         for (String target : rooms.roomConnections(roomId))
@@ -615,6 +610,22 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
     }
 
     private SignalMessage interact(SignalingServer.Connection connection, SignalMessage request) throws Exception {
+        String roomId = request.roomId();
+        boolean board = switch (request.type()) {
+            case "INTERACTION_SYNC" -> bool(request.body(), "includeBoard", true);
+            case "WB_STROKE", "WB_ERASE", "WB_CLEAR", "WB_UNDO" ->
+                    "board".equals(RoomInteractionStore.layer(request.body()));
+            case "WB_TEXT_UPDATE" -> true;
+            default -> false;
+        };
+        if (board) {
+            rooms.assertMember(connection.id(), roomId);
+            return interactions.withBoard(roomId, () -> interactAuthorized(connection, request));
+        }
+        return interactAuthorized(connection, request);
+    }
+
+    private SignalMessage interactAuthorized(SignalingServer.Connection connection, SignalMessage request) throws Exception {
         String roomId = request.roomId();
         return rooms.withChatMember(connection.id(), roomId, () -> {
             connection.principal(); // phiên còn hợp lệ
@@ -699,9 +710,13 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                         push(roomId, null, "WB_PERMISSION", interactions.permissions(roomId));
                     }
                     case "INTERACTION_SYNC" -> {
-                        interactions.page(roomId, body.has("after") ? integer(body, "after") : 0, out);
-                        out.add("hands", handsBody(connection, roomId).get("raised"));
-                        out.add("wb", interactions.permissions(roomId));
+                        boolean boardOnly = bool(body, "boardOnly", false);
+                        interactions.page(roomId, body.has("after") ? integer(body, "after") : 0, out,
+                                bool(body, "includeBoard", true), !boardOnly);
+                        if (!boardOnly) {
+                            out.add("hands", handsBody(connection, roomId).get("raised"));
+                            out.add("wb", interactions.permissions(roomId));
+                        }
                     }
                     default -> throw new SignalException("UNKNOWN_OPERATION");
                 }

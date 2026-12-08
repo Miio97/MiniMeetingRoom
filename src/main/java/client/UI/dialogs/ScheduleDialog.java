@@ -25,6 +25,7 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
     private static final DateTimeFormatter TIME =
             DateTimeFormatter.ofPattern("HH:mm").withResolverStyle(ResolverStyle.STRICT);
     private final SceneManager manager;
+    private final String ownerToken;
     private final TextField title = new TextField();
     private final DatePicker startDate = new DatePicker();
     private final ComboBox<String> slots = new ComboBox<>();
@@ -39,6 +40,7 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
 
     public ScheduleDialog(SceneManager manager) {
         this.manager = manager;
+        ownerToken = manager.sessionToken();
         initOwner(manager.stage());
         setTitle("Lịch hẹn");
         Ui.style(this);
@@ -60,7 +62,7 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
             if (pending) return;
             slots.setValue(null);
             slots.getItems().clear();
-            load(null);
+            load(null, false);
         });
         slots.setPromptText("HH:mm");
         slots.setConverter(new StringConverter<>() {
@@ -100,23 +102,24 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
                 Ui.label("Giờ Việt Nam. Nếu giờ kết thúc sớm hơn giờ bắt đầu, lịch kết thúc vào ngày hôm sau.",
                         "caption"),
                 Ui.row(8, Ui.button("Đặt phòng 20 người", "primary", this::book),
-                        Ui.button("Làm mới", "secondary", () -> load(null))),
+                        Ui.button("Làm mới", "secondary", () -> load(null, true))),
                 Ui.field("Lịch đã đặt", meetings), Ui.field("PIN mở phòng", pin),
                 Ui.button("Mở phòng đã chọn", "primary", this::open), status);
         content.setPrefWidth(460);
         getDialogPane().setContent(content);
-        setOnShown(event -> load(null));
+        setOnShown(event -> load(null, false));
         setOnCloseRequest(event -> {
             if (pending) event.consume();
         });
         setOnHidden(event -> pin.clear());
     }
 
-    private void load(String confirmation) {
+    private void load(String confirmation, boolean refresh) {
         busy(true);
         status.setText("Đang tải lịch hẹn…");
         LocalDate requestedDate = startDate.getValue();
-        manager.sfuSession().scheduleView(requestedDate).whenComplete((board, failure) -> Platform.runLater(() -> {
+        manager.scheduleView(requestedDate, refresh).whenComplete((board, failure) -> Platform.runLater(() -> {
+            if (!Objects.equals(ownerToken, manager.sessionToken())) return;
             if (failure != null) {
                 busy(false);
                 status.setText(confirmation == null ? SceneManager.connectionError(failure) : confirmation);
@@ -186,6 +189,7 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
         busy(true);
         status.setText("Đang đặt phòng…");
         manager.sfuSession().bookSchedule(name, slot, endsAt.toString()).whenComplete((meeting, failure) -> Platform.runLater(() -> {
+            if (!Objects.equals(ownerToken, manager.sessionToken())) return;
             if (failure != null) {
                 busy(false);
                 status.setText(SceneManager.connectionError(failure));
@@ -193,8 +197,9 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
             }
             title.clear();
             suggestedEnd = null;
+            manager.invalidateSchedule();
             load("Đã đặt phòng " + meeting.joinCode()
-                    + ". PIN 6 số do hệ thống tạo sẽ được gửi qua email trước giờ họp 10 phút.");
+                    + ". PIN 6 số do hệ thống tạo sẽ được gửi qua email trước giờ họp 10 phút.", true);
         }));
     }
 
