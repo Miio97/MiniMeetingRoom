@@ -16,6 +16,24 @@ import java.util.Properties;
 public final class JakartaOtpMailSender implements OtpMailSender {
     @Override
     public void send(String email, String purpose, String code) throws MailDeliveryException {
+        String subject =
+                switch (purpose) {
+                    case "REGISTER" -> "Mini Meeting Room - Xác thực đăng ký";
+                    case "VERIFY" -> "Mini Meeting Room - Xác thực email tài khoản";
+                    default -> "Mini Meeting Room - Đặt lại mật khẩu";
+                };
+        deliver(
+                email,
+                subject,
+                "Mã xác thực của bạn: "
+                        + code
+                        + "\n\n"
+                        + "Mã có hiệu lực trong 5 phút và chỉ dùng một lần. Không chia sẻ mã"
+                        + " cho bất kỳ ai.\n"
+                        + "Nếu bạn không yêu cầu, hãy bỏ qua email này.");
+    }
+
+    public void deliver(String email, String subject, String body) throws MailDeliveryException {
         try {
             Properties configuration = new Properties();
             Path file = Path.of(setting("MMR_MAIL_CONFIG", "config/mail.private.properties"));
@@ -48,21 +66,8 @@ public final class JakartaOtpMailSender implements OtpMailSender {
             MimeMessage message = new MimeMessage(session);
             message.setFrom(new InternetAddress(from, true));
             message.setRecipient(Message.RecipientType.TO, new InternetAddress(email, true));
-            String subject =
-                    switch (purpose) {
-                        case "REGISTER" -> "Mini Meeting Room - Xác thực đăng ký";
-                        case "VERIFY" -> "Mini Meeting Room - Xác thực email tài khoản";
-                        default -> "Mini Meeting Room - Đặt lại mật khẩu";
-                    };
             message.setSubject(subject, StandardCharsets.UTF_8.name());
-            message.setText(
-                    "Mã xác thực của bạn: "
-                            + code
-                            + "\n\n"
-                            + "Mã có hiệu lực trong 5 phút và chỉ dùng một lần. Không chia sẻ mã"
-                            + " cho bất kỳ ai.\n"
-                            + "Nếu bạn không yêu cầu, hãy bỏ qua email này.",
-                    StandardCharsets.UTF_8.name());
+            message.setText(body, StandardCharsets.UTF_8.name());
             try (Transport transport = session.getTransport("smtp")) {
                 transport.connect(host, numericPort, user, password);
                 transport.sendMessage(message, message.getAllRecipients());

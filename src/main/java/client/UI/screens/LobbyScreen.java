@@ -120,6 +120,15 @@ public final class LobbyScreen extends BorderPane {
                                         Ui.label("Xin chào, " + parts[parts.length - 1], "title"),
                                         Ui.label("Hôm nay bạn muốn kết nối với ai?", "muted")),
                                 Ui.spacer(),
+                                manager.usesSignalingRooms()
+                                        ? Ui.button("Lịch hẹn", "secondary", () -> {
+                                            if (joining || reopening) return;
+                                            new client.UI.dialogs.ScheduleDialog(manager).showAndWait()
+                                                    .ifPresent(room -> {
+                                                        if (!disposed) manager.preJoin(room);
+                                                    });
+                                        })
+                                        : new Label(),
                                 status));
 
         // --- THẺ TẠO PHÒNG & THAM GIA PHÒNG ---

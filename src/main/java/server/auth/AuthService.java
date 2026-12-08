@@ -846,7 +846,7 @@ FROM Nguoi_Dung WHERE Ma_Nguoi_Dung=? FOR UPDATE
                 user.username(),
                 user.displayName(),
                 user.email(),
-                emailOtp != null && emailOtp.isEmailVerified(connection, user.id(), user.email()));
+                emailOtp != null && EmailOtpService.isEmailVerified(connection, user.id(), user.email()));
     }
 
     private String randomToken() {

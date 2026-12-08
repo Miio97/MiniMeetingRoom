@@ -15,6 +15,7 @@ import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -270,7 +271,7 @@ public final class MeetingSession implements AutoCloseable {
     private volatile String pin = "";
     private volatile long joinedAt;
     private State currentState = State.READY;
-    private Intent createIntent, reopenIntent, joinIntent, exitIntent;
+    private Intent createIntent, reopenIntent, joinIntent, exitIntent, scheduleIntent;
 
     public MeetingSession(String token, Instant expiresAt) {
         this(token, expiresAt, SignalingClient::new);
@@ -621,6 +622,47 @@ public final class MeetingSession implements AutoCloseable {
                     pin = "";
                     return preview;
                 });
+    }
+
+    public CompletableFuture<common.meeting.ScheduledMeeting.Board> scheduleView(LocalDate date) {
+        return submit(() -> {
+            JsonObject body = new JsonObject();
+            if (date != null) body.addProperty("date", date.toString());
+            return JSON.fromJson(
+                    command("SCHEDULE_VIEW", null, body, UUID.randomUUID().toString()).body(),
+                    common.meeting.ScheduledMeeting.Board.class);
+        });
+    }
+
+    public CompletableFuture<common.meeting.ScheduledMeeting> bookSchedule(
+            String title, String start, String end) {
+        return submit(() -> {
+            JsonObject body = new JsonObject();
+            body.addProperty("title", title);
+            body.addProperty("startsAt", start);
+            body.addProperty("endsAt", end);
+            if (scheduleIntent == null || !scheduleIntent.body().equals(body))
+                scheduleIntent = new Intent(UUID.randomUUID().toString(), body.deepCopy());
+            var meeting = decode(command("SCHEDULE_BOOK", null, body, scheduleIntent.id()),
+                    "meeting", common.meeting.ScheduledMeeting.class);
+            scheduleIntent = null;
+            return meeting;
+        });
+    }
+
+    public CompletableFuture<RoomPreview> openSchedule(String code, String suppliedPin) {
+        return submit(() -> {
+            JsonObject body = new JsonObject();
+            body.addProperty("joinCode", code);
+            body.addProperty("pin", suppliedPin);
+            RoomSnapshot opened = decode(command(
+                    "SCHEDULE_OPEN", null, body, UUID.randomUUID().toString()), "room", RoomSnapshot.class);
+            RoomPreview found = new RoomPreview(
+                    opened.roomId(), opened.joinCode(), opened.name(), opened.status(),
+                    opened.locked(), opened.capacity(), opened.participants().size());
+            prepare(found, suppliedPin);
+            return found;
+        });
     }
 
     public CompletableFuture<RoomPreview> lookup(String code, String suppliedPin) {

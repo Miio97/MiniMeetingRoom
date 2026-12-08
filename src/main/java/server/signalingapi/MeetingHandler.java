@@ -20,7 +20,8 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
     @Override
     public boolean validatesTransactionally(String action) {
         return rooms.usesRoomRoutines()
-                && java.util.Set.of("CREATE_ROOM", "JOIN_ROOM", "LEAVE_ROOM").contains(action);
+                && java.util.Set.of("CREATE_ROOM", "JOIN_ROOM", "LEAVE_ROOM",
+                        "SCHEDULE_BOOK", "SCHEDULE_OPEN").contains(action);
     }
 
     private static final Gson JSON = new Gson();
@@ -211,6 +212,24 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                     response.add("room", JSON.toJsonTree(room));
                     type = "ROOM_CREATED";
                 }
+                case "SCHEDULE_VIEW" -> {
+                    response = JSON.toJsonTree(rooms.scheduleView(connection.principal(),
+                            body.has("date") ? text(body, "date", 10) : null)).getAsJsonObject();
+                    type = "SCHEDULE_VIEW";
+                }
+                case "SCHEDULE_BOOK" -> {
+                    var meeting = rooms.book(connection.principal(), request.requestId(),
+                            text(body, "title", 100), text(body, "startsAt", 40),
+                            body.has("endsAt") ? text(body, "endsAt", 40) : null);
+                    response.add("meeting", JSON.toJsonTree(meeting));
+                    type = "SCHEDULE_BOOKED";
+                }
+                case "SCHEDULE_OPEN" -> {
+                    var room = rooms.openSchedule(connection.principal(),
+                            text(body, "joinCode", 20), text(body, "pin", 6));
+                    response.add("room", JSON.toJsonTree(room));
+                    type = "SCHEDULE_OPENED";
+                }
                 case "REOPEN_ROOM" -> {
                     var room =
                             rooms.reopen(
@@ -360,6 +379,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
         }
         if (java.util.Set.of(
                         "CREATE_ROOM",
+                        "SCHEDULE_OPEN",
                         "REOPEN_ROOM",
                         "JOIN_ROOM",
                         "ADMISSION_STATUS",

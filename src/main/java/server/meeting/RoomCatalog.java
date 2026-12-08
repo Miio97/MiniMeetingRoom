@@ -160,9 +160,11 @@ public final class RoomCatalog implements AutoCloseable {
                                     + " NULL),EXISTS(SELECT 1 FROM Tin_Nhan m WHERE"
                                     + " m.Ma_Phong=p.Ma_Phong),EXISTS(SELECT 1 FROM"
                                     + " MMR_Phong_Van_Hanh x WHERE x.Ma_Phong=p.Ma_Phong) FROM"
-                                    + " Phong_Hop p WHERE p.Ma_Chu_Phong=? OR EXISTS(SELECT 1 FROM"
+                                    + " Phong_Hop p WHERE (p.Ma_Chu_Phong=? OR EXISTS(SELECT 1 FROM"
                                     + " Thanh_Vien_Phong h WHERE h.Ma_Phong=p.Ma_Phong AND"
-                                    + " h.Ma_Nguoi_Dung=?) ORDER BY "
+                                    + " h.Ma_Nguoi_Dung=?)) AND NOT EXISTS (SELECT 1 FROM"
+                                    + " MMR_Phong_Van_Hanh y WHERE y.Ma_Phong=p.Ma_Phong AND"
+                                    + " y.Server_Epoch='reserved') ORDER BY "
                                         + priority
                                         + "p.Ngay_Tao DESC,p.Ma_Phong DESC LIMIT ?")) {
             query.setLong(1, watch.user);

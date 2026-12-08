@@ -486,7 +486,7 @@ INSERT INTO Nguoi_Dung (Ten_Dang_Nhap, Mat_Khau_Bam, Ten_Hien_Thi, Email) VALUES
      * Uses a separate purpose in the existing OTP table so requesting a new reset cannot erase an
      * already verified email. The caller holds the account lock, never a challenge lock.
      */
-    boolean isEmailVerified(Connection connection, long accountId, String rawEmail)
+    public static boolean isEmailVerified(Connection connection, long accountId, String rawEmail)
             throws SQLException {
         String email = normalizedEmail(rawEmail);
         if (email.isEmpty()) return false;

@@ -12,6 +12,8 @@ import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -104,6 +106,7 @@ public final class RoomService implements AutoCloseable {
     }
 
     private ScheduledExecutorService cleanup;
+    private ScheduledRoomReminders scheduleReminders;
     private boolean started, closed;
 
     public RoomService(
@@ -152,6 +155,10 @@ public final class RoomService implements AutoCloseable {
                     Executors.newSingleThreadScheduledExecutor(
                             Thread.ofPlatform().daemon().name("room-history-cleanup").factory());
             cleanup.scheduleWithFixedDelay(this::maintenanceTick, 5, 5, TimeUnit.SECONDS);
+            if (repository.usesRoutines() && repository.scheduleSchemaAvailable()) {
+                scheduleReminders =
+                        new ScheduledRoomReminders(repository, instanceId, clock, this::scheduledPin);
+            }
         }
     }
 
@@ -248,6 +255,99 @@ public final class RoomService implements AutoCloseable {
             }
             openingLock.readLock().unlock();
         }
+    }
+
+
+    public ScheduledMeeting.Board scheduleView(SessionPrincipal principal, String date)
+            throws SQLException {
+        checkPrincipal(principal);
+        requireScheduleSchema();
+        Instant now = clock.instant();
+        LocalDate earliest = ScheduleTimes.earliestDate(now);
+        LocalDate selected = earliest;
+        if (date != null) {
+            try {
+                LocalDate requested = LocalDate.parse(date);
+                if (requested.isAfter(earliest)) selected = requested;
+            } catch (DateTimeParseException invalid) {
+                throw new RoomException("INVALID_REQUEST");
+            }
+        }
+        return new ScheduledMeeting.Board(
+                ScheduleTimes.slots(selected, now).stream().map(Instant::toString).toList(),
+                repository.schedules(principal.userId(), instanceId, now),
+                selected.toString(), earliest.toString());
+    }
+
+    public ScheduledMeeting book(
+            SessionPrincipal principal, String requestId, String title, String startsAt, String endsAt)
+            throws SQLException {
+        checkPrincipal(principal);
+        requireScheduleSchema();
+        requestId(requestId);
+        if (maxParticipants < 20) throw new RoomException("ROOM_CAPACITY_POLICY");
+        if (title == null || title.isBlank() || title.strip().length() > 100)
+            throw new RoomException("INVALID_ROOM");
+        if (startsAt == null) throw new RoomException("SCHEDULE_SLOT_UNAVAILABLE");
+        Instant start;
+        try {
+            start = Instant.parse(startsAt);
+        } catch (java.time.format.DateTimeParseException failure) {
+            throw new RoomException("SCHEDULE_SLOT_UNAVAILABLE");
+        }
+        Instant end = ScheduleTimes.end(start, endsAt);
+        for (int attempt = 0; ; attempt++) {
+            String joinCode = code();
+            try {
+                return repository.reserve(principal, requestId, instanceId, opaque("r_"), joinCode,
+                        title.strip(), pins.hash(scheduledPin(joinCode)), start, end, clock.instant());
+            } catch (SQLException failure) {
+                if (attempt == 7 || failure.getErrorCode() != 1062) throw failure;
+            }
+        }
+    }
+
+    public RoomSnapshot openSchedule(SessionPrincipal principal, String joinCode, String suppliedPin)
+            throws SQLException {
+        checkPrincipal(principal);
+        requireScheduleSchema();
+        String normalized = roomIdentifier(joinCode);
+        boolean pinMatches = suppliedPin != null && suppliedPin.matches("[0-9]{6}")
+                && java.security.MessageDigest.isEqual(
+                        scheduledPin(normalized).getBytes(StandardCharsets.US_ASCII),
+                        suppliedPin.getBytes(StandardCharsets.US_ASCII));
+
+        openingLock.readLock().lock();
+        boolean reserved = false;
+        try {
+            synchronized (lock) {
+                available();
+                reserved = rooms.size() + openingRooms < MAX_ROOMS
+                        && pendingHistory.size() < MAX_ROOMS + MAX_LIVE_CONNECTIONS;
+                if (reserved) openingRooms++;
+            }
+            var room = repository.activateSchedule(
+                    principal, instanceId, epoch, normalized, pinMatches, reserved, clock.instant());
+            synchronized (lock) {
+                return snapshot(rooms.computeIfAbsent(
+                        room.roomId(), ignored -> new LiveRoom(room, clock.instant())));
+            }
+        } finally {
+            synchronized (lock) {
+                if (reserved) openingRooms--;
+            }
+            openingLock.readLock().unlock();
+        }
+    }
+
+    private void requireScheduleSchema() {
+        if (scheduleReminders == null) throw new RoomException("SCHEDULE_SCHEMA_REQUIRED");
+    }
+
+    private String scheduledPin(String joinCode) {
+        byte[] value = fingerprint("SCHEDULE_PIN", joinCode);
+        int number = Math.floorMod(java.nio.ByteBuffer.wrap(value).getInt(), 1_000_000);
+        return String.format(java.util.Locale.ROOT, "%06d", number);
     }
 
     public RoomPreview lookup(SessionPrincipal principal, String joinCode, String pin)
@@ -1604,6 +1704,7 @@ public final class RoomService implements AutoCloseable {
                 if (closed) return;
                 closed = true;
                 worker = cleanup;
+                if (scheduleReminders != null) scheduleReminders.close();
                 if (legacy != null) {
                     try {
                         legacy.close();

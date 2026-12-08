@@ -1,8 +1,10 @@
 package server.meeting;
 
 import common.meeting.RoomStatus;
+import common.meeting.ScheduledMeeting;
 
 import server.auth.ConnectionProvider;
+import server.auth.EmailOtpService;
 import server.auth.SessionPrincipal;
 import server.database.DatabaseConnection;
 
@@ -425,7 +427,7 @@ public final class RoomRepository {
                     try (PreparedStatement statement =
                             connection.prepareStatement(
                                     ROOM_SELECT
-                                            + "WHERE x.Instance_ID=? AND x.Server_Epoch<>'legacy'"
+                                            + "WHERE x.Instance_ID=? AND x.Server_Epoch NOT IN ('legacy','reserved')"
                                             + " AND "
                                             + selector
                                             + " FOR UPDATE")) {
@@ -960,6 +962,257 @@ public final class RoomRepository {
                 rows.getString(10),
                 rows.getString(11),
                 rows.getTimestamp(12, utc()).toInstant().toString());
+    }
+
+
+    boolean scheduleSchemaAvailable() throws SQLException {
+        try (var connection = connections.getConnection();
+                var statement = connection.createStatement()) {
+            statement.executeQuery("SELECT Ma_Lich_Hen, Gui_Luc, Da_Gui_Luc FROM MMR_Lich_Dat_Phong WHERE 1=0").close();
+            return true;
+        } catch (SQLException failure) {
+            if ("42S02".equals(failure.getSQLState())) return false;
+            throw failure;
+        }
+    }
+
+    List<ScheduledMeeting> schedules(long owner, String instance, Instant now)
+            throws SQLException {
+        try (var connection = connections.getConnection();
+                var query = connection.prepareStatement("""
+                        SELECT p.Ma_Phong_Tham_Gia, l.Tieu_De, l.Bat_Dau_Luc, l.Ket_Thuc_Luc, x.Server_Epoch
+                        FROM Lich_Hen l JOIN MMR_Lich_Dat_Phong s USING (Ma_Lich_Hen)
+                        JOIN Phong_Hop p ON p.Ma_Phong=l.Ma_Phong
+                        JOIN MMR_Phong_Van_Hanh x ON x.Ma_Phong=p.Ma_Phong
+                        WHERE l.Ma_Nguoi_Tao=? AND s.Instance_ID=? AND l.Ngay_Xoa IS NULL
+                          AND l.Bat_Dau_Luc>? ORDER BY l.Bat_Dau_Luc
+                        """)) {
+            query.setLong(1, owner);
+            query.setString(2, instance);
+            timestamp(query, 3, now.minus(ScheduleTimes.OPEN_WINDOW));
+            try (var rows = query.executeQuery()) {
+                var meetings = new ArrayList<ScheduledMeeting>();
+                while (rows.next()) {
+                    Instant start = rows.getTimestamp(3, utc()).toInstant();
+                    meetings.add(new ScheduledMeeting(
+                            rows.getString(1), rows.getString(2), start.toString(),
+                            rows.getTimestamp(4, utc()).toInstant().toString(),
+                            "reserved".equals(rows.getString(5))));
+                }
+                return meetings;
+            }
+        }
+    }
+
+    ScheduledMeeting reserve(
+            SessionPrincipal principal, String requestId, String instance, String opaque,
+            String code, String title, String pinHash, Instant start, Instant end, Instant now)
+            throws SQLException {
+        return transaction(connection -> {
+            lockSession(connection, principal, now);
+            try (var query = connection.prepareStatement("""
+                    SELECT p.Ma_Phong_Tham_Gia, l.Tieu_De, l.Bat_Dau_Luc, l.Ket_Thuc_Luc,
+                           s.Instance_ID, x.Server_Epoch
+                    FROM MMR_Lich_Dat_Phong s JOIN Lich_Hen l USING (Ma_Lich_Hen)
+                    JOIN Phong_Hop p ON p.Ma_Phong=l.Ma_Phong
+                    JOIN MMR_Phong_Van_Hanh x ON x.Ma_Phong=p.Ma_Phong
+                    WHERE s.Ma_Nguoi_Tao=? AND s.Request_ID=?
+                    """)) {
+                query.setLong(1, principal.userId());
+                query.setString(2, requestId);
+                try (var rows = query.executeQuery()) {
+                    if (rows.next()) {
+                        if (!title.equals(rows.getString(2))
+                                || !start.equals(rows.getTimestamp(3, utc()).toInstant())
+                                || !end.equals(rows.getTimestamp(4, utc()).toInstant())
+                                || !instance.equals(rows.getString(5)))
+                            throw new RoomException("REQUEST_ID_REUSE");
+                        return new ScheduledMeeting(rows.getString(1), title,
+                                start.toString(), end.toString(),
+                                "reserved".equals(rows.getString(6)));
+                    }
+                }
+            }
+            if (!ScheduleTimes.canBook(start, now))
+                throw new RoomException("SCHEDULE_SLOT_UNAVAILABLE");
+            scheduleEmail(connection, principal.userId());
+            try (var query = connection.prepareStatement("""
+                    SELECT COUNT(*), COUNT(CASE WHEN Bat_Dau_Luc<? AND Ket_Thuc_Luc>? THEN 1 END)
+                    FROM Lich_Hen WHERE Ma_Nguoi_Tao=? AND Ngay_Xoa IS NULL AND Ket_Thuc_Luc>?
+                    """)) {
+                timestamp(query, 1, end);
+                timestamp(query, 2, start);
+                query.setLong(3, principal.userId());
+                timestamp(query, 4, now);
+                try (var rows = query.executeQuery()) {
+                    rows.next();
+                    if (rows.getInt(1) >= 200) throw new RoomException("SCHEDULE_LIMIT_EXCEEDED");
+                    if (rows.getInt(2) != 0) throw new RoomException("SCHEDULE_TIME_CONFLICT");
+                }
+            }
+            long room;
+            try (var insert = connection.prepareStatement("""
+                    INSERT INTO Phong_Hop (Ma_Phong_Tham_Gia, Ten_Phong, Ma_PIN_Bam, Ma_Chu_Phong,
+                        Trang_Thai, Da_Khoa, So_Nguoi_Toi_Da, Ngay_Tao)
+                    VALUES (?, ?, ?, ?, 'DA_DONG', FALSE, 20, ?)
+                    """, Statement.RETURN_GENERATED_KEYS)) {
+                insert.setString(1, code);
+                insert.setString(2, title);
+                insert.setString(3, pinHash);
+                insert.setLong(4, principal.userId());
+                timestamp(insert, 5, now);
+                insert.executeUpdate();
+                room = generated(insert);
+            }
+            try (var insert = connection.prepareStatement("""
+                    INSERT INTO MMR_Phong_Van_Hanh (Ma_Phong, Room_Opaque_ID, Instance_ID, Server_Epoch, Ngay_Tao)
+                    VALUES (?, ?, ?, 'reserved', ?)
+                    """)) {
+                insert.setLong(1, room);
+                insert.setString(2, opaque);
+                insert.setString(3, instance);
+                timestamp(insert, 4, now);
+                insert.executeUpdate();
+            }
+            long appointment;
+            try (var insert = connection.prepareStatement("""
+                    INSERT INTO Lich_Hen (Ma_Nguoi_Tao, Tieu_De, Bat_Dau_Luc, Ket_Thuc_Luc, Lap_Lai, Ma_Phong)
+                    VALUES (?, ?, ?, ?, 'KHONG', ?)
+                    """, Statement.RETURN_GENERATED_KEYS)) {
+                insert.setLong(1, principal.userId());
+                insert.setString(2, title);
+                timestamp(insert, 3, start);
+                timestamp(insert, 4, end);
+                insert.setLong(5, room);
+                insert.executeUpdate();
+                appointment = generated(insert);
+            }
+            try (var insert = connection.prepareStatement("""
+                    INSERT INTO MMR_Lich_Dat_Phong (Ma_Lich_Hen, Ma_Nguoi_Tao, Request_ID, Instance_ID, Gui_Luc)
+                    VALUES (?, ?, ?, ?, ?)
+                    """)) {
+                insert.setLong(1, appointment);
+                insert.setLong(2, principal.userId());
+                insert.setString(3, requestId);
+                insert.setString(4, instance);
+                timestamp(insert, 5, start.minus(ScheduleTimes.REMINDER_LEAD));
+                insert.executeUpdate();
+            }
+            return new ScheduledMeeting(code, title, start.toString(), end.toString(), true);
+        });
+    }
+
+    StoredRoom activateSchedule(
+            SessionPrincipal principal, String instance, String epoch, String code,
+            boolean pinMatches, boolean admissionAllowed, Instant now) throws SQLException {
+        return transaction(connection -> {
+            lockSession(connection, principal, now);
+            requireCurrentJoinSession(connection, principal, now);
+            long roomId;
+            Instant start;
+            try (var query = connection.prepareStatement("""
+                    SELECT l.Ma_Phong, l.Bat_Dau_Luc
+                    FROM Lich_Hen l JOIN MMR_Lich_Dat_Phong s USING (Ma_Lich_Hen)
+                    JOIN Phong_Hop p ON p.Ma_Phong=l.Ma_Phong
+                    WHERE p.Ma_Phong_Tham_Gia=? AND s.Instance_ID=? AND l.Ma_Nguoi_Tao=?
+                      AND l.Ngay_Xoa IS NULL FOR UPDATE
+                    """)) {
+                query.setString(1, code);
+                query.setString(2, instance);
+                query.setLong(3, principal.userId());
+                try (var rows = query.executeQuery()) {
+                    if (!rows.next()) throw new RoomException("SCHEDULE_NOT_FOUND");
+                    roomId = rows.getLong(1);
+                    start = rows.getTimestamp(2, utc()).toInstant();
+                }
+            }
+            StoredRoom room = loadRoomForUpdate(connection, roomId);
+            if (room == null || room.hostId() != principal.userId())
+                throw new RoomException("HOST_REQUIRED");
+            if (!pinMatches) throw new RoomException("WRONG_PIN");
+            if (epoch.equals(room.epoch()) && room.status() != RoomStatus.CLOSED) return room;
+            if (!"reserved".equals(room.epoch())) throw new RoomException("SCHEDULE_ALREADY_OPENED");
+            if (now.isBefore(start)) throw new RoomException("SCHEDULE_TOO_EARLY");
+            if (!ScheduleTimes.canOpen(start, now)) throw new RoomException("SCHEDULE_EXPIRED");
+            if (room.capacity() > participantPolicy) throw new RoomException("ROOM_CAPACITY_POLICY");
+            if (!admissionAllowed) throw new RoomException("SERVER_CAPACITY");
+
+            try (var update = connection.prepareStatement(
+                    "UPDATE MMR_Phong_Van_Hanh SET Server_Epoch=? WHERE Ma_Phong=?")) {
+                update.setString(1, epoch);
+                update.setLong(2, room.id());
+                update.executeUpdate();
+            }
+            try (var update = connection.prepareStatement(
+                    "UPDATE Phong_Hop SET Trang_Thai='CHO', Ngay_Dong=NULL WHERE Ma_Phong=?")) {
+                update.setLong(1, room.id());
+                update.executeUpdate();
+            }
+            return loadRoom(connection, room.id());
+        });
+    }
+
+    record Reminder(long appointment, long owner, String code, String title, Instant start) {}
+
+    Reminder claimReminder(String instance, Instant now) throws SQLException {
+        return transaction(connection -> {
+            Reminder reminder;
+            try (var query = connection.prepareStatement("""
+                    SELECT s.Ma_Lich_Hen, l.Ma_Nguoi_Tao, p.Ma_Phong_Tham_Gia, l.Tieu_De, l.Bat_Dau_Luc
+                    FROM MMR_Lich_Dat_Phong s JOIN Lich_Hen l USING (Ma_Lich_Hen)
+                    JOIN Phong_Hop p ON p.Ma_Phong=l.Ma_Phong
+                    WHERE s.Instance_ID=? AND s.Da_Gui_Luc IS NULL AND s.Gui_Luc>? AND s.Gui_Luc<=?
+                      AND l.Bat_Dau_Luc>? AND l.Ngay_Xoa IS NULL
+                    ORDER BY s.Gui_Luc LIMIT 1 FOR UPDATE SKIP LOCKED
+                    """)) {
+                query.setString(1, instance);
+                timestamp(query, 2, now.minus(ScheduleTimes.REMINDER_LEAD));
+                timestamp(query, 3, now);
+                timestamp(query, 4, now);
+                try (var rows = query.executeQuery()) {
+                    if (!rows.next()) return null;
+                    reminder = new Reminder(rows.getLong(1), rows.getLong(2), rows.getString(3),
+                            rows.getString(4), rows.getTimestamp(5, utc()).toInstant());
+                }
+            }
+            try (var update = connection.prepareStatement(
+                    "UPDATE MMR_Lich_Dat_Phong SET Gui_Luc=? WHERE Ma_Lich_Hen=?")) {
+                timestamp(update, 1, now.plusSeconds(60));
+                update.setLong(2, reminder.appointment());
+                update.executeUpdate();
+            }
+            return reminder;
+        });
+    }
+
+    String reminderEmail(long owner) throws SQLException {
+        return transaction(connection -> scheduleEmail(connection, owner));
+    }
+
+    private static String scheduleEmail(Connection connection, long owner) throws SQLException {
+        String email;
+        try (var query = connection.prepareStatement(
+                "SELECT Email FROM Nguoi_Dung WHERE Ma_Nguoi_Dung=? AND Trang_Thai='HOAT_DONG' FOR UPDATE")) {
+            query.setLong(1, owner);
+            try (var rows = query.executeQuery()) {
+                email = rows.next() ? rows.getString(1) : null;
+            }
+        }
+        if (!EmailOtpService.isEmailVerified(connection, owner, email))
+            throw new RoomException("SCHEDULE_EMAIL_REQUIRED");
+        return email;
+    }
+
+    void completeReminder(long appointment, Instant now) throws SQLException {
+        try (var connection = connections.getConnection();
+                var update = connection.prepareStatement("""
+                        UPDATE MMR_Lich_Dat_Phong SET Da_Gui_Luc=?
+                        WHERE Ma_Lich_Hen=? AND Da_Gui_Luc IS NULL
+                        """)) {
+            timestamp(update, 1, now);
+            update.setLong(2, appointment);
+            update.executeUpdate();
+        }
     }
 
     private static long generated(PreparedStatement statement) throws SQLException {
