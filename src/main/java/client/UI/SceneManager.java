@@ -5,6 +5,7 @@ import client.UI.model.MeetingUiModels;
 import client.UI.screens.*;
 import client.auth.AuthClient;
 import client.auth.DeviceSessionStore;
+import client.auth.LobbyCache;
 import client.filetransfer.FileTransferClient;
 
 import common.auth.AuthResponse;
@@ -31,6 +32,7 @@ import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
@@ -75,16 +77,36 @@ public final class SceneManager {
                     java.util.concurrent.TimeUnit.SECONDS,
                     new java.util.concurrent.ArrayBlockingQueue<>(2),
                     Thread.ofPlatform().daemon().name("mini-meeting-room-read").factory());
-    private java.util.List<RoomInfo> recentRooms;
-    private long recentRoomsAt;
+    private final ExecutorService cacheWorker = Executors.newSingleThreadExecutor(
+            Thread.ofPlatform().daemon().name("mini-meeting-cache").factory());
+    private volatile LobbyCache lobbyCache;
 
-    public java.util.List<RoomInfo> recentRooms() {
-        return recentRooms;
+    public void readCachedRooms(Consumer<LobbyCache.Rooms> show) {
+        LobbyCache owner = lobbyCache;
+        CompletableFuture.supplyAsync(owner::rooms, cacheWorker).thenAcceptAsync(page -> {
+            if (!closing && owner == lobbyCache) show.accept(page);
+        }, Platform::runLater);
     }
 
-    public void cacheRecentRooms(java.util.List<RoomInfo> rooms) {
-        recentRooms = rooms.stream().limit(200).toList();
-        recentRoomsAt = System.nanoTime();
+    public void cacheRecentRooms(java.util.List<RoomInfo> rooms, boolean hasMore) {
+        LobbyCache owner = lobbyCache;
+        cacheWorker.execute(() -> owner.saveRooms(rooms, hasMore));
+    }
+
+    public CompletableFuture<ScheduledMeeting.Board> scheduleView(java.time.LocalDate date, boolean refresh) {
+        var session = sfuSession();
+        LobbyCache owner = lobbyCache;
+        return CompletableFuture.supplyAsync(() -> refresh ? null : owner.schedule(date), cacheWorker)
+                .thenCompose(cached -> cached != null ? CompletableFuture.completedFuture(cached)
+                        : session.scheduleView(date).thenApplyAsync(board -> {
+                            if (owner == lobbyCache) owner.saveSchedule(board);
+                            return board;
+                        }, cacheWorker));
+    }
+
+    public void invalidateSchedule() {
+        LobbyCache owner = lobbyCache;
+        cacheWorker.execute(owner::invalidateSchedule);
     }
 
     private final ReadOnlyBooleanWrapper logoutPending = new ReadOnlyBooleanWrapper();
@@ -466,7 +488,10 @@ public final class SceneManager {
 
     /** Cập nhật phần trình bày từ snapshot của server; không giữ PIN trên client. */
     public void updateRoom(RoomInfo next) {
-        recentRooms = null;
+        LobbyCache owner = lobbyCache;
+        // The signaling lobby reconciles its cached preview when the user returns from a meeting.
+        if (!usesSignalingRooms() && owner != null && !next.equals(roomInfo))
+            cacheWorker.execute(owner::invalidateRooms);
         roomInfo = java.util.Objects.requireNonNull(next);
         room =
                 new MeetingUiModels.Room(
@@ -617,8 +642,14 @@ public final class SceneManager {
         }
         if (sessionToken != null && !java.util.Objects.equals(sessionToken, response.token()))
             closeSfuSession();
-        recentRooms = null;
-        recentRoomsAt = 0;
+        String server = null;
+        try {
+            if (sessionStore.isPersistent()) server = authClient.cacheServer();
+        } catch (IOException unavailable) {
+            // Display data can still be cached in memory.
+        }
+        lobbyCache = sessionStore.lobbyCache(server, response.user().id());
+        cacheWorker.execute(lobbyCache::load);
         authenticatedUser = response.user();
         sessionToken = response.token();
         pendingToken = null;
@@ -930,8 +961,7 @@ public final class SceneManager {
 
     private void clearSession() {
         logoutPending.set(false);
-        recentRooms = null;
-        recentRoomsAt = 0;
+        lobbyCache = null;
         closeSfuSession();
         sessionExpiresAt = null;
         authenticatedUser = null;
@@ -1035,6 +1065,7 @@ public final class SceneManager {
         pendingToken = null;
         authWorker.shutdownNow();
         roomReadWorker.shutdownNow();
+        cacheWorker.shutdown();
         fileTransferClient.close();
         stage.hide();
         applicationExit.run();
@@ -1049,6 +1080,7 @@ public final class SceneManager {
         pendingToken = null;
         authWorker.shutdownNow();
         roomReadWorker.shutdownNow();
+        cacheWorker.shutdown();
         fileTransferClient.close();
     }
 
@@ -1207,6 +1239,7 @@ public final class SceneManager {
     public void requestOpenSchedule(
             String code, String pin, Consumer<RoomInfo> success, Consumer<Throwable> failure) {
         var session = sfuSession();
+        invalidateSchedule();
         deliverMeetingRoom(
                 session.openSchedule(code, pin).thenCompose(preview -> session.join(false, false)),
                 success, failure);

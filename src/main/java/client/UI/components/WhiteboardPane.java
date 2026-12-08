@@ -42,6 +42,8 @@ public final class WhiteboardPane extends BorderPane implements RoomInteraction.
     private final ArrayDeque<Pt> outbox = new ArrayDeque<>();
     private final PauseTransition pump = new PauseTransition(Duration.millis(60)); // <= ~16 request/s
     private final Label error = Ui.label("", "error-text");
+    private boolean reloadPending, reloadFailed;
+    private int boardWrites, reloadGeneration;
     private final Label viewOnlyBadge = Ui.label("Bạn chỉ có quyền xem", "caption");
     private final Button clear;
     private final MenuButton permissionMenu = new MenuButton("Quyền");
@@ -188,13 +190,51 @@ public final class WhiteboardPane extends BorderPane implements RoomInteraction.
         error.managedProperty().bind(error.textProperty().isNotEmpty());
         error.visibleProperty().bind(error.managedProperty());
         error.setTooltip(new Tooltip("Bấm để thử tải lại các ảnh chưa tải được."));
-        error.setOnMouseClicked(e -> { if (images != null) { images.retryFailed(); error.setText(""); paintAll(); } });
+        error.setOnMouseClicked(e -> {
+            if (reloadFailed) reload();
+            else if (images != null) { images.retryFailed(); error.setText(""); paintAll(); }
+        });
         setTop(toolbars);
         BorderPane.setMargin(holder, new javafx.geometry.Insets(12, 0, 0, 0));
         setCenter(holder);
         setBottom(error);
         setMinSize(0, 0);
         model.addListener(this);
+    }
+
+    public void reload() {
+        reloadGeneration++;
+        reloadPending = true;
+        reloadFailed = false;
+        getTop().setDisable(true);
+        getCenter().setDisable(true);
+        error.setText("Đang tải bảng trắng…");
+        reloadWhenReady();
+    }
+
+    private void reloadWhenReady() {
+        if (closed || !reloadPending || boardWrites > 0 || !outbox.isEmpty() || imageUpload) return;
+        reloadPending = false;
+        int generation = reloadGeneration;
+        session.reloadWhiteboard().whenComplete((unused, failure) -> Platform.runLater(() -> {
+            if (closed || generation != reloadGeneration) return;
+            reloadFailed = failure != null;
+            getTop().setDisable(reloadFailed);
+            getCenter().setDisable(reloadFailed);
+            error.setText(failure == null ? "" : "Chưa tải được bảng trắng. Bấm vào đây để tải lại.");
+            paintAll();
+        }));
+    }
+
+    private java.util.concurrent.CompletableFuture<JsonObject> writeBoard(String type, JsonObject body) {
+        boardWrites++;
+        var sent = session.interact(type, body);
+        sent.whenComplete((reply, failure) -> Platform.runLater(() -> {
+            boardWrites--;
+            // Let the write's FX callback apply its acknowledgement before starting the read.
+            if (reloadPending) Platform.runLater(this::reloadWhenReady);
+        }));
+        return sent;
     }
 
     private ToggleButton toolButton(String label, String kind, boolean isEraser, ToggleGroup group) {
@@ -385,6 +425,7 @@ public final class WhiteboardPane extends BorderPane implements RoomInteraction.
             imageUpload = true; error.setText("Đang thu nhỏ, nén và gửi ảnh…");
             images.upload(image).whenComplete((uploaded, failure) -> Platform.runLater(() -> {
                 imageUpload = false;
+                if (reloadPending) Platform.runLater(this::reloadWhenReady);
                 if (closed) return;
                 if (failure != null) { error.setText("Không dán được ảnh: " + failure.getMessage()); return; }
                 if (!canDraw()) { error.setText("Quyền vẽ đã thay đổi. Ảnh đã gửi có trong mục Tệp."); return; }
@@ -734,7 +775,7 @@ public final class WhiteboardPane extends BorderPane implements RoomInteraction.
         body.addProperty("x", x);
         body.addProperty("y", y);
         if ("IMAGE".equals(s.kind)) { body.addProperty("w", objectW); body.addProperty("h", objectH); }
-        session.interact("WB_TEXT_UPDATE", body).whenComplete((reply, failure) -> Platform.runLater(() -> {
+        writeBoard("WB_TEXT_UPDATE", body).whenComplete((reply, failure) -> Platform.runLater(() -> {
             if (closed) return;
             error.setText(failure == null ? "" : SceneManager.connectionError(failure));
             if (failure == null) model.updateText(reply);
@@ -763,7 +804,7 @@ public final class WhiteboardPane extends BorderPane implements RoomInteraction.
         body.addProperty("layer", "board");
         if ("TEXT".equals(kind) || "IMAGE".equals(kind)) body.addProperty("text", text);
         body.add("pts", flat);
-        session.interact("WB_STROKE", body).whenComplete((r, e) -> Platform.runLater(() -> {
+        writeBoard("WB_STROKE", body).whenComplete((r, e) -> Platform.runLater(() -> {
             if (closed) return;
             if (e != null) model.remove(id, "board");
             error.setText(e == null ? "" : SceneManager.connectionError(e));
@@ -808,7 +849,7 @@ public final class WhiteboardPane extends BorderPane implements RoomInteraction.
         body.addProperty("layer", "board");
         body.add("pts", flat);
         inFlight = true;
-        session.interact("WB_STROKE", body).whenComplete((r, e) -> Platform.runLater(() -> {
+        writeBoard("WB_STROKE", body).whenComplete((r, e) -> Platform.runLater(() -> {
             inFlight = false;
             error.setText(e == null ? "" : SceneManager.connectionError(e));
             if (!outbox.isEmpty() && !closed) pump.playFromStart();
@@ -818,7 +859,7 @@ public final class WhiteboardPane extends BorderPane implements RoomInteraction.
     private void undo() {
         var body = new JsonObject();
         body.addProperty("layer", "board");
-        session.interact("WB_UNDO", body).whenComplete((r, e) -> Platform.runLater(() -> {
+        writeBoard("WB_UNDO", body).whenComplete((r, e) -> Platform.runLater(() -> {
             if (e != null) { error.setText(SceneManager.connectionError(e)); return; }
             String id = r.get("id").getAsString();
             if (!id.isEmpty()) model.remove(id, "board");
@@ -828,7 +869,7 @@ public final class WhiteboardPane extends BorderPane implements RoomInteraction.
     private void clearAll() {
         var body = new JsonObject();
         body.addProperty("layer", "board");
-        session.interact("WB_CLEAR", body).whenComplete((r, e) -> Platform.runLater(() -> {
+        writeBoard("WB_CLEAR", body).whenComplete((r, e) -> Platform.runLater(() -> {
             if (e != null) error.setText(SceneManager.connectionError(e));
             else model.clearBoard("board");
         }));

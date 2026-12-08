@@ -102,6 +102,16 @@ public final class DeviceSessionStore {
         return path != null;
     }
 
+    public LobbyCache lobbyCache(String server, long userId) {
+        Path file = null;
+        if (path != null && server != null) {
+            UUID endpoint = UUID.nameUUIDFromBytes(server.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            file = path.resolveSibling(path.getFileName() + ".cache")
+                    .resolve(endpoint + "-" + userId + ".json");
+        }
+        return new LobbyCache(file, clock);
+    }
+
     public String clientInfo() throws IOException {
         return path == null ? null : access(state -> "device:" + state.deviceId);
     }

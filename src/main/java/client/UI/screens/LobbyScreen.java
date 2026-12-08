@@ -39,7 +39,7 @@ public final class LobbyScreen extends BorderPane {
 
     private final java.util.Map<Long, RoomInfo> catalogRooms = new java.util.LinkedHashMap<>();
     private java.util.Set<Long> cleaningRooms = java.util.Set.of();
-    private long catalogRevision;
+    private long catalogUpdates;
 
     private void catalogUpdate(client.meeting.MeetingSession.CatalogUpdate update) {
         if (disposed) return;
@@ -48,7 +48,7 @@ public final class LobbyScreen extends BorderPane {
         for (long id : update.removed()) catalogRooms.remove(id);
         for (var room : update.rooms()) catalogRooms.put(room.id(), room);
         cleaningRooms = update.cleaning();
-        catalogRevision = update.revision();
+        catalogUpdates++;
         var combined = new java.util.LinkedHashMap<Long, RoomInfo>();
         if (expandedRooms && renderedRooms != null)
             for (var room : renderedRooms) combined.put(room.id(), room);
@@ -64,8 +64,8 @@ public final class LobbyScreen extends BorderPane {
         int visible =
                 expandedRooms ? Math.max(10, renderedRooms == null ? 10 : renderedRooms.size()) : 3;
         renderRooms(ordered.subList(0, Math.min(visible, ordered.size())));
-        manager.cacheRecentRooms(ordered);
         hasMoreRooms = ordered.size() > visible || ordered.size() >= 200;
+        manager.cacheRecentRooms(ordered, ordered.size() >= 200);
         moreRooms.setVisible(hasMoreRooms);
         moreRooms.setManaged(hasMoreRooms);
     }
@@ -341,26 +341,30 @@ public final class LobbyScreen extends BorderPane {
         moreRooms.setId("more-recent-rooms");
         moreRooms.setVisible(false);
         moreRooms.setManaged(false);
-        List<RoomInfo> cached = manager.recentRooms();
-        if (cached == null) {
-            loadRooms();
-        } else {
-            hasMoreRooms = cached.size() >= 3;
-            renderRooms(cached.subList(0, Math.min(3, cached.size())));
-            roomStatus.setText("Đang hiển thị dữ liệu đã lưu.");
-            moreRooms.setVisible(hasMoreRooms);
-            moreRooms.setManaged(hasMoreRooms);
-        }
-        roomUpdates = new javafx.animation.Timeline();
-        if (!Boolean.getBoolean("mmr.test.disableCatalog")) {
-            catalogWatch =
-                    manager.sfuSession()
-                            .watchCatalog(
-                                    update ->
-                                            javafx.application.Platform.runLater(
-                                                    () -> catalogUpdate(update)));
-            scheduleCatalogViewport();
-        }
+        roomStatus.setText("Đang tải danh sách phòng…");
+        roomUpdates = new javafx.animation.Timeline(new javafx.animation.KeyFrame(
+                Duration.seconds(2), event -> {
+                    if (catalogUpdates == 0 && renderedRooms == null) loadRooms(false);
+                }));
+        manager.readCachedRooms(cached -> {
+            if (disposed) return;
+            if (cached != null && !loading && renderedRooms == null) {
+                renderCachedRooms(cached, 3);
+                roomStatus.setText("Đang hiển thị dữ liệu đã lưu.");
+            }
+            if (!Boolean.getBoolean("mmr.test.disableCatalog")) {
+                var focus = renderedRooms == null ? List.<Long>of()
+                        : renderedRooms.stream().map(RoomInfo::id).toList();
+                catalogWatch = manager.sfuSession().watchCatalog(
+                        update -> javafx.application.Platform.runLater(() -> catalogUpdate(update)), focus);
+                scheduleCatalogViewport();
+            }
+            if (renderedRooms == null && !loading) {
+                // The live catalog normally supplies the first page in the subscription reply.
+                if (catalogWatch != null) roomUpdates.playFromStart();
+                else loadRooms(false);
+            }
+        });
     }
 
     private void actionsPending(boolean value) {
@@ -369,8 +373,19 @@ public final class LobbyScreen extends BorderPane {
     }
 
     private void loadRooms() {
-        if (catalogWatch != null) manager.sfuSession().refreshCatalog();
-        loadRooms(false, false);
+        if (disposed || loading || reopening) return;
+        if (catalogWatch == null) {
+            loadRooms(false);
+            return;
+        }
+        expandedRooms = false;
+        refresh.setDisable(true);
+        manager.sfuSession().refreshCatalog().whenComplete((ignored, failure) ->
+                javafx.application.Platform.runLater(() -> {
+                    if (disposed) return;
+                    refresh.setDisable(loading);
+                    if (failure != null) loadRooms(false);
+                }));
     }
 
     private void loadRooms(boolean background) {
@@ -380,7 +395,32 @@ public final class LobbyScreen extends BorderPane {
     private void loadMoreRooms() {
         if (loading || !hasMoreRooms) return;
         expandedRooms = true;
-        loadRooms(false, true);
+        loading = true;
+        moreRooms.setDisable(true);
+        long updatesAtStart = catalogUpdates;
+        manager.readCachedRooms(cached -> {
+            if (disposed) return;
+            loading = false;
+            moreRooms.setDisable(false);
+            if (updatesAtStart != catalogUpdates) {
+                loadMoreRooms();
+                return;
+            }
+            int shown = renderedRooms.size();
+            if (cached != null && cached.rooms().size() > shown) {
+                renderCachedRooms(cached, shown + 10);
+            } else if (hasMoreRooms) {
+                loadRooms(false, true);
+            }
+        });
+    }
+
+    private void renderCachedRooms(client.auth.LobbyCache.Rooms page, int limit) {
+        int end = Math.min(limit, page.rooms().size());
+        renderRooms(page.rooms().subList(0, end));
+        hasMoreRooms = end < page.rooms().size() || page.hasMore();
+        moreRooms.setVisible(hasMoreRooms);
+        moreRooms.setManaged(hasMoreRooms);
     }
 
     private void loadRooms(boolean background, boolean append) {
@@ -391,6 +431,7 @@ public final class LobbyScreen extends BorderPane {
         moreRooms.setDisable(true);
         if (!background) roomStatus.setText("Đang tải danh sách phòng…");
         String token = manager.sessionToken();
+        long updatesAtStart = catalogUpdates;
         int offset = append && renderedRooms != null ? renderedRooms.size() : 0;
         int desired =
                 append
@@ -419,6 +460,7 @@ public final class LobbyScreen extends BorderPane {
                     refresh.setDisable(false);
                     moreRooms.setDisable(false);
                     if (manager.sessionExpired(response)) return;
+                    if (!append && catalogUpdates != updatesAtStart) return;
                     if (!response.success()) {
                         catalogError = true;
                         roomStatus.setText(response.message());
@@ -433,11 +475,9 @@ public final class LobbyScreen extends BorderPane {
                     hasMoreRooms = response.hasMoreRooms();
                     moreRooms.setVisible(hasMoreRooms);
                     moreRooms.setManaged(hasMoreRooms);
-                    manager.cacheRecentRooms(recent);
-                    if (catalogRevision == 0 || append) {
-                        if (!background || catalogError || !recent.equals(renderedRooms))
-                            renderRooms(recent);
-                    }
+                    manager.cacheRecentRooms(recent, hasMoreRooms);
+                    if (!background || catalogError || !recent.equals(renderedRooms))
+                        renderRooms(recent);
                     catalogError = false;
                 },
                 cause -> {
@@ -445,6 +485,7 @@ public final class LobbyScreen extends BorderPane {
                         loading = false;
                         refresh.setDisable(false);
                         moreRooms.setDisable(false);
+                        if (!append && catalogUpdates != updatesAtStart) return;
                         catalogError = true;
                         roomStatus.setText(SceneManager.connectionError(cause));
                     }

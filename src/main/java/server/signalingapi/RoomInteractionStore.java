@@ -5,9 +5,10 @@ import com.google.gson.*;
 import common.signaling.SignalException;
 
 import java.util.*;
+import java.util.concurrent.*;
 
-/** RAM only, giống RoomChatStore. Gọi bên trong rooms.withChatMember(...). */
-final class RoomInteractionStore {
+/** Live interaction state. Idle whiteboards can be detached from the JVM heap. */
+final class RoomInteractionStore implements AutoCloseable {
     static final Set<String> REACTIONS = Set.of("LIKE", "CLAP", "HEART", "LAUGH", "WOW", "PARTY");
     private static final Set<String> KINDS = Set.of("PEN", "LINE", "ARROW", "RECT", "ELLIPSE", "TEXT", "IMAGE");
     private static final Set<String> LAYERS = Set.of("board", "screen");
@@ -20,6 +21,66 @@ final class RoomInteractionStore {
     }
 
     private final Map<String, Board> boards = new HashMap<>();
+    private final Map<String, Long> revisions = new HashMap<>();
+
+    synchronized void stampBoardChange(String room, JsonObject event) {
+        event.addProperty("boardRevision", revisions.merge(room, 1L, Long::sum));
+    }
+    private record ArchivedBoard(DiskSnapshot<Board> file) {}
+    private final Map<String, ArchivedBoard> archived = new HashMap<>();
+    private final Map<String, Long> lastUse = new HashMap<>();
+    private final Map<String, Integer> boardRequests = new HashMap<>();
+    private final ScheduledExecutorService maintenance = Executors.newSingleThreadScheduledExecutor(
+            Thread.ofPlatform().daemon().name("whiteboard-cache").factory());
+
+    void startCache() {
+        maintenance.scheduleWithFixedDelay(() -> spillIdleBoards(System.nanoTime() - TimeUnit.SECONDS.toNanos(30)),
+                30, 30, TimeUnit.SECONDS);
+    }
+
+    synchronized void spillIdleBoards(long cutoff) {
+        lastUse.entrySet().removeIf(entry -> {
+            String room = entry.getKey();
+            if (entry.getValue() > cutoff || boardRequests.containsKey(room)) return false;
+            Board board = boards.remove(boardKey(room, "board"));
+            if (board != null) archived.put(room, new ArchivedBoard(new DiskSnapshot<>(board, Board.class)));
+            return true;
+        });
+    }
+
+    /** Load before entering the membership lock; pin the board until the authorized operation ends. */
+    <T> T withBoard(String room, Callable<T> action) throws Exception {
+        ArchivedBoard entry;
+        synchronized (this) {
+            boardRequests.merge(room, 1, Integer::sum);
+            entry = archived.get(room);
+        }
+        try {
+            if (entry != null) restoreBoard(room, entry);
+            return action.call();
+        } finally {
+            synchronized (this) {
+                boardRequests.computeIfPresent(room, (key, n) -> n == 1 ? null : n - 1);
+                if (boards.containsKey(boardKey(room, "board"))) lastUse.put(room, System.nanoTime());
+            }
+        }
+    }
+
+    private void restoreBoard(String room, ArchivedBoard entry) throws SignalException {
+        // Concurrent openers share one disk read. Other rooms can continue processing strokes.
+        synchronized (entry) {
+            synchronized (this) {
+                if (archived.get(room) != entry) return;
+            }
+            Board restored = entry.file().read();
+            synchronized (this) {
+                if (archived.remove(room, entry)) {
+                    boards.put(boardKey(room, "board"), restored);
+                    entry.file().close();
+                }
+            }
+        }
+    }
     private final Map<String, Set<String>> hands = new HashMap<>();
     private final Map<String, Boolean> open = new HashMap<>();
     private final Map<String, Set<String>> editors = new HashMap<>();
@@ -217,6 +278,10 @@ final class RoomInteractionStore {
     synchronized void clear(String room, String layer) { boards.remove(boardKey(room, layer)); }
 
     synchronized void removeRoom(String room) {
+        var entry = archived.remove(room);
+        if (entry != null) entry.file().close();
+        lastUse.remove(room);
+        revisions.remove(room);
         boards.remove(boardKey(room, "board"));
         boards.remove(boardKey(room, "screen"));
         hands.remove(room);
@@ -225,12 +290,25 @@ final class RoomInteractionStore {
         documents.remove(room);
     }
 
+    @Override public synchronized void close() {
+        maintenance.shutdownNow();
+        archived.values().forEach(entry -> entry.file().close());
+        archived.clear();
+        boards.clear();
+        lastUse.clear();
+        revisions.clear();
+    }
+
     /** Một trang snapshot, giữ dưới giới hạn frame. */
     synchronized void page(String room, int after, JsonObject out) {
+        page(room, after, out, true, true);
+    }
+
+    synchronized void page(String room, int after, JsonObject out, boolean includeBoard, boolean includeScreen) {
         var strokes = new JsonArray();
         int budget = 0, last = after;
         boolean done = true;
-        Board board = boards.get(boardKey(room, "board"));
+        Board board = includeBoard ? boards.get(boardKey(room, "board")) : null;
         if (board != null)
             for (var s : board.strokes.values()) {
                 int seq = s.get("seq").getAsInt();
@@ -244,7 +322,8 @@ final class RoomInteractionStore {
         out.add("strokes", strokes);
         out.addProperty("done", done);
         out.addProperty("next", last);
-        if (after == 0) {
+        out.addProperty("boardRevision", revisions.getOrDefault(room, 0L));
+        if (includeScreen && after == 0) {
             var screen = new JsonArray();
             Board sb = boards.get(boardKey(room, "screen"));
             if (sb != null) sb.strokes.values().forEach(s -> screen.add(s.deepCopy()));

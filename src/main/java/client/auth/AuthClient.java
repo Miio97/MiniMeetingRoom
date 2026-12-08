@@ -62,6 +62,11 @@ public final class AuthClient {
         fixedTls = tls;
     }
 
+    public String cacheServer() throws IOException {
+        Settings settings = fixedSettings != null ? fixedSettings : Settings.load();
+        return settings.host() + ":" + settings.port();
+    }
+
     public AuthResponse login(String username, String password) throws IOException {
         return login(username, password, null);
     }
@@ -434,7 +439,7 @@ public final class AuthClient {
         }
     }
 
-    private static boolean validRoom(RoomInfo room) {
+    static boolean validRoom(RoomInfo room) {
         return room != null
                 && room.id() > 0
                 && room.hostId() > 0

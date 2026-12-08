@@ -510,18 +510,41 @@ public final class MeetingSession implements AutoCloseable {
 
     private void syncInteraction() {
         interaction.beginSync();
-        syncPage(0).thenCompose(ignored -> interact("DOC_GET", new JsonObject()))
+        var body = new JsonObject();
+        body.addProperty("includeBoard", false);
+        interact("INTERACTION_SYNC", body).thenAccept(reply -> {
+            reply.add("strokes", new com.google.gson.JsonArray());
+            interaction.applySnapshot(reply);
+        }).thenCompose(ignored -> interact("DOC_GET", new JsonObject()))
                 .thenAccept(interaction::updateDocument).exceptionally(e -> null);
     }
 
-    private CompletableFuture<Void> syncPage(int after) {
+    public CompletableFuture<Void> reloadWhiteboard() {
+        var expected = snapshot;
+        if (expected == null) return CompletableFuture.failedFuture(new SignalException("CONNECTION_STATE"));
+        return boardPage(client, expected.roomId(), 0, -1, new com.google.gson.JsonArray(), 2);
+    }
+
+    private CompletableFuture<Void> boardPage(SignalingClient transport, String roomId, int after,
+            long revision, com.google.gson.JsonArray strokes, int retries) {
+        if (transport == null || client != transport || snapshot == null || !roomId.equals(snapshot.roomId()))
+            return CompletableFuture.failedFuture(new SignalException("STALE_ROOM"));
         var body = new JsonObject();
         body.addProperty("after", after);
-        return interact("INTERACTION_SYNC", body).thenCompose(r -> {
-            interaction.applySnapshot(r);
-            return r.get("done").getAsBoolean()
-                    ? CompletableFuture.<Void>completedFuture(null)
-                    : syncPage(r.get("next").getAsInt());
+        body.addProperty("boardOnly", true);
+        return transport.request("INTERACTION_SYNC", roomId, body).thenCompose(reply -> {
+            var r = reply.body();
+            if (client != transport || snapshot == null || !roomId.equals(snapshot.roomId()))
+                return CompletableFuture.failedFuture(new SignalException("STALE_ROOM"));
+            long current = r.has("boardRevision") ? r.get("boardRevision").getAsLong() : -1;
+            if (after == 0 || revision == current) {
+                strokes.addAll(r.getAsJsonArray("strokes"));
+                if (!r.get("done").getAsBoolean())
+                    return boardPage(transport, roomId, r.get("next").getAsInt(), current, strokes, retries);
+                if (interaction.replaceBoard(strokes, current)) return CompletableFuture.completedFuture(null);
+            }
+            if (retries == 0) return CompletableFuture.failedFuture(new SignalException("BOARD_CHANGED"));
+            return boardPage(transport, roomId, 0, -1, new com.google.gson.JsonArray(), retries - 1);
         });
     }
 
