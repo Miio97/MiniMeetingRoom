@@ -14,9 +14,7 @@ import common.meeting.RoomResponse;
 
 import server.config.ServerConfig;
 import server.database.DatabaseConnection;
-import server.filetransfer.FileMetadataRepository;
-import server.filetransfer.FileStorageService;
-import server.filetransfer.FileTransferServer;
+import server.filetransfer.LegacyFileCleanup;
 import server.filetransfer.TransferConfig;
 import server.meeting.RoomService;
 import server.messaging.ChatService;
@@ -333,7 +331,7 @@ public final class AuthServer implements AutoCloseable {
 
     public static void main(String[] args) {
         AtomicReference<AuthServer> runningServer = new AtomicReference<>();
-        AtomicReference<FileTransferServer> runningFiles = new AtomicReference<>();
+        AtomicReference<LegacyFileCleanup> legacyFiles = new AtomicReference<>();
         AtomicReference<server.meeting.ImmediateRoomCleanup> runningCleanup =
                 new AtomicReference<>();
         AtomicBoolean cleanupStarted = new AtomicBoolean();
@@ -347,12 +345,8 @@ public final class AuthServer implements AutoCloseable {
                     } finally {
                         var roomCleanup = runningCleanup.get();
                         if (roomCleanup != null) roomCleanup.close();
-                        FileTransferServer files = runningFiles.get();
-                        if (files != null)
-                            try {
-                                files.close();
-                            } catch (IOException error) {
-                            }
+                        LegacyFileCleanup files = legacyFiles.get();
+                        if (files != null) files.close();
                         DatabaseConnection.close();
                     }
                 };
@@ -441,17 +435,14 @@ public final class AuthServer implements AutoCloseable {
             var authRooms = new server.rooms.RoomService(true);
             String legacyInstance = server.config.MeetingSecrets.load().instanceId();
             authRooms.legacyOwner(legacyInstance);
+            var files = new LegacyFileCleanup(transferConfig, legacyInstance);
+            legacyFiles.set(files);
             var contentCleanup =
                     new server.meeting.ImmediateRoomCleanup(
                             DatabaseConnection::getConnection,
                             legacyInstance,
-                            id -> {
-                                var service = runningFiles.get();
-                                if (service != null) service.cleanupRoom(id);
-                            },
-                            id ->
-                                    runningFiles.get() != null
-                                            && runningFiles.get().hasPendingRoom(id),
+                            files::clean,
+                            files::pending,
                             () -> {});
             runningCleanup.set(contentCleanup);
             authRooms.setReopenGuard(contentCleanup);
@@ -467,18 +458,8 @@ public final class AuthServer implements AutoCloseable {
                             legacyRooms);
             runningServer.set(server);
 
-            FileTransferServer files = fileServer(tls, transferConfig, legacyInstance);
-            runningFiles.set(files);
             contentCleanup.start();
             server.start();
-            if (files != null) {
-                files.start();
-                System.out.println(
-                        "File transfer TCP/TLS đã sẵn sàng tại "
-                                + transferConfig.bind()
-                                + ":"
-                                + files.port());
-            }
 
             System.out.println("Auth server TLS đã sẵn sàng tại " + listenerAddress(server));
 
@@ -493,7 +474,7 @@ public final class AuthServer implements AutoCloseable {
                             + e.getMessage()
                             + ").");
             System.err.println(
-                    "Kiểm tra cổng auth/file.transfer.port và địa chỉ bind: cổng có thể đã được"
+                    "Kiểm tra cổng auth và địa chỉ bind: cổng có thể đã được"
                         + " server khác sử dụng. Nếu auth server đã chạy, chỉ cần chạy client; để"
                         + " khởi động lại, hãy dừng server cũ trước.");
             exitCode = 1;
@@ -505,7 +486,7 @@ public final class AuthServer implements AutoCloseable {
                             + "). Kiểm tra db.url, db.user, db.password trong"
                             + " config/auth-server.properties hoặc các biến MMR_DB_*. Nếu thiếu"
                             + " Transfer_Id, áp dụng database/migrations/001_file_transfer.sql"
-                            + " trước khi bật file transfer. Nếu thiếu bảng Lich_Hen, áp dụng"
+                            + " để hỗ trợ dọn tệp của các phòng cũ. Nếu thiếu bảng Lich_Hen, áp dụng"
                             + " database/migrations/002_lich_hen.sql cho database hiện có"
                             + " (SCHEMA_NOT_READY).");
             exitCode = 1;
@@ -563,28 +544,4 @@ public final class AuthServer implements AutoCloseable {
         return server.listener.getInetAddress().getHostAddress() + ":" + server.port();
     }
 
-    static FileTransferServer fileServer(SSLContext tls, TransferConfig config) throws IOException {
-        return fileServer(tls, config, null);
-    }
-
-    static FileTransferServer fileServer(SSLContext tls, TransferConfig config, String instance)
-            throws IOException {
-        if (!config.enabled()) return null;
-        FileStorageService storage =
-                new FileStorageService(
-                        config.storagePath(),
-                        config.quotaBytes(),
-                        config.maxFileBytes(),
-                        config.maxPendingPerUser(),
-                        config.expiry(),
-                        config.resumeEnabled());
-        try {
-            var repository = new FileMetadataRepository();
-            if (instance != null) repository.legacyOwner(instance);
-            return new FileTransferServer(tls, config, repository, storage);
-        } catch (IOException | RuntimeException e) {
-            storage.close();
-            throw e;
-        }
-    }
 }

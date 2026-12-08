@@ -5,6 +5,8 @@ import client.UI.VietnamTime;
 import client.filetransfer.FileTransferClient;
 import client.filetransfer.FileTransferClient.Cancellation;
 import client.filetransfer.FileTransferClient.Progress;
+import client.filetransfer.PeerFileClient;
+import client.meeting.MeetingSession;
 
 import common.filetransfer.FileMetadata;
 import common.filetransfer.TransferException;
@@ -14,18 +16,19 @@ import javafx.geometry.Insets;
 import javafx.scene.control.*;
 import javafx.scene.layout.*;
 import javafx.stage.FileChooser;
+import javafx.stage.Window;
 
 import java.io.File;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
-/** Existing file tab, now connected to the room-authorized TLS service. */
+/** Room file announcements and downloads directly from the sharing participant. */
 public final class FilePanel extends BorderPane implements AutoCloseable {
     private final SceneManager manager;
-    private final FileTransferClient client;
-    private final String token;
+    private final MeetingSession session;
     private final String roomIdentity;
     private final long roomId;
     private final Consumer<FileMetadata> onNewFile;
@@ -42,13 +45,15 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
                     new ArrayBlockingQueue<>(8),
                     runnable -> daemon(runnable, "mini-meeting-files"),
                     new ThreadPoolExecutor.AbortPolicy());
-    private final ScheduledExecutorService events =
-            Executors.newSingleThreadScheduledExecutor(
+    private final ExecutorService events =
+            Executors.newSingleThreadExecutor(
                     runnable -> daemon(runnable, "mini-meeting-file-events"));
     private final Cancellation eventCancellation = new Cancellation();
+    private final AtomicBoolean refreshNeeded = new AtomicBoolean();
+    private final AtomicBoolean refreshing = new AtomicBoolean();
+    private final Runnable stopWatching;
     private volatile boolean disposed;
     private boolean primed;
-    private long afterId;
 
     public FilePanel(SceneManager manager) {
         this(manager, file -> {});
@@ -57,13 +62,10 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
     public FilePanel(SceneManager manager, Consumer<FileMetadata> onNewFile) {
         this.manager = manager;
         this.onNewFile = Objects.requireNonNull(onNewFile);
-        client = manager.fileTransferClient();
-        token = manager.sessionToken();
+        session = manager.hasVideoRoom() ? manager.sfuSession() : null;
         roomId = manager.serverRoom().id();
-        roomIdentity =
-                manager.hasVideoRoom() && manager.sfuSession().snapshot() != null
-                        ? manager.sfuSession().snapshot().roomId()
-                        : null;
+        var room = session == null ? null : session.snapshot();
+        roomIdentity = room == null ? null : room.roomId();
         list.setPadding(new Insets(16));
         setCenter(Ui.scroll(list));
         Button send = Ui.button("+  Gửi tệp", "primary", this::chooseUpload);
@@ -71,7 +73,14 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
         VBox bottom = Ui.column(8, send, status);
         bottom.setPadding(new Insets(12));
         setBottom(bottom);
-        events.scheduleWithFixedDelay(this::refresh, 0, 3, TimeUnit.SECONDS);
+        if (roomIdentity == null) {
+            send.setDisable(true);
+            status.setText("Phòng này chưa hỗ trợ chia sẻ tệp trực tiếp.");
+            stopWatching = () -> {};
+        } else {
+            stopWatching = session.watchPeerFiles(roomIdentity, this::requestRefresh);
+            requestRefresh();
+        }
     }
 
     private static Thread daemon(Runnable runnable, String name) {
@@ -80,39 +89,91 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
         return thread;
     }
 
-    private void refresh() {
+    private void requestRefresh() {
         if (disposed) return;
+        refreshNeeded.set(true);
+        if (!refreshing.compareAndSet(false, true)) return;
         try {
-            List<FileMetadata> available =
-                    client.listFiles(token, roomId, afterId, eventCancellation);
-            for (FileMetadata file : available) afterId = Math.max(afterId, file.id());
-            fx(
-                    () -> {
-                        if (primed) {
-                            long selfId = manager.authenticatedUser().id();
-                            for (FileMetadata file : available) {
-                                if (!files.containsKey(file.id()) && file.userId() != selfId) {
-                                    onNewFile.accept(file);
-                                }
-                            }
-                        }
-                        primed = true;
-                        available.forEach(this::addFile);
-                        status.setText(
-                                files.isEmpty()
-                                        ? "Chưa có tệp trong phòng."
-                                        : "Tệp được lưu trên máy chủ · TCP/TLS");
-                    });
-        } catch (Exception error) {
-            fx(() -> status.setText("Chưa cập nhật được danh sách: " + message(error)));
+            events.execute(this::refresh);
+        } catch (RejectedExecutionException stopped) {
+            refreshing.set(false);
         }
+    }
+
+    private void refresh() {
+        try {
+            while (!disposed && refreshNeeded.getAndSet(false)) {
+                try {
+                    List<FileMetadata> available =
+                            session.peerFiles(roomIdentity).listFiles(0, eventCancellation);
+                    fx(() -> showAvailable(available));
+                } catch (Exception error) {
+                    fx(() -> status.setText("Chưa cập nhật được danh sách: " + message(error)));
+                }
+            }
+        } finally {
+            refreshing.set(false);
+            if (refreshNeeded.get()) requestRefresh();
+        }
+    }
+
+    private void showAvailable(List<FileMetadata> available) {
+        Set<Long> visible = new HashSet<>();
+        for (FileMetadata file : available) {
+            if (file.roomId() != roomId) continue;
+            visible.add(file.id());
+            TransferRow row = files.get(file.id());
+            if (row == null) {
+                if (primed && file.userId() != manager.authenticatedUser().id()) {
+                    onNewFile.accept(file);
+                }
+                addFile(file);
+            } else {
+                row.shared = true;
+                if (!row.running) row.download.setDisable(false);
+            }
+        }
+        for (var iterator = files.entrySet().iterator(); iterator.hasNext(); ) {
+            var entry = iterator.next();
+            if (visible.contains(entry.getKey())) continue;
+            TransferRow row = entry.getValue();
+            row.shared = false;
+            row.download.setDisable(true);
+            row.retry.setDisable(true);
+            if (!row.running && row.destination == null) {
+                list.getChildren().remove(row.view);
+                transfers.remove(row);
+                iterator.remove();
+            } else if (!row.running && !row.finished) {
+                row.state.setText("Người gửi đã ngừng chia sẻ tệp.");
+            }
+        }
+        primed = true;
+        status.setText(visible.isEmpty() ? "Chưa có tệp đang chia sẻ."
+                : "Tải trực tiếp từ người gửi · TLS");
+    }
+
+    static boolean confirmShare(Window owner, String fileName) {
+        Alert confirmation = new Alert(Alert.AlertType.CONFIRMATION);
+        confirmation.initOwner(owner);
+        confirmation.setTitle("Chia sẻ tệp trực tiếp");
+        confirmation.setHeaderText("Chia sẻ " + fileName + " với các thành viên trong phòng?");
+        confirmation.setContentText(
+                "Cả phòng sẽ nhận thông báo có tệp mới cùng tên và dung lượng tệp. "
+                        + "Người tải kết nối trực tiếp và có thể thấy địa chỉ mạng của bạn. "
+                        + "Giữ ứng dụng trực tuyến và giữ nguyên tệp cho đến khi họ tải xong.");
+        var agree = new ButtonType("Chia sẻ", ButtonBar.ButtonData.OK_DONE);
+        var cancel = new ButtonType("Hủy", ButtonBar.ButtonData.CANCEL_CLOSE);
+        confirmation.getButtonTypes().setAll(cancel, agree);
+        Ui.style(confirmation);
+        return confirmation.showAndWait().filter(agree::equals).isPresent();
     }
 
     private void chooseUpload() {
         FileChooser chooser = new FileChooser();
         chooser.setTitle("Chọn tệp để chia sẻ trong phòng");
         File source = chooser.showOpenDialog(manager.stage());
-        if (source == null) return;
+        if (source == null || !confirmShare(manager.stage(), source.getName()) || disposed) return;
         TransferRow row = new TransferRow(source.getName());
         row.source = source.toPath();
         row.uploadId = UUID.randomUUID();
@@ -132,6 +193,7 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
     }
 
     private void chooseDownload(TransferRow row) {
+        if (!row.shared) return;
         FileChooser chooser = new FileChooser();
         chooser.setTitle("Lưu " + row.file.originalName());
         chooser.setInitialFileName(row.file.originalName());
@@ -143,7 +205,7 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
     }
 
     private void start(TransferRow row) {
-        if (disposed || row.running) return;
+        if (disposed || row.running || roomIdentity == null || row.source == null && !row.shared) return;
         row.cancellation = new Cancellation();
         row.cancelRequested = false;
         row.pauseRequested = false;
@@ -171,6 +233,8 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
 
     private void transfer(TransferRow row) {
         try {
+            PeerFileClient client = session.peerFiles(roomIdentity);
+            row.client = client;
             FileMetadata completed = null;
             if (row.source != null) {
                 if (row.upload == null)
@@ -180,13 +244,12 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
                                             row.source,
                                             row.uploadId,
                                             row.cancellation,
-                                            p -> progress(row, p))
-                                    .inMeeting(roomIdentity);
+                                            p -> progress(row, p));
                 completed =
-                        client.upload(token, row.upload, row.cancellation, p -> progress(row, p));
+                        client.upload(row.upload, row.cancellation, p -> progress(row, p));
             } else
                 client.download(
-                        token, row.file, row.destination, row.cancellation, p -> progress(row, p));
+                        row.file, row.destination, row.cancellation, p -> progress(row, p));
             FileMetadata uploaded = completed;
             fx(
                     () -> {
@@ -196,12 +259,13 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
                         row.progress.setProgress(1);
                         row.state.setText(
                                 uploaded != null
-                                        ? "Gửi thành công · Đã xác minh SHA-256"
+                                        ? "Đã thông báo chia sẻ"
                                         : "Đã lưu: " + row.destination);
                         if (uploaded != null) {
-                            row.file = uploaded;
+                            list.getChildren().remove(row.view);
+                            transfers.remove(row);
                             addFile(uploaded);
-                        } else row.download.setDisable(false);
+                        } else row.download.setDisable(!row.shared);
                     });
         } catch (Exception error) {
             if (row.cancelRequested) cleanupCancelled(row);
@@ -266,9 +330,11 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
         boolean removed = false;
         FileMetadata completed = null;
         try {
-            if (row.source != null) completed = client.cancelUpload(token, row.uploadId);
-            else if (row.destination != null)
-                client.deletePartialDownload(row.file, row.destination);
+            PeerFileClient client = row.client;
+            if (client != null) {
+                if (row.source != null) completed = client.cancelUpload(row.uploadId);
+                else if (row.destination != null) client.deletePartialDownload(row.file, row.destination);
+            }
             removed = true;
         } catch (Exception error) {
             result = "Đã dừng. Chưa dọn được tệp tạm: " + message(error);
@@ -285,12 +351,11 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
                     if (cleaned) {
                         row.finished = true;
                         row.hideActions();
-                        row.download.setDisable(false);
+                        row.download.setDisable(!row.shared);
                         row.state.setText(
                                 alreadyComplete == null
                                         ? message
-                                        : "Tệp đã gửi thành công trước khi yêu cầu hủy đến máy"
-                                                + " chủ.");
+                                        : "Thông báo chia sẻ đã gửi trước yêu cầu hủy.");
                         if (alreadyComplete != null) addFile(alreadyComplete);
                     } else {
                         row.failed(message);
@@ -324,6 +389,7 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
     public void close() {
         if (disposed) return;
         disposed = true;
+        stopWatching.run();
         eventCancellation.cancel();
         transfers.forEach(
                 row -> {
@@ -343,9 +409,10 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
         UUID uploadId;
         FileMetadata file;
         FileTransferClient.Upload upload;
+        volatile PeerFileClient client;
         volatile Cancellation cancellation;
         volatile boolean running, pauseRequested, cancelRequested;
-        boolean finished;
+        boolean finished, shared = true;
 
         TransferRow(String name) {
             Label title = Ui.label(name, "strong");
@@ -399,7 +466,7 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
             pause.setDisable(false);
             retry.setVisible(true);
             retry.setManaged(true);
-            retry.setDisable(false);
+            retry.setDisable(!shared);
             cancel.setVisible(true);
             cancel.setManaged(true);
             cancel.setDisable(false);

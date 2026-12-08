@@ -776,6 +776,9 @@ public final class SceneManager {
                 case "ADMISSION_REJECTED" -> "Chủ phòng đã từ chối yêu cầu tham gia.";
                 case "QUEUE_FULL" -> "Danh sách chờ đã đầy.";
                 case "WRONG_PIN" -> "PIN phòng không đúng.";
+                case "P2P_FILE_UNAVAILABLE" ->
+                        "Tệp không còn được chia sẻ. Hãy liên hệ người gửi.";
+                case "P2P_FILE_LIMIT" -> "Phòng đã đạt giới hạn chia sẻ tệp trực tiếp.";
                 case "SCHEDULE_SCHEMA_REQUIRED" -> "Máy chủ chưa cập nhật cơ sở dữ liệu lịch hẹn.";
                 case "SCHEDULE_SLOT_UNAVAILABLE" -> "Khung giờ này đã hết hạn. Hãy làm mới danh sách giờ.";
                 case "SCHEDULE_END_INVALID" -> "Ngày giờ kết thúc phải sau ngày giờ bắt đầu.";

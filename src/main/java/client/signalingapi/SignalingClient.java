@@ -11,6 +11,7 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.Reader;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
@@ -90,6 +91,13 @@ public final class SignalingClient implements AutoCloseable {
 
     public int serverMaxParticipants() {
         return serverMaxParticipants;
+    }
+
+    public InetAddress localAddress() throws SignalException {
+        SSLSocket current = socket;
+        if (state != State.CONNECTED || current == null || current.isClosed())
+            throw new SignalException("CONNECTION_STATE");
+        return current.getLocalAddress();
     }
 
     public synchronized void connect(String token) throws IOException {

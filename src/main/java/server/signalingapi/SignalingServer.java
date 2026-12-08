@@ -115,7 +115,7 @@ public final class SignalingServer implements AutoCloseable {
                     "SCREEN_AUDIO_UNSUBSCRIBE",
                     "SCREEN_AUDIO_STATE",
                     "SCREEN_AUDIO_STOP");
-    private static final java.util.Set<String> RAM_CHAT_ACTIONS =
+    private static final java.util.Set<String> RAM_ROOM_ACTIONS =
             java.util.Set.of("CHAT_SEND", "CHAT_HISTORY", "CHAT_STATUS",
                     "HAND_SET", "HAND_LOWER", "REACTION_SEND",
                     "WB_STROKE", "WB_UNDO", "WB_ERASE", "WB_CLEAR", "WB_PERMISSION", "WB_TEXT_UPDATE", "DOC_GET", "DOC_SAVE", "INTERACTION_SYNC");
@@ -239,6 +239,11 @@ public final class SignalingServer implements AutoCloseable {
         Connection connection = clients.get(connectionId);
         if (connection != null && connection.principal != null)
             connection.send(connection.message(type, null, roomId, revision, body));
+    }
+
+    boolean isConnected(String connectionId) {
+        Connection connection = clients.get(connectionId);
+        return connection != null && !connection.isClosed() && connection.principal != null;
     }
 
     private void accept() {
@@ -390,6 +395,10 @@ public final class SignalingServer implements AutoCloseable {
             return generation;
         }
 
+        String remoteAddress() {
+            return socket.getInetAddress().getHostAddress();
+        }
+
         public SessionPrincipal principal() throws SignalException {
             if (closed.get() || principal == null) throw new SignalException("SESSION_INVALID");
             return principal;
@@ -539,9 +548,10 @@ public final class SignalingServer implements AutoCloseable {
                                                     throw new SignalException("SESSION_INVALID");
                                                 }
                                                 response = handler.handle(Connection.this, request);
-                                            } else if (RAM_CHAT_ACTIONS.contains(request.type())) {
+                                            } else if (RAM_ROOM_ACTIONS.contains(request.type())
+                                                    || PeerFileSignals.ACTIONS.contains(request.type())) {
                                                 // The background validator/revocation owns DB
-                                                // checks, not individual chat packets.
+                                                // checks for these in-memory room actions.
                                                 if (principal == null
                                                         || closed.get()
                                                         || !principal
@@ -680,7 +690,8 @@ public final class SignalingServer implements AutoCloseable {
                                 throw rejected;
                             }
                         }
-                        if (media || RAM_CHAT_ACTIONS.contains(request.type())) {
+                        if (media || RAM_ROOM_ACTIONS.contains(request.type())
+                                || PeerFileSignals.ACTIONS.contains(request.type())) {
                             completion.whenComplete(
                                     (reply, failure) -> {
                                         if (failure == null) send(reply);

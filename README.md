@@ -10,7 +10,7 @@ và `server.Main`.
 - Sảnh phòng realtime, tạo/join phòng, lịch sử, mở lại phòng, khóa phòng và duyệt thành viên.
 - Chuyển host, mời thành viên ra khỏi phòng và đóng cuộc họp.
 - Camera WebRTC, thoại Opus, chia sẻ màn hình và âm thanh hệ thống trên Windows.
-- Chat realtime và truyền tệp TCP/TLS với SHA-256.
+- Chat realtime và chia sẻ tệp trực tiếp giữa các client qua TLS, có kiểm tra SHA-256.
 - Thống kê media tại client, chất lượng video AUTO tối đa 720p/30 FPS.
 - Phục hồi signaling tối đa hai phút; dọn nội dung phòng đóng trước khi mở lại.
 
@@ -30,10 +30,20 @@ PowerShell, từ thư mục dự án:
 ./scripts/start-client.ps1
 ```
 
-Cấu hình máy hiện tại dùng server Radmin `26.27.142.11`, cổng auth 8443,
-signaling 8444 và tệp 9001. Máy khác cần cùng mạng Radmin và chứng chỉ
+Cấu hình máy hiện tại dùng server Radmin `26.27.142.11`, cổng auth 8443
+và signaling 8444. Máy khác cần cùng mạng Radmin và chứng chỉ
 công khai của server (`config/auth-radmin-26.27.142.11.cer`). Không đưa mật
 khẩu database hoặc keystore cho client.
+
+### Chia sẻ tệp trực tiếp
+
+Chọn tệp trong phòng họp và xác nhận chia sẻ với các thành viên hiện diện.
+Server phát thông báo về tệp và cấp quyền tải. Khi một thành viên bấm
+**Tải**, hai client truyền dữ liệu trực tiếp qua TLS trên mạng Radmin.
+Ứng dụng hiển thị lỗi nếu không kết nối được với máy gửi. Máy gửi cần
+giữ phòng họp mở và giữ tệp nguồn sẵn sàng trong lúc người khác tải.
+Nếu Windows hỏi quyền kết nối đến, cho phép ứng dụng nhận kết nối trên
+mạng Radmin dùng cho cuộc họp.
 
 ### Lịch hẹn
 
