@@ -56,7 +56,7 @@ public final class MeetingSession implements AutoCloseable {
     private final Object transportLock = new Object();
     private final java.util.Set<CompletableFuture<?>> jobs = ConcurrentHashMap.newKeySet();
     private final AtomicBoolean refreshAgain = new AtomicBoolean();
-    private final AtomicReference<RoomSnapshot> incomingRoom = new AtomicReference<>();
+    private final ArrayBlockingQueue<SignalMessage> incomingRoom = new ArrayBlockingQueue<>(64);
     private final AtomicBoolean applyingRoom = new AtomicBoolean();
     private final ThreadPoolExecutor worker =
             new ThreadPoolExecutor(
@@ -85,11 +85,20 @@ public final class MeetingSession implements AutoCloseable {
     private final AtomicReference<Update> latest = new AtomicReference<>();
     private final ReadOnlyObjectWrapper<State> state = new ReadOnlyObjectWrapper<>(State.READY);
     private final ReadOnlyObjectWrapper<RoomSnapshot> room = new ReadOnlyObjectWrapper<>();
+    private final ReadOnlyObjectWrapper<AdmissionState> admission = new ReadOnlyObjectWrapper<>();
     private final ObservableList<ParticipantView> participants =
             FXCollections.observableArrayList();
     private final ReadOnlyStringWrapper notice =
             new ReadOnlyStringWrapper("Phòng và thành viên kết nối máy chủ; media chưa sẵn sàng.");
     private volatile SignalingClient client;
+    private client.network.NetworkMonitor networkMonitor;
+
+    public void networkMonitor(client.network.NetworkMonitor monitor) {
+        synchronized (transportLock) {
+            networkMonitor = monitor;
+            if (client != null) client.networkMonitor(monitor);
+        }
+    }
     private volatile RoomSnapshot snapshot;
     private volatile String self;
     private volatile client.media.VideoCallController video;
@@ -501,6 +510,26 @@ public final class MeetingSession implements AutoCloseable {
         if (closed.get() || recovery != null || transport == null || expected == null)
             return CompletableFuture.failedFuture(new SignalException("CONNECTION_STATE"));
         return transport.request(type, expected.roomId(), body).thenApply(SignalMessage::body);
+    }
+
+    public ReadOnlyObjectProperty<AdmissionState> admissionProperty() {
+        return admission.getReadOnlyProperty();
+    }
+
+    public CompletableFuture<Void> refreshAdmission() {
+        var transport = client;
+        return interact("GET_ADMISSION_VIEW", new JsonObject()).thenAccept(body -> acceptAdmission(transport, body));
+    }
+
+    private void acceptAdmission(SignalingClient transport, JsonObject body) {
+        var value = JSON.fromJson(body.get("admission"), AdmissionState.class);
+        Platform.runLater(() -> {
+            var active = snapshot;
+            if (client != transport || active == null || !value.roomId().equals(active.roomId()) || !isHost()) return;
+            var old = admission.get();
+            if (old == null || !old.roomId().equals(value.roomId()) || old.version() <= value.version())
+                admission.set(value);
+        });
     }
 
     public CompletableFuture<Void> setHand(boolean raised) {
@@ -986,16 +1015,14 @@ public final class MeetingSession implements AutoCloseable {
                 () -> {
                     JsonObject body = new JsonObject();
                     body.addProperty("targetParticipantId", participant);
+                    body.addProperty("sinceRevision", requireRoom().revision());
                     SignalMessage reply =
                             command(
                                     "KICK",
                                     requireRoom().roomId(),
                                     body,
                                     UUID.randomUUID().toString());
-                    if (reply.body().has("room")) {
-                        snapshot = decode(reply, "room", RoomSnapshot.class);
-                        publish(State.CONNECTED, "Thành viên đã đồng bộ.");
-                    } else refreshNow();
+                    applyRoomUpdate(reply);
                     return null;
                 });
     }
@@ -1003,18 +1030,9 @@ public final class MeetingSession implements AutoCloseable {
     private CompletableFuture<RoomSnapshot> mutate(String type, JsonObject body) {
         return submit(
                 () -> {
-                    RoomSnapshot value =
-                            decode(
-                                    command(
-                                            type,
-                                            requireRoom().roomId(),
-                                            body,
-                                            UUID.randomUUID().toString()),
-                                    "room",
-                                    RoomSnapshot.class);
-                    snapshot = value;
-                    publish(State.CONNECTED, "Trạng thái được máy chủ xác nhận; chưa phát media.");
-                    return value;
+                    body.addProperty("sinceRevision", requireRoom().revision());
+                    applyRoomUpdate(command(type, requireRoom().roomId(), body, UUID.randomUUID().toString()));
+                    return snapshot;
                 });
     }
 
@@ -1309,6 +1327,7 @@ public final class MeetingSession implements AutoCloseable {
                     throw new SignalException("CONNECTION_CLOSED");
                 }
                 client = connection;
+                connection.networkMonitor(networkMonitor);
             }
         }
         try {
@@ -1527,6 +1546,10 @@ public final class MeetingSession implements AutoCloseable {
         String expectedRoom =
                 active != null ? active.roomId() : preview == null ? null : preview.roomId();
         if (!Objects.equals(expectedRoom, message.roomId())) return;
+        if ("ADMISSION_CHANGED".equals(message.type())) {
+            acceptAdmission(connection, message.body());
+            return;
+        }
         if ("P2P_FILES_CHANGED".equals(message.type())) {
             if (active != null && recovery == null) notifyPeerFilesChanged(active.roomId());
             return;
@@ -1608,30 +1631,18 @@ public final class MeetingSession implements AutoCloseable {
             interaction.onEvent(message.type(), message.body());
             return;
         }
-        if (recovery != null) return;
         if (active != null && message.revision() != null && message.revision() <= active.revision())
             return;
-        if (message.body().has("room")) {
-            try {
-                RoomSnapshot update = decode(message, "room", RoomSnapshot.class);
-                if (!Objects.equals(update.roomId(), message.roomId())
-                        || message.revision() == null
-                        || update.revision() != message.revision()) return;
-                incomingRoom.accumulateAndGet(
-                        update,
-                        (before, after) ->
-                                before != null
-                                                && before.roomId().equals(after.roomId())
-                                                && before.revision() > after.revision()
-                                        ? before
-                                        : after);
-                applyIncomingRoom();
-            } catch (SignalException invalid) {
-                refreshAgain.set(true);
-                refreshEvents();
+        if (message.body().has("room") || message.body().has("delta")) {
+            if (!incomingRoom.offer(message)) {
+                // The next revision check recovers the dropped backlog with one full snapshot.
+                incomingRoom.clear();
+                incomingRoom.offer(message);
             }
+            applyIncomingRoom();
             return;
         }
+        if (recovery != null) return;
         refreshAgain.set(true);
         refreshEvents();
     }
@@ -1645,29 +1656,62 @@ public final class MeetingSession implements AutoCloseable {
 
     private void applyIncomingRoom() {
         if (!applyingRoom.compareAndSet(false, true)) return;
+        var transport = client;
         submit(
                         () -> {
-                            RoomSnapshot update = incomingRoom.getAndSet(null), active = snapshot;
-                            if (recovery == null
-                                    && update != null
-                                    && active != null
-                                    && update.roomId().equals(active.roomId())
-                                    && update.revision() > active.revision()) {
-                                snapshot = update;
-                                publish(State.CONNECTED, "Thành viên và trạng thái đã đồng bộ.");
+                            for (int i = 0; i < 64; i++) {
+                                SignalMessage message = incomingRoom.poll();
+                                if (message == null) break;
+                                if (currentConnection(message)) applyRoomUpdate(message);
                             }
                             return null;
                         })
                 .whenComplete(
                         (value, failure) -> {
+                            if (failure instanceof SignalException e && "CLIENT_BUSY".equals(e.code())) {
+                                CompletableFuture.delayedExecutor(250, TimeUnit.MILLISECONDS).execute(() -> {
+                                    applyingRoom.set(false);
+                                    if (!closed.get() && !incomingRoom.isEmpty()) applyIncomingRoom();
+                                });
+                                return;
+                            }
                             applyingRoom.set(false);
-                            if (failure == null && incomingRoom.get() != null && !closed.get())
+                            if (!incomingRoom.isEmpty() && !closed.get() && failure == null)
                                 applyIncomingRoom();
+                            else if (failure != null && !closed.get() && transport == client) {
+                                refreshAgain.set(true);
+                                refreshEvents();
+                            }
                         });
+    }
+
+    private void applyRoomUpdate(SignalMessage message) throws Exception {
+        RoomSnapshot active = snapshot;
+        if (recovery != null || active == null || !active.roomId().equals(message.roomId())) return;
+        if (message.body().has("delta")) {
+            var delta = decode(message, "delta", RoomDelta.class);
+            if (delta.revision() <= active.revision()) return;
+            if (delta.revision() != active.revision() + 1
+                    || message.revision() != null && message.revision() != delta.revision()) {
+                refreshNow();
+                return;
+            }
+            snapshot = delta.apply(active);
+        } else if (message.body().has("room")) {
+            var full = decode(message, "room", RoomSnapshot.class);
+            if (!active.roomId().equals(full.roomId()) || full.revision() <= active.revision()) return;
+            snapshot = full;
+        } else {
+            if (!message.body().has("revision") || message.body().get("revision").getAsLong() > active.revision())
+                refreshNow();
+            return;
+        }
+        publish(State.CONNECTED, "Thành viên và trạng thái đã đồng bộ.");
     }
 
     private void refreshEvents() {
         if (!refreshing.compareAndSet(false, true)) return;
+        var transport = client;
         submit(
                         () -> {
                             for (int attempt = 0; attempt < 4; attempt++) {
@@ -1679,6 +1723,15 @@ public final class MeetingSession implements AutoCloseable {
                         })
                 .whenComplete(
                         (value, failure) -> {
+                            if (failure instanceof SignalException e && java.util.Set.of(
+                                    "CLIENT_BUSY", "SERVER_BUSY", "RATE_LIMIT", "HISTORY_UNAVAILABLE").contains(e.code())) {
+                                CompletableFuture.delayedExecutor(1, TimeUnit.SECONDS).execute(() -> {
+                                    refreshing.set(false);
+                                    if (!closed.get() && client == transport && snapshot != null && recovery == null)
+                                        refreshEvents();
+                                });
+                                return;
+                            }
                             refreshing.set(false);
                             if (failure == null && refreshAgain.get() && !closed.get())
                                 refreshEvents();
@@ -1737,19 +1790,42 @@ public final class MeetingSession implements AutoCloseable {
                     if (value != null) {
                         notice.set(value.notice());
                         state.set(value.state());
+                        if (admission.get() != null && (value.room() == null
+                                || !value.room().roomId().equals(admission.get().roomId())
+                                || !Objects.equals(self, value.room().hostParticipantId()))) admission.set(null);
                         room.set(value.room());
-                        participants.setAll(
-                                value.room() == null
-                                        ? java.util.List.of()
-                                        : value.room().participants());
+                        reconcileParticipants(participants, value.room() == null ? List.of() : value.room().participants(),
+                                ParticipantView::participantId);
                     }
                     fxScheduled.set(false);
                     if (latest.get() != null) scheduleFx();
                 });
     }
 
+    /** Stable room order lets existing rows survive joins, departures and single-person edits. */
+    public static <T, K> void reconcileParticipants(ObservableList<T> rows, List<T> next,
+            java.util.function.Function<T, K> key) {
+        if (rows.equals(next)) return;
+        var keys = new java.util.HashSet<K>();
+        next.forEach(person -> keys.add(key.apply(person)));
+        rows.removeIf(person -> !keys.contains(key.apply(person)));
+        for (int i = 0; i < next.size(); i++) {
+            T person = next.get(i);
+            if (i >= rows.size() || !key.apply(rows.get(i)).equals(key.apply(person))) {
+                // A fresh snapshot may reorder an existing member.
+                for (int j = i + 1; j < rows.size(); j++) {
+                    if (key.apply(rows.get(j)).equals(key.apply(person))) {
+                        rows.remove(j);
+                        break;
+                    }
+                }
+                rows.add(i, person);
+            } else if (!person.equals(rows.get(i))) rows.set(i, person);
+        }
+    }
+
     private void closeTransport() {
-        incomingRoom.set(null);
+        incomingRoom.clear();
         mediaRevisionRoom = null;
         mediaRevision = -1;
         synchronized (transportLock) {

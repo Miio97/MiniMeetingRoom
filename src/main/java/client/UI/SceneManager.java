@@ -223,7 +223,7 @@ public final class SceneManager {
         authWorker.execute(
                 () -> {
                     try {
-                        RoomResponse response = authClient.meeting(request);
+                        RoomResponse response = authClient.meeting(signalingRequest ? request.withoutMembers() : request);
                         if (!signalingRequest && response.success() && response.ticket() != null)
                             pendingMeetingState = response;
                         if (closing) {

@@ -58,6 +58,11 @@ public final class SignalingClient implements AutoCloseable {
     private final Consumer<SignalMessage> listener;
     private volatile State state = State.NEW;
     private volatile SSLSocket socket;
+    private volatile client.network.NetworkMonitor networkMonitor;
+
+    public void networkMonitor(client.network.NetworkMonitor monitor) {
+        networkMonitor = monitor;
+    }
     private SignalMessage welcome;
     private volatile int negotiatedMaxBytes;
     private volatile int serverMaxParticipants = 20;
@@ -162,12 +167,17 @@ public final class SignalingClient implements AutoCloseable {
                 state = State.CONNECTED;
                 timer.scheduleAtFixedRate(
                         () -> {
-                            if (!closed.get())
+                            if (!closed.get()) {
+                                var monitor = networkMonitor;
+                                long started = System.nanoTime();
                                 request("HEARTBEAT", null, new JsonObject())
                                         .whenComplete(
                                                 (reply, failure) -> {
+                                                    if (monitor != null && monitor == networkMonitor)
+                                                        monitor.heartbeat(failure == null ? (System.nanoTime() - started) / 1_000_000.0 : null);
                                                     if (failure != null && !closed.get()) close();
                                                 });
+                            }
                         },
                         5,
                         5,

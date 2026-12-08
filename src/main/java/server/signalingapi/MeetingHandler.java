@@ -123,6 +123,14 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
             throws Exception {
         JsonObject body = request.body();
         JsonObject response = new JsonObject();
+        Long since = null;
+        if (body.has("sinceRevision")) {
+            var value = body.get("sinceRevision");
+            if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber()) throw new SignalException("INVALID_REQUEST");
+            try { since = value.getAsBigDecimal().longValueExact(); }
+            catch (ArithmeticException invalid) { throw new SignalException("INVALID_REQUEST"); }
+            if (since < 0) throw new SignalException("INVALID_REQUEST");
+        }
         String type;
         try {
             switch (request.type()) {
@@ -290,6 +298,10 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                             JSON.toJsonTree(rooms.getRoom(connection.id(), request.roomId())));
                     type = "ROOM_SNAPSHOT";
                 }
+                case "GET_ADMISSION_VIEW" -> {
+                    response.add("admission", JSON.toJsonTree(rooms.admissionView(connection.id(), request.roomId())));
+                    type = "ADMISSION_VIEW";
+                }
                 case "RESUME_ROOM" -> {
                     var resumed =
                             rooms.resume(
@@ -328,33 +340,20 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                 }
                 case "SET_MEDIA_STATE" -> {
                     rooms.assertMember(connection.id(), request.roomId());
-                    response.add(
-                            "room",
-                            JSON.toJsonTree(
-                                    rooms.setMediaState(
-                                            connection.id(),
-                                            bool(body, "mic", false),
-                                            bool(body, "camera", false),
-                                            bool(body, "share", false))));
+                    var updated = rooms.setMediaState(connection.id(), bool(body, "mic", false),
+                            bool(body, "camera", false), bool(body, "share", false), since);
+                    response = JSON.toJsonTree(updated).getAsJsonObject();
                     type = "ROOM_SNAPSHOT";
                 }
                 case "SET_LOCKED" -> {
                     rooms.assertMember(connection.id(), request.roomId());
-                    response.add(
-                            "room",
-                            JSON.toJsonTree(
-                                    rooms.setLocked(connection.id(), bool(body, "locked", false))));
+                    response = JSON.toJsonTree(rooms.setLocked(connection.id(), bool(body, "locked", false), since)).getAsJsonObject();
                     type = "ROOM_SNAPSHOT";
                 }
                 case "STOP_PUBLISH" -> {
                     rooms.assertMember(connection.id(), request.roomId());
-                    response.add(
-                            "room",
-                            JSON.toJsonTree(
-                                    rooms.stopPublish(
-                                            connection.id(),
-                                            text(body, "targetParticipantId", 96),
-                                            text(body, "kind", 12))));
+                    response = JSON.toJsonTree(rooms.stopPublish(connection.id(),
+                            text(body, "targetParticipantId", 96), text(body, "kind", 12), since)).getAsJsonObject();
                     if (video != null)
                         video.stopParticipant(
                                 request.roomId(),
@@ -365,9 +364,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                 case "KICK" -> {
                     rooms.assertMember(connection.id(), request.roomId());
                     rooms.kick(connection.id(), text(body, "targetParticipantId", 96));
-                    response.add(
-                            "room",
-                            JSON.toJsonTree(rooms.getRoom(connection.id(), request.roomId())));
+                    response = JSON.toJsonTree(rooms.updateSince(connection.id(), request.roomId(), since)).getAsJsonObject();
                     response.addProperty("ok", true);
                     type = "PARTICIPANT_KICKED";
                 }
