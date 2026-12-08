@@ -27,8 +27,6 @@ public final class MeetingServerMain {
             MeetingSecrets secrets = MeetingSecrets.load();
             AtomicReference<SignalingServer> signalingReference = new AtomicReference<>();
             AtomicReference<server.media.VideoCoordinator> videoReference = new AtomicReference<>();
-            AtomicReference<server.filetransfer.FileTransferServer> filesReference =
-                    new AtomicReference<>();
             AtomicReference<MeetingHandler> handlerReference = new AtomicReference<>();
             Gson json = new Gson();
             int maxParticipants = ServerConfig.getInt("meeting.maxParticipants", 20);
@@ -121,22 +119,15 @@ public final class MeetingServerMain {
                                     });
                     var authRooms = new server.rooms.RoomService(true);
                     authRooms.legacyOwner(secrets.instanceId());
-                    try (var files =
-                                    AuthServer.fileServer(
-                                            tls, transferConfig, secrets.instanceId());
+                    try (var legacyFiles =
+                                    new server.filetransfer.LegacyFileCleanup(
+                                            transferConfig, secrets.instanceId());
                             var contentCleanup =
                                     new server.meeting.ImmediateRoomCleanup(
                                             rooms.connectionProvider(),
                                             secrets.instanceId(),
-                                            id -> {
-                                                if (filesReference.get() != null)
-                                                    filesReference.get().cleanupRoom(id);
-                                            },
-                                            id ->
-                                                    filesReference.get() != null
-                                                            && filesReference
-                                                                    .get()
-                                                                    .hasPendingRoom(id),
+                                            legacyFiles::clean,
+                                            legacyFiles::pending,
                                             meetingHandler::catalogChanged);
                             AuthServer authServer =
                                     new AuthServer(
@@ -146,8 +137,6 @@ public final class MeetingServerMain {
                                                     ServerConfig.getInt("auth.port", 8443)),
                                             new ApplicationService(auth, authRooms)::handle,
                                             rooms)) {
-                        filesReference.set(files);
-                        if (files != null) files.roomSessionGate(rooms::isCurrentRoomSession);
                         roomRepository.setReopenGuard(contentCleanup);
                         authRooms.setReopenGuard(contentCleanup);
                         meetingHandler.cleanupStatus(contentCleanup::isPending);
@@ -170,10 +159,8 @@ public final class MeetingServerMain {
                                                 } finally {
                                                     contentCleanup.close();
                                                     try {
-                                                        if (files != null) files.close();
-                                                    } catch (java.io.IOException failure) {
+                                                        legacyFiles.close();
                                                     } finally {
-                                                        contentCleanup.close();
                                                         rooms.close();
                                                         video.close();
                                                         media.close();
@@ -187,7 +174,6 @@ public final class MeetingServerMain {
                         try {
                             authServer.start();
                             signaling.start();
-                            if (files != null) files.start();
                             System.out.println("MMR_MEETING_SERVER_READY");
                             signaling.awaitTermination();
                         } finally {

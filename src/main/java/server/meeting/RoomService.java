@@ -71,6 +71,8 @@ public final class RoomService implements AutoCloseable {
 
     private final java.util.concurrent.CopyOnWriteArrayList<Consumer<String>> liveRoomClosed =
             new java.util.concurrent.CopyOnWriteArrayList<>();
+    private final java.util.concurrent.CopyOnWriteArrayList<java.util.function.BiConsumer<String, String>>
+            liveConnectionsRemoved = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     /** RAM lifecycle, independent of eventual database cleanup. Listener must never do I/O. */
     public Runnable onLiveRoomClosed(Consumer<String> listener) {
@@ -80,6 +82,16 @@ public final class RoomService implements AutoCloseable {
 
     private void chatRoomClosed(String roomId) {
         liveRoomClosed.forEach(listener -> listener.accept(roomId));
+    }
+
+    /** Membership lifecycle for an individual signaling connection; listeners only enqueue events. */
+    public Runnable onLiveConnectionRemoved(java.util.function.BiConsumer<String, String> listener) {
+        liveConnectionsRemoved.add(Objects.requireNonNull(listener));
+        return () -> liveConnectionsRemoved.remove(listener);
+    }
+
+    private void liveConnectionRemoved(String roomId, String connectionId) {
+        liveConnectionsRemoved.forEach(listener -> listener.accept(roomId, connectionId));
     }
 
     public void legacyOwner(String instance) {
@@ -674,6 +686,7 @@ public final class RoomService implements AutoCloseable {
                     connections.remove(replaced.connectionId);
                     room.members.put(replacement.participantId, replacement);
                     connections.put(connectionId, replacement);
+                    liveConnectionRemoved(roomId, replaced.connectionId);
                     room.waiting.remove(principal.userId());
                     room.revision++;
                     installed = true;
@@ -1167,6 +1180,7 @@ public final class RoomService implements AutoCloseable {
             Member member = connections.get(connectionId);
             if (member != null && member.reconnectUntil == null) {
                 member.reconnectUntil = clock.instant().plus(RECONNECT_GRACE);
+                liveConnectionRemoved(member.roomId, connectionId);
                 member.media = new MediaState(false, false, false, false, false, false);
                 LiveRoom room = requireRoom(member.roomId);
                 room.revision++;
@@ -1222,6 +1236,7 @@ public final class RoomService implements AutoCloseable {
                     member.generation = generation;
                     member.media = new MediaState(false, false, false, false, false, false);
                     connections.put(connectionId, member);
+                    liveConnectionRemoved(roomId, previous);
                     room.revision++;
                     broadcast(
                             room,
@@ -1598,6 +1613,7 @@ public final class RoomService implements AutoCloseable {
         } else {
             room.members.remove(member.participantId);
             connections.remove(member.connectionId);
+            liveConnectionRemoved(member.roomId, member.connectionId);
             if (!alreadyPersisted)
                 persist(new PendingHistory(false, member.membershipId, null, now, reason));
             if (member.role == RoomRole.HOST) {

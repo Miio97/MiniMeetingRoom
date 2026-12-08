@@ -58,12 +58,13 @@ exit /b %MMR_EXIT%
 MINIMEETINGROOM - CLIENT WINDOWS x64
 Giai nen TOAN BO ZIP vao thu muc co quyen ghi, sau do nhay dup Start-Client.cmd.
 Khong can cai Java, Maven, Go hoac NetBeans. Khong chay truc tiep ben trong ZIP.
-Server hien tai: $taskServerHost (auth 8443, signaling 8444, truyen tep 9001).
+Server hien tai: $taskServerHost (auth 8443, signaling 8444).
 May server phai chay; cac may client can tham gia cung mang Radmin VPN voi server.
 Chi may server chay server.Main. May nay chi chay Start-Client.cmd.
-Neu doi server: sua auth.host, signaling.host, file.transfer.host trong config/auth-client.properties.
+Neu doi server: sua auth.host va signaling.host trong config/auth-client.properties.
 Chung chi $taskCertificateRelative phai dung voi server va IP; khong tat kiem tra TLS.
 Thu dang nhap, vao cung phong, chat, gui tep, bat/tat camera va mic, chia se man hinh.
+Tep tai truc tiep tu may gui. May gui can o trong phong va cho phep ket noi den qua mang Radmin.
 Quyen camera/mic theo tung tai khoan Windows; Windows van quyet dinh quyen truy cap thiet bi.
 Khong co tai khoan dang nhap san hoac cau hinh database trong goi nay.
 Khong gui du lieu phien dang nhap cho nguoi khac.
@@ -82,11 +83,11 @@ Giai nen ZIP. Truoc khi chay Start-Server.cmd, sao chep tu MAY SERVER CU:
   config/video-server.private.properties
   keystore .p12 dung duong dan auth.keystore trong auth-server.properties.
 Goi nay KHONG chua mat khau database, khoa rieng hoac du lieu storage.
-Neu chuyen may server, can chuyen storage khi can giu cac tep dang co.
+Thu muc storage cu chi dung de quan ly tep da luu tu cac phien ban truoc.
 Dung server cu truoc khi chay ban moi voi cung cau hinh/instance. Khong chay hai ban cung luc.
 Giu cau hinh Railway hien co. Dong goi khong ket noi hay chay migration tren Railway.
-De nhan ket noi tu may khac: auth.bind, signaling.bind, file.transfer.bind phai lang nghe tren IP mang phu hop hoac 0.0.0.0.
-Mo firewall TCP theo auth.port, signaling.port, file.transfer.port (thuong 8443, 8444, 9001).
+De nhan ket noi tu may khac: auth.bind va signaling.bind phai lang nghe tren IP mang phu hop hoac 0.0.0.0.
+Mo firewall TCP theo auth.port va signaling.port (thuong 8443 va 8444).
 Video/audio WebRTC con can duong UDP/ICE thong giua cac may va SFU; chat chay duoc chua chung minh media chay duoc.
 Khi doi IP server, cap nhat host trong config client va chung chi TLS phu hop.
 Khong gui cac file cau hinh rieng/keystore cua server cho may client.
