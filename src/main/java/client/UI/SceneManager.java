@@ -745,6 +745,16 @@ public final class SceneManager {
                 case "ADMISSION_REJECTED" -> "Chủ phòng đã từ chối yêu cầu tham gia.";
                 case "QUEUE_FULL" -> "Danh sách chờ đã đầy.";
                 case "WRONG_PIN" -> "PIN phòng không đúng.";
+                case "SCHEDULE_SCHEMA_REQUIRED" -> "Máy chủ chưa cập nhật cơ sở dữ liệu lịch hẹn.";
+                case "SCHEDULE_SLOT_UNAVAILABLE" -> "Khung giờ này đã hết hạn. Hãy làm mới danh sách giờ.";
+                case "SCHEDULE_END_INVALID" -> "Ngày giờ kết thúc phải sau ngày giờ bắt đầu.";
+                case "SCHEDULE_NOT_FOUND" -> "Không tìm thấy lịch hẹn của bạn.";
+                case "SCHEDULE_EMAIL_REQUIRED" -> "Hãy xác thực email tài khoản trước khi đặt lịch.";
+                case "SCHEDULE_TIME_CONFLICT" -> "Khung giờ này trùng với một lịch hẹn của bạn.";
+                case "SCHEDULE_LIMIT_EXCEEDED" -> "Bạn đã đạt giới hạn 200 lịch hẹn chưa kết thúc.";
+                case "SCHEDULE_TOO_EARLY" -> "Phòng sẽ mở từ giờ bắt đầu đã đặt.";
+                case "SCHEDULE_EXPIRED" -> "Đã quá 10 phút kể từ giờ bắt đầu. Hãy đặt lịch mới.";
+                case "SCHEDULE_ALREADY_OPENED" -> "Phòng này đã được mở. Hãy xem trong lịch sử phòng.";
                 case "ROOM_FULL" -> "Phòng đã đủ số người tham gia.";
                 case "ROOM_LOCKED" -> "Phòng đang khóa.";
                 case "ROOM_NOT_FOUND" -> "Không tìm thấy phòng đang hoạt động.";
@@ -1191,6 +1201,14 @@ public final class SceneManager {
                         .thenCompose(preview -> session.join(false, false)),
                 success,
                 failure);
+    }
+
+    public void requestOpenSchedule(
+            String code, String pin, Consumer<RoomInfo> success, Consumer<Throwable> failure) {
+        var session = sfuSession();
+        deliverMeetingRoom(
+                session.openSchedule(code, pin).thenCompose(preview -> session.join(false, false)),
+                success, failure);
     }
 
     public void requestJoinRoom(

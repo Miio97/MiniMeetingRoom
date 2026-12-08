@@ -438,7 +438,7 @@ public final class AuthServer implements AutoCloseable {
 
             startupStep = "mở cổng TCP/TLS";
 
-            var authRooms = new server.rooms.RoomService();
+            var authRooms = new server.rooms.RoomService(true);
             String legacyInstance = server.config.MeetingSecrets.load().instanceId();
             authRooms.legacyOwner(legacyInstance);
             var contentCleanup =

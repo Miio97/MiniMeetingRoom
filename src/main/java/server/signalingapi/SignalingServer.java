@@ -609,6 +609,7 @@ public final class SignalingServer implements AutoCloseable {
                                                 if (databaseValidated) notifyValidated();
                                                 if (java.util.Set.of(
                                                                         "CREATE_ROOM",
+                                                                        "SCHEDULE_OPEN",
                                                                         "LOOKUP_ROOM",
                                                                         "JOIN_ROOM")
                                                                 .contains(request.type())

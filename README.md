@@ -30,9 +30,26 @@ PowerShell, từ thư mục dự án:
 ./scripts/start-client.ps1
 ```
 
-Cấu hình máy hiện tại dùng server Radmin `26.10.177.30`, cổng auth 8443,
-signaling 8444 và tệp 9001. Máy khác cần cùng mạng Radmin và đúng chứng chỉ
-công khai của server. Không đưa mật khẩu database hoặc keystore cho client.
+Cấu hình máy hiện tại dùng server Radmin `26.27.142.11`, cổng auth 8443,
+signaling 8444 và tệp 9001. Máy khác cần cùng mạng Radmin và chứng chỉ
+công khai của server (`config/auth-radmin-26.27.142.11.cer`). Không đưa mật
+khẩu database hoặc keystore cho client.
+
+### Lịch hẹn
+
+Mở database của Mini Meeting Room trong HeidiSQL, chạy
+[`scripts/007-scheduled-rooms.sql`](scripts/007-scheduled-rooms.sql) nếu chưa
+cài đặt lịch hẹn. Chạy
+[`scripts/008-scheduled-end-time.sql`](scripts/008-scheduled-end-time.sql) và
+[`scripts/009-scheduled-start-date.sql`](scripts/009-scheduled-start-date.sql)
+để hỗ trợ đặt lịch ở các ngày xa. Khởi động lại server và mở client đã cập nhật.
+
+Tại sảnh, chọn **Lịch hẹn**, nhập tên và chọn ngày bắt đầu trên lịch. Các
+mốc bắt đầu cách nhau 15 phút và phải cách thời điểm đặt ít nhất 15 phút.
+Nếu giờ kết thúc sớm hơn giờ bắt đầu trên đồng hồ, lịch kết thúc vào hôm sau.
+Mỗi lịch giữ một phòng 20 người. Server tự sinh PIN 6 số và gửi đến email
+đã xác thực của người đặt trước giờ họp 10 phút. Khi tới giờ, chọn lịch
+đã đặt và nhập PIN trong email để mở phòng trong 10 phút đầu.
 
 ## Cấu trúc
 
