@@ -47,6 +47,8 @@ public final class MeetingScreen extends BorderPane {
     private ParticipantPanel participantPanel;
     private final AdmissionPanel admissions = new AdmissionPanel();
     private common.meeting.RoomResponse managedState;
+    private final javafx.beans.value.ChangeListener<common.meeting.AdmissionState> admissionListener =
+            (observable, before, after) -> showAdmission(after);
 
     public client.network.NetworkMonitor networkMonitor() {
         return network;
@@ -132,6 +134,7 @@ public final class MeetingScreen extends BorderPane {
                 && reconnecting
                 && state == client.meeting.MeetingSession.State.CONNECTED) {
             restoreFileTransfers();
+            requestAdmission();
             if (whiteboardOpen && whiteboard != null) whiteboard.reload();
             roomError.setText("Đã kết nối lại. Bạn có thể bật lại camera và mic.");
         }
@@ -215,6 +218,11 @@ public final class MeetingScreen extends BorderPane {
                 applyParticipants(after.collaborationRoom());
                 updateLock();
                 renderNativeParticipants();
+                if (!java.util.Objects.equals(before == null ? null : before.hostParticipantId(), after.hostParticipantId())) {
+                    managedState = null;
+                    updateManagement();
+                    requestAdmission();
+                }
                 renderVideos();
             };
     private final javafx.beans.value.ChangeListener<Boolean> cameraListener =
@@ -255,6 +263,7 @@ public final class MeetingScreen extends BorderPane {
                     reset.play();
                 });
         network = manager.authClient().startNetworkMonitoring();
+        if (videoRoom) mediaSession.networkMonitor(network);
         networkSignal = new NetworkSignalWidget();
         networkSignal.update(null, network.snapshot());
         HBox statusLine = Ui.row(8, networkSignal);
@@ -421,6 +430,7 @@ public final class MeetingScreen extends BorderPane {
                         video.latestStats(), network != null ? network.snapshot() : null);
             }
             manager.sfuSession().roomProperty().addListener(videoRoomListener);
+            mediaSession.admissionProperty().addListener(admissionListener);
             shownHands = mediaSession.interaction().hands();
             handButton.active(shownHands.contains(mediaSelf));
             mediaSession.interaction().addListener(interactionListener);
@@ -451,8 +461,8 @@ public final class MeetingScreen extends BorderPane {
         clock.play();
         roomPoll = new Timeline(new KeyFrame(Duration.seconds(1), event -> refreshRoom()));
         roomPoll.setCycleCount(Animation.INDEFINITE);
-        roomPoll.play();
-        if (videoRoom) refreshRoom();
+        if (videoRoom) requestAdmission();
+        else roomPoll.play();
     }
 
     private void applyParticipants(RoomInfo room) {
@@ -482,26 +492,6 @@ public final class MeetingScreen extends BorderPane {
 
     private void refreshRoom() {
         if (disposed || polling || leaving || reconnecting) return;
-        if (videoRoom) {
-            polling = true;
-            manager.runMeetingRequest(
-                    manager.roomCommand("ROOM_POLL", 0),
-                    response -> {
-                        polling = false;
-                        if (disposed || leaving || response == null || !response.success()) return;
-                        managedState = response;
-                        updateManagedPeople(response.members());
-                        updateManagement(response);
-                        participantPanel.status("");
-                        updateLock();
-                    },
-                    error -> {
-                        polling = false;
-                        if (!disposed && !leaving)
-                            participantPanel.status(SceneManager.connectionError(error));
-                    });
-            return;
-        }
         polling = true;
         String token = manager.sessionToken();
         long id = manager.roomInfo().id();
@@ -1049,7 +1039,7 @@ public final class MeetingScreen extends BorderPane {
     }
 
     private void updateManagedPeople(List<common.meeting.Participant> next) {
-        if (!managedPeople.equals(next)) managedPeople.setAll(next);
+        client.meeting.MeetingSession.reconcileParticipants(managedPeople, next, common.meeting.Participant::userId);
         participantPanel.refreshMenu();
     }
 
@@ -1123,30 +1113,38 @@ public final class MeetingScreen extends BorderPane {
             roomError.setText(response.message());
             return;
         }
-        managedState = response;
-        updateManagedPeople(response.members());
-        updateManagement(response);
         if (response.room().closed()) manager.ended(elapsed(), peakPeople);
-        else roomAction(manager.sfuSession().refresh());
     }
 
-    private void updateManagement(common.meeting.RoomResponse response) {
-        boolean host =
-                response.members().stream()
-                        .anyMatch(
-                                person ->
-                                        person.userId() == manager.authenticatedUser().id()
-                                                && person.host());
-        admissionTab.setDisable(!host || !response.room().approval());
+    private void requestAdmission() {
+        if (mediaSession.isHost())
+            mediaSession.refreshAdmission().exceptionally(error -> {
+                Platform.runLater(() -> { if (!disposed && mediaSession.isHost()) participantPanel.status(SceneManager.connectionError(error)); });
+                return null;
+            });
+    }
+
+    private void showAdmission(common.meeting.AdmissionState value) {
+        if (disposed || displayedRoom == null || value == null || !value.roomId().equals(displayedRoom.roomId())
+                || !mediaSession.isHost()) return;
+        managedState = value.state();
+        participantPanel.status("");
+        updateManagement();
+    }
+
+    private void updateManagement() {
+        boolean host = mediaSession.isHost() && managedState != null;
+        var waiting = host ? managedState.waiting() : List.<common.meeting.Participant>of();
+        admissionTab.setDisable(!host || !managedState.room().approval());
         admissionTab.setText(
                 "Chờ duyệt"
-                        + (host && !response.waiting().isEmpty()
-                                ? " (" + response.waiting().size() + ")"
+                        + (!waiting.isEmpty()
+                                ? " (" + waiting.size() + ")"
                                 : ""));
         if (admissionTab.isDisable() && tabs.getSelectionModel().getSelectedItem() == admissionTab)
             tabs.getSelectionModel().select(0);
-        admissions.update(response.waiting(), host, response.room().locked(), this::hostCommand);
-        if (cameraSettings != null) cameraSettings.roomState(response, host);
+        admissions.update(waiting, host, host && managedState.room().locked(), this::hostCommand);
+        if (cameraSettings != null) cameraSettings.roomState(managedState, host);
     }
 
     private java.util.concurrent.CompletableFuture<common.meeting.RoomResponse> managedSettings(
@@ -1280,6 +1278,7 @@ public final class MeetingScreen extends BorderPane {
         if (deviceMenus != null) deviceMenus.close();
         chatPanel.dispose();
         manager.authClient().stopNetworkMonitoring(network);
+        if (videoRoom) mediaSession.networkMonitor(null);
         if (screenPicker != null) screenPicker.close();
         if (screenImage != null) screenImage.imageProperty().unbind();
         if (cameraSettings != null) {
@@ -1311,6 +1310,7 @@ public final class MeetingScreen extends BorderPane {
             adaptiveStatus.visibleProperty().unbind();
             adaptiveStatus.managedProperty().unbind();
             mediaSession.roomProperty().removeListener(videoRoomListener);
+            mediaSession.admissionProperty().removeListener(admissionListener);
             mediaController.cameraRequestedProperty().removeListener(cameraListener);
             mediaController.cameraPendingProperty().removeListener(cameraPendingListener);
             controls.camera.disableProperty().unbind();

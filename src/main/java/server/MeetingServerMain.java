@@ -45,7 +45,7 @@ public final class MeetingServerMain {
                                 var video = videoReference.get();
                                 if (video != null) video.roomEvent(event);
                                 var handler = handlerReference.get();
-                                if (handler != null) handler.catalogChanged();
+                                if (handler != null && !"ADMISSION_CHANGED".equals(event.type())) handler.catalogChanged();
                                 if (server != null)
                                     server.event(
                                             event.recipientConnectionId(),

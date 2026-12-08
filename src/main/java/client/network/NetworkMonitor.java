@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.LongSupplier;
 
-/** Per-meeting application traffic and ROOM_POLL response times, using a monotonic clock. */
+/** Per-meeting application traffic and control-channel response times, using a monotonic clock. */
 public final class NetworkMonitor implements AutoCloseable {
     private static final long SECOND = Duration.ofSeconds(1).toNanos();
     private static final long WINDOW = 30 * SECOND;
@@ -68,6 +68,7 @@ public final class NetworkMonitor implements AutoCloseable {
     private final Deque<Traffic> traffic = new ArrayDeque<>();
     private long sent, received;
     private long lastPoll = -1;
+    private long probeInterval = SECOND;
     private boolean pollFailed, closed;
     private long stopped;
 
@@ -78,6 +79,11 @@ public final class NetworkMonitor implements AutoCloseable {
     NetworkMonitor(LongSupplier clock) {
         this.clock = Objects.requireNonNull(clock);
         started = clock.getAsLong();
+    }
+
+    public synchronized void heartbeat(Double rttMillis) {
+        probeInterval = 5 * SECOND;
+        exchange(true, rttMillis);
     }
 
     /** A valid server rejection is still a successful network exchange. */
@@ -164,7 +170,7 @@ public final class NetworkMonitor implements AutoCloseable {
                 rtt = poll.rttMillis;
                 if (previous != null
                         && previous.rttMillis != null
-                        && poll.at - previous.at <= 3 * SECOND) {
+                        && poll.at - previous.at <= probeInterval + 2 * SECOND) {
                     variation += Math.abs(poll.rttMillis - previous.rttMillis);
                     pairs++;
                 }
@@ -182,12 +188,13 @@ public final class NetworkMonitor implements AutoCloseable {
         // Include the entire oldest one-second bucket in both bytes and elapsed time.
         long rateStart = Math.max(0, (now - RATE_WINDOW) / SECOND * SECOND);
         double rateSeconds = (now - rateStart) / (double) SECOND;
-        Double currentRtt = lastPoll < 0 || pollFailed || now - lastPoll > 5 * SECOND ? null : rtt;
+        long staleAfter = probeInterval + 4 * SECOND;
+        Double currentRtt = lastPoll < 0 || pollFailed || now - lastPoll > staleAfter ? null : rtt;
         Quality quality;
         if (closed) quality = Quality.STOPPED;
-        else if (lastPoll < 0) quality = now > 5 * SECOND ? Quality.DISCONNECTED : Quality.WAITING;
-        else if (pollFailed || now - lastPoll > 5 * SECOND) quality = Quality.DISCONNECTED;
-        else if (now - lastPoll > 3 * SECOND
+        else if (lastPoll < 0) quality = now > staleAfter ? Quality.DISCONNECTED : Quality.WAITING;
+        else if (pollFailed || now - lastPoll > staleAfter) quality = Quality.DISCONNECTED;
+        else if (now - lastPoll > probeInterval + 2 * SECOND
                 || rtt == null
                 || rtt >= 160
                 || (jitter != null && jitter >= 40)

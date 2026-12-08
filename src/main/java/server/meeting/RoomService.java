@@ -536,6 +536,7 @@ public final class RoomService implements AutoCloseable {
                                         camera,
                                         clock.instant());
                         room.waiting.put(principal.userId(), waiting);
+                        admissionChanged(room);
                     }
                     if (waiting.rejected) {
                         room.waiting.remove(principal.userId());
@@ -687,7 +688,7 @@ public final class RoomService implements AutoCloseable {
                     room.members.put(replacement.participantId, replacement);
                     connections.put(connectionId, replacement);
                     liveConnectionRemoved(roomId, replaced.connectionId);
-                    room.waiting.remove(principal.userId());
+                    if (room.waiting.remove(principal.userId()) != null) admissionChanged(room);
                     room.revision++;
                     installed = true;
                     enqueue(
@@ -730,7 +731,7 @@ public final class RoomService implements AutoCloseable {
                     room.revision++;
                     room.members.put(member.participantId, member);
                     connections.put(connectionId, member);
-                    room.waiting.remove(principal.userId());
+                    if (room.waiting.remove(principal.userId()) != null) admissionChanged(room);
                     installed = true;
                     for (Member other : room.members.values())
                         if (other != member)
@@ -739,7 +740,7 @@ public final class RoomService implements AutoCloseable {
                                             other,
                                             "PARTICIPANT_JOINED",
                                             room,
-                                            Map.of("participant", member.view())));
+                                            Map.of("participantId", member.participantId)));
                     enqueue(events);
                     return new RoomJoinReply(member.participantId, snapshot(room));
                 }
@@ -790,8 +791,10 @@ public final class RoomService implements AutoCloseable {
                     || waiting.principal.sessionId() != principal.sessionId()
                     || !waiting.principal.tokenHash().equals(principal.tokenHash())) return false;
             room.waiting.remove(principal.userId());
-            return true;
+            admissionChanged(room);
         }
+        drainEvents();
+        return true;
     }
 
     /** File requests must belong to the device which currently owns the admitted account. */
@@ -814,7 +817,7 @@ public final class RoomService implements AutoCloseable {
 
     private void pruneWaiting(LiveRoom room) {
         Instant now = clock.instant();
-        room.waiting
+        if (room.waiting
                 .values()
                 .removeIf(
                         waiting ->
@@ -822,7 +825,7 @@ public final class RoomService implements AutoCloseable {
                                                         ? waiting.expiresAt
                                                         : waiting.decisionExpiresAt)
                                                 .isAfter(now)
-                                        || !waiting.principal.expiresAt().isAfter(now));
+                                        || !waiting.principal.expiresAt().isAfter(now))) admissionChanged(room);
     }
 
     public RoomSnapshot getRoom(String connectionId, String roomId) {
@@ -913,7 +916,11 @@ public final class RoomService implements AutoCloseable {
 
     public RoomSnapshot setMediaState(
             String connectionId, boolean mic, boolean camera, boolean share) {
-        RoomSnapshot reply;
+        return setMediaState(connectionId, mic, camera, share, null).room();
+    }
+
+    public RoomUpdate setMediaState(String connectionId, boolean mic, boolean camera, boolean share, Long since) {
+        RoomUpdate reply;
         synchronized (lock) {
             available();
             eventBudget();
@@ -936,7 +943,7 @@ public final class RoomService implements AutoCloseable {
                         "PARTICIPANT_STATE",
                         Map.of("participantId", member.participantId, "mediaState", state));
             }
-            reply = snapshot(room);
+            reply = updateSince(room, since);
         }
         drainEvents();
         return reply;
@@ -1055,6 +1062,10 @@ public final class RoomService implements AutoCloseable {
     }
 
     public RoomSnapshot setLocked(String connectionId, boolean locked) throws SQLException {
+        return setLocked(connectionId, locked, null).room();
+    }
+
+    public RoomUpdate setLocked(String connectionId, boolean locked, Long since) throws SQLException {
         final LiveRoom room;
         final Member host;
         final long version;
@@ -1067,7 +1078,7 @@ public final class RoomService implements AutoCloseable {
         }
         repository.setLocked(
                 room.stored.id(), room.stored.roomId(), host.principal, clock.instant(), locked);
-        RoomSnapshot reply;
+        RoomUpdate reply;
         synchronized (lock) {
             if (rooms.get(host.roomId) != room) throw new RoomException("ROOM_CLOSED");
             if (room.controlVersion == version && room.stored.locked() != locked) {
@@ -1078,14 +1089,18 @@ public final class RoomService implements AutoCloseable {
                         "ROOM_STATE",
                         Map.of("locked", locked, "status", room.stored.status()));
             }
-            reply = snapshot(room);
+            reply = updateSince(room, since);
         }
         drainEvents();
         return reply;
     }
 
     public RoomSnapshot stopPublish(String connectionId, String targetParticipantId, String kind) {
-        RoomSnapshot reply;
+        return stopPublish(connectionId, targetParticipantId, kind, null).room();
+    }
+
+    public RoomUpdate stopPublish(String connectionId, String targetParticipantId, String kind, Long since) {
+        RoomUpdate reply;
         synchronized (lock) {
             available();
             eventBudget();
@@ -1137,7 +1152,7 @@ public final class RoomService implements AutoCloseable {
                     room,
                     "PARTICIPANT_STATE",
                     Map.of("participantId", target.participantId, "mediaState", target.media));
-            reply = snapshot(room);
+            reply = updateSince(room, since);
         }
         drainEvents();
         return reply;
@@ -1159,9 +1174,9 @@ public final class RoomService implements AutoCloseable {
     public void leave(String connectionId, String reason) {
         synchronized (lock) {
             for (LiveRoom room : rooms.values())
-                room.waiting
+                if (room.waiting
                         .values()
-                        .removeIf(waiting -> waiting.connectionId.equals(connectionId));
+                        .removeIf(waiting -> waiting.connectionId.equals(connectionId))) admissionChanged(room);
             Member member = connections.get(connectionId);
             if (member != null) remove(member, normalizeReason(reason));
         }
@@ -1174,9 +1189,9 @@ public final class RoomService implements AutoCloseable {
     public void suspend(String connectionId) {
         synchronized (lock) {
             for (LiveRoom room : rooms.values())
-                room.waiting
+                if (room.waiting
                         .values()
-                        .removeIf(waiting -> waiting.connectionId.equals(connectionId));
+                        .removeIf(waiting -> waiting.connectionId.equals(connectionId))) admissionChanged(room);
             Member member = connections.get(connectionId);
             if (member != null && member.reconnectUntil == null) {
                 member.reconnectUntil = clock.instant().plus(RECONNECT_GRACE);
@@ -1568,9 +1583,9 @@ public final class RoomService implements AutoCloseable {
     public void revokeSession(String tokenHash) {
         synchronized (lock) {
             for (LiveRoom room : rooms.values())
-                room.waiting
+                if (room.waiting
                         .values()
-                        .removeIf(waiting -> waiting.principal.tokenHash().equals(tokenHash));
+                        .removeIf(waiting -> waiting.principal.tokenHash().equals(tokenHash))) admissionChanged(room);
             List<Member> affected =
                     connections.values().stream()
                             .filter(member -> member.principal.tokenHash().equals(tokenHash))
@@ -1878,23 +1893,50 @@ public final class RoomService implements AutoCloseable {
                 collaboration);
     }
 
-    private void broadcast(LiveRoom room, String type, Object body) {
+    private void broadcast(LiveRoom room, String type, Map<String, ?> body) {
         enqueue(
                 room.members.values().stream()
                         .map(member -> event(member, type, room, body))
                         .toList());
+        if (type.equals("ROOM_STATE")) admissionChanged(room);
     }
 
-    private RoomEvent event(Member recipient, String type, LiveRoom room, Object body) {
+    private RoomEvent event(Member recipient, String type, LiveRoom room, Map<String, ?> body) {
+        if (type.equals("ROOM_LEFT") || type.equals("ROOM_CLOSED"))
+            return new RoomEvent(recipient.connectionId, type, recipient.roomId, room.revision, body);
+        if (room.lastDelta == null || room.lastDelta.revision() != room.revision) {
+            String id = (String) body.get("participantId");
+            Member changed = id == null ? null : room.members.get(id);
+            boolean left = type.equals("PARTICIPANT_LEFT");
+            boolean settings = type.equals("ROOM_STATE");
+            String host = left || settings ? room.members.values().stream()
+                    .filter(m -> m.role == RoomRole.HOST).map(m -> m.participantId).findFirst().orElse(null) : null;
+            room.lastDelta = new RoomDelta(room.revision, changed == null ? null : changed.view(),
+                    changed == null ? null : changed.principal.userId(), left ? id : null, host,
+                    settings ? room.stored.locked() : null);
+        }
+        // The media coordinator also consumes kind, target and reason for a forced stop.
         Map<String, Object> fields = new java.util.LinkedHashMap<>();
-        if (body instanceof Map<?, ?> values)
-            values.forEach(
-                    (key, value) -> {
-                        if (key instanceof String name) fields.put(name, value);
-                    });
-        fields.put("room", snapshot(room));
+        if (type.equals("PUBLISH_STOPPED")) fields.putAll(body);
+        fields.put("delta", room.lastDelta);
         return new RoomEvent(
                 recipient.connectionId, type, recipient.roomId, room.revision, Map.copyOf(fields));
+    }
+
+    public record RoomUpdate(Long revision, RoomDelta delta, RoomSnapshot room) {}
+
+    private RoomUpdate updateSince(LiveRoom room, Long since) {
+        if (since != null && since == room.revision) return new RoomUpdate(since, null, null);
+        if (since != null && since == room.revision - 1 && room.lastDelta != null
+                && room.lastDelta.revision() == room.revision) return new RoomUpdate(null, room.lastDelta, null);
+        return new RoomUpdate(null, null, snapshot(room));
+    }
+
+    public RoomUpdate updateSince(String connectionId, String roomId, Long since) {
+        synchronized (lock) {
+            sameRoom(member(connectionId), roomId);
+            return updateSince(requireRoom(roomId), since);
+        }
     }
 
     private void enqueue(List<RoomEvent> events) {
@@ -2006,6 +2048,8 @@ public final class RoomService implements AutoCloseable {
         boolean approval;
         final Instant readyDeadline;
         long revision, controlVersion;
+        RoomDelta lastDelta;
+        long admissionVersion;
 
         LiveRoom(RoomRepository.StoredRoom stored, Instant now) {
             this.stored = stored;
@@ -2180,7 +2224,29 @@ public final class RoomService implements AutoCloseable {
                 member.media.cameraRequested());
     }
 
-    private RoomResponse managedView(Member self) {
+    public AdmissionState admissionView(String connectionId, String roomId) {
+        synchronized (lock) {
+            Member self = host(connectionId);
+            sameRoom(self, roomId);
+            return admissionState(requireRoom(roomId), self);
+        }
+    }
+
+    private AdmissionState admissionState(LiveRoom room, Member host) {
+        return new AdmissionState(host.roomId, room.admissionVersion, managedView(host, false));
+    }
+
+    private void admissionChanged(LiveRoom room) {
+        room.admissionVersion++;
+        for (Member member : room.members.values()) {
+            if (member.role != RoomRole.HOST) continue;
+            enqueue(List.of(new RoomEvent(member.connectionId, "ADMISSION_CHANGED", member.roomId,
+                    room.revision, Map.of("admission", admissionState(room, member)))));
+            break;
+        }
+    }
+
+    private RoomResponse managedView(Member self, boolean includeMembers) {
         LiveRoom room = requireRoom(self.roomId);
         var stored = room.stored;
         return new RoomResponse(
@@ -2196,7 +2262,7 @@ public final class RoomService implements AutoCloseable {
                         room.approval,
                         false),
                 self.participantId,
-                room.members.values().stream().map(this::participant).toList(),
+                includeMembers ? room.members.values().stream().map(this::participant).toList() : List.of(),
                 self.role == RoomRole.HOST
                         ? room.waiting.values().stream()
                                 .filter(waiting -> !waiting.rejected && !waiting.approved)
@@ -2255,7 +2321,7 @@ public final class RoomService implements AutoCloseable {
             if (request.action().equals("ROOM_TRANSFER")) {
                 transferHost(actorConnection, targetParticipant);
                 synchronized (lock) {
-                    return managedView(member(actorConnection));
+                    return managedView(member(actorConnection), !request.omitMembers());
                 }
             }
             synchronized (lock) {
@@ -2289,7 +2355,7 @@ public final class RoomService implements AutoCloseable {
                                         old.videoPublishing(),
                                         old.sharePublishing());
                         room.revision++;
-                        broadcast(room, "PARTICIPANT_STATE", Map.of());
+                        broadcast(room, "PARTICIPANT_STATE", Map.of("participantId", self.participantId));
                     }
                     default -> {
                         if (self.role != RoomRole.HOST) throw new RoomException("HOST_REQUIRED");
@@ -2316,6 +2382,7 @@ public final class RoomService implements AutoCloseable {
                                 waiting.rejected = !waiting.approved;
                                 if (waiting.decisionExpiresAt == null)
                                     waiting.decisionExpiresAt = clock.instant().plusSeconds(30);
+                                admissionChanged(room);
                             }
                             case "ROOM_CLOSE" -> {
                                 remove(self, "PHONG_DONG");
@@ -2382,7 +2449,7 @@ public final class RoomService implements AutoCloseable {
                         }
                     }
                 }
-                response = managedView(self);
+                response = managedView(self, !request.omitMembers());
             }
             return response;
         } catch (RoomException error) {

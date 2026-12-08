@@ -13,7 +13,18 @@ public record RoomRequest(
         Boolean locked,
         Boolean approval,
         Boolean microphone,
-        Boolean camera) {
+        Boolean camera,
+        boolean omitMembers) {
+    public RoomRequest(String action, String token, long roomId, String ticket, String name,
+            String code, String pin, int capacity, long target, Boolean locked, Boolean approval,
+            Boolean microphone, Boolean camera) {
+        this(action, token, roomId, ticket, name, code, pin, capacity, target, locked, approval, microphone, camera, false);
+    }
+
+    public RoomRequest withoutMembers() {
+        return new RoomRequest(action, token, roomId, ticket, name, code, pin, capacity, target,
+                locked, approval, microphone, camera, true);
+    }
     public static RoomRequest create(String token, String name, String pin, int capacity) {
         return new RoomRequest(
                 "ROOM_CREATE",
