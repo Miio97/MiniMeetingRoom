@@ -23,7 +23,7 @@ JavaFX ── TCP/TLS :8443/:8444 ── các service/connection nói trên
        └─ TCP/TLS :9001 ──────── FileTransferService / storage dùng chung với HTTPS
 ```
 
-`web.enabled=false` là mặc định. Khi không bật web, hành vi chia sẻ tệp trực tiếp của
+`web.enabled=true` là mặc định. Các lệnh `start-server.ps1` và `start-meeting-server.ps1` chuẩn bị web qua `start-web-meeting-server.ps1`; dùng `-SkipWebBuild` khi đã có bản build. Khi tắt web bằng cấu hình ở lần chạy Java trực tiếp, hành vi chia sẻ tệp trực tiếp của
 desktop được giữ lại. Khi bật web cùng `file.transfer.enabled=true`, server thông báo
 `serverFiles=true` trong `SERVER_WELCOME`; JavaFX được build từ source mới chuyển sang
 file service TCP/TLS 9001. Flutter gọi cùng service bằng HTTPS. Hai transport dùng chung
@@ -199,7 +199,7 @@ Các khóa mới có thể đặt trong file server riêng hoặc biến môi tr
 
 | Khóa | Biến môi trường | Mặc định |
 | --- | --- | --- |
-| `web.enabled` | `MMR_WEB_ENABLED` | `false` |
+| `web.enabled` | `MMR_WEB_ENABLED` | `true` |
 | `web.bind` | `MMR_WEB_BIND` | `127.0.0.1` |
 | `web.port` | `MMR_WEB_PORT` | `9443` HTTPS + static Flutter |
 | `web.ws.port` | `MMR_WEB_WS_PORT` | `9444` WSS |
@@ -295,3 +295,52 @@ micro của các thành viên vẫn được nhận riêng. Không đảm bảo 
 trình duyệt điện thoại; UI hiển thị lỗi hỗ trợ/quyền. Autoplay có thể cần nút Bật âm thanh.
 Chưa có thông báo đẩy, cuộc gọi nền mobile hay app cài đặt. Kiểm thử synthetic không thay
 cho nghiệm thu thiết bị thật, SMTP, database và các mạng Internet thực tế.
+
+## Bố cục, simulcast và đồng bộ theo sự kiện
+
+Desktop và Flutter Web dùng cùng ô chính do server quyết định. Màn hình chia sẻ được ưu tiên;
+khi không chia sẻ, chủ phòng đang nói được ưu tiên, sau đó đến người đang nói hiện tại.
+Giữ người nói thêm 2 giây sau khi im lặng; nếu không còn người nói thì trở về chủ phòng.
+Không có thao tác ghim camera thủ công trong phòng SFU. Camera tắt vẫn có thể xuất hiện ở ô chính bằng avatar.
+
+Bố cục mặc định gồm ô chính và 3 ô trái; có thể chọn 3 ô phải, 5 ô trên hoặc 1 ô nổi trong giao diện.
+Các ô nhỏ giữ kích thước tối đa 160×100 và căn giữa cả dải khi thiếu người; chỉ thu nhỏ khi khung hiển thị không đủ chỗ.
+Nút bố cục nằm trên thanh công cụ dưới. Camera trong ô nổi dùng lớp thấp, camera ở ô chính vẫn dùng lớp cao.
+Ô nhỏ xếp người nói, người bật camera, rồi thành viên còn lại. Mỗi máy chỉ đăng ký video đang hiển thị,
+tối đa 6 camera; micro vẫn nhận đầy đủ. Các lựa chọn bố cục được lưu trên máy người dùng.
+
+Video VP8 có ba RID low/mid/high. SFU tổng hợp nhu cầu của các lượt đăng ký và chỉ báo lại
+những lớp mà chính nguồn đó cần gửi; không có người nhận thì cả ba lớp được dừng.
+Ô chính bắt đầu yêu cầu lớp cao, ô nhỏ dùng lớp thấp. Khi đổi người nói, nguồn được nâng về cấu hình cao
+và lấy số liệu mạng mới trước khi hạ chất lượng. SFU giữ lớp đang phát cho đến khung hình khóa của lớp mới;
+bộ đếm RTP được nối liên tục giữa các RID và giữ khoảng trống gói bị mất để NACK hoạt động đúng.
+Ô video chính trên web giữ thẻ hiển thị tại vị trí đó và gắn lại luồng khi đổi người nói. Chất lượng mạng có thể hạ hoặc tăng lại lớp nhận,
+bitrate, độ phân giải và FPS gửi, với khoảng giữ để tránh đổi liên tục.
+Nguồn chia sẻ màn hình có trần 1920×1080, 24 FPS trên desktop và web. Chất lượng thực tế phụ thuộc kích thước nguồn, thiết bị và mạng.
+Desktop dùng webrtc-java 0.20.0 để có RID; VP8 native dùng cùng giới hạn FPS cho các lớp để encoder khởi tạo hợp lệ.
+Nếu API không thiết lập được simulcast thì dùng một lớp; SFU chuyển tiếp lớp này cho các ô và không tự chuyển mã.
+
+STAGE_WATCH lấy trạng thái ban đầu; MEETING_STAGE chỉ đẩy khi ô chính hoặc thứ tự thay đổi.
+SPEECH_STATE lấy mức âm thanh tại client, chỉ báo lúc thay đổi và heartbeat khi đang nói, không gửi mẫu âm thanh thô.
+Báo cáo này dùng quyền phòng và cơ chế kiểm tra phiên định kỳ hiện có, không truy vấn SQL cho từng báo cáo.
+
+Chờ duyệt dùng ADMISSION_DECISION và ADMISSION_ACK, không hỏi trạng thái theo chu kỳ.
+Server gửi lại mặc định mỗi 5 giây đến khi nhận ACK, xử lý quyết định hoặc hết hạn quyết định 30 giây.
+Có thể chỉnh signaling.admission.retrySeconds trong cấu hình server (5–30 giây, bộ bảo trì chạy mỗi 5 giây).
+Khi mất kết nối, ADMISSION_STATUS xác thực lại cùng phiên đăng nhập và gắn yêu cầu chờ vào kết nối mới;
+quyết định đã hết hạn cần gửi yêu cầu vào phòng lại.
+
+Danh sách tệp server, TLS P2P và RTC P2P dùng FILES_WATCH để lấy snapshot phân trang có phiên bản.
+FILES_DELTA mang metadata thêm/sửa và khóa bị xóa; người gửi ngắt kết nối cũng tạo delta xóa.
+Client cập nhật danh sách trong RAM, chỉ lấy snapshot khi vào lại phòng, kết nối lại hoặc lệch phiên bản.
+Byte của tệp vẫn đi qua cơ chế tải tương ứng.
+
+Tài nguyên Flutter Web được phục vụ dưới `/_build/<hash>/...`, cache HTTP dài hạn theo bản build.
+HTML, bootstrap, version và service worker dùng no-cache cùng ETag để kiểm tra lại;
+API và dữ liệu riêng tư giữ no-store. Hash được tính một lần cho mỗi tiến trình server:
+hãy build xong Flutter Web rồi khởi động lại server, và giữ nguyên thư mục build trong lúc phục vụ bản đó.
+Cập nhật đồng thời server Java, SFU Go và client. Lệnh khởi động cũ scripts/start-server.ps1
+vẫn đi qua entry point chung; SFU được build lại khi mã Go mới hơn binary.
+
+Kiểm tra tải nhiều máy/mạng thật vẫn cần thực hiện riêng; kiểm thử chức năng và media trên cùng máy
+không xác định được số người tối đa hoặc phần trăm băng thông tiết kiệm trong thực tế.

@@ -11,7 +11,6 @@ import java.util.concurrent.*;
 final class RoomInteractionStore implements AutoCloseable {
     static final Set<String> REACTIONS = Set.of("LIKE", "CLAP", "HEART", "LAUGH", "WOW", "PARTY");
     private static final Set<String> KINDS = Set.of("PEN", "LINE", "ARROW", "RECT", "ELLIPSE", "TEXT", "IMAGE");
-    private static final Set<String> LAYERS = Set.of("board", "screen");
     private static final int MAX_STROKES = 1000, MAX_POINTS = 60_000, MAX_STROKE_POINTS = 2000,
             MAX_CHUNK = 200, PAGE_POINTS = 4000;
 
@@ -176,7 +175,7 @@ final class RoomInteractionStore implements AutoCloseable {
     static String layer(JsonObject in) throws SignalException {
         if (!in.has("layer")) return "board";
         String l = string(in, "layer");
-        if (!LAYERS.contains(l)) throw invalid();
+        if (!"board".equals(l)) throw invalid();
         return l;
     }
 
@@ -283,7 +282,6 @@ final class RoomInteractionStore implements AutoCloseable {
         lastUse.remove(room);
         revisions.remove(room);
         boards.remove(boardKey(room, "board"));
-        boards.remove(boardKey(room, "screen"));
         hands.remove(room);
         open.remove(room);
         editors.remove(room);
@@ -301,10 +299,10 @@ final class RoomInteractionStore implements AutoCloseable {
 
     /** Một trang snapshot, giữ dưới giới hạn frame. */
     synchronized void page(String room, int after, JsonObject out) {
-        page(room, after, out, true, true);
+        page(room, after, out, true);
     }
 
-    synchronized void page(String room, int after, JsonObject out, boolean includeBoard, boolean includeScreen) {
+    synchronized void page(String room, int after, JsonObject out, boolean includeBoard) {
         var strokes = new JsonArray();
         int budget = 0, last = after;
         boolean done = true;
@@ -323,12 +321,6 @@ final class RoomInteractionStore implements AutoCloseable {
         out.addProperty("done", done);
         out.addProperty("next", last);
         out.addProperty("boardRevision", revisions.getOrDefault(room, 0L));
-        if (includeScreen && after == 0) {
-            var screen = new JsonArray();
-            Board sb = boards.get(boardKey(room, "screen"));
-            if (sb != null) sb.strokes.values().forEach(s -> screen.add(s.deepCopy()));
-            out.add("screenStrokes", screen);
-        }
     }
 
     private static String string(JsonObject o, String k) throws SignalException {

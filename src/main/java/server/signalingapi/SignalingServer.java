@@ -120,7 +120,7 @@ public final class SignalingServer implements AutoCloseable {
                     "VIDEO_PUBLISH",
                     "VIDEO_SUBSCRIBE",
                     "VIDEO_UNSUBSCRIBE",
-                    "VIDEO_STATE",
+                    "VIDEO_LAYER", "SCREEN_LAYER", "VIDEO_STATE",
                     "VIDEO_STOP",
                     "VIDEO_PAUSE",
                     "VIDEO_RESUME",
@@ -143,6 +143,7 @@ public final class SignalingServer implements AutoCloseable {
                     "SCREEN_AUDIO_STOP");
     private static final java.util.Set<String> RAM_ROOM_ACTIONS =
             java.util.Set.of("CHAT_SEND", "CHAT_HISTORY", "CHAT_STATUS",
+                    "STAGE_WATCH", "SPEECH_STATE", "FILES_WATCH",
                     "HAND_SET", "HAND_LOWER", "REACTION_SEND",
                     "WB_STROKE", "WB_UNDO", "WB_ERASE", "WB_CLEAR", "WB_PERMISSION", "WB_TEXT_UPDATE", "DOC_GET", "DOC_SAVE", "INTERACTION_SYNC");
     private static final java.util.Set<String> DATABASE_GRACE_ACTIONS =
@@ -459,6 +460,7 @@ public final class SignalingServer implements AutoCloseable {
                 body.addProperty("maxFrameBytes", options.maxFrameBytes());
                 body.addProperty("protocolVersion", 1);
                 body.addProperty("maxParticipants", options.maxParticipants());
+                body.addProperty("rtcFiles", true);
                 body.addProperty("serverFiles", Boolean.parseBoolean(
                         server.config.ServerConfig.get("web.enabled", "false"))
                         && Boolean.parseBoolean(server.config.ServerConfig.get("file.transfer.enabled", "true")));

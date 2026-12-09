@@ -24,7 +24,7 @@ public final class WebGateway implements AutoCloseable {
     public static WebGateway create(SSLContext tls, AuthServer.Handler authentication,
             RoomService rooms, SignalingServer signaling, LegacyFileCleanup storage,
             TransferConfig transfers) throws Exception {
-        if (!Boolean.parseBoolean(ServerConfig.get("web.enabled", "false"))) return null;
+        if (!Boolean.parseBoolean(ServerConfig.get("web.enabled", "true"))) return null;
         SSLContext webTls = tls;
         String webKeystore = ServerConfig.get("web.keystore", "");
         if (!webKeystore.isBlank()) {
@@ -41,6 +41,16 @@ public final class WebGateway implements AutoCloseable {
         try {
             if (storage.service() != null) {
                 storage.repository().roomSessionGate(rooms::isCurrentRoomSession);
+                rooms.fileListing((user, room) -> {
+                    var result = new java.util.ArrayList<common.filetransfer.FileMetadata>();
+                    long after = 0;
+                    while (true) {
+                        var page = storage.repository().list(user, room, after);
+                        if (page.isEmpty()) return java.util.List.copyOf(result);
+                        result.addAll(page);
+                        after = page.getLast().id();
+                    }
+                });
                 storage.service().onChanged(rooms::filesChanged);
                 files = new FileTransferServer(tls, transfers, storage.repository(), storage.storage(), storage.service());
             }

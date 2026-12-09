@@ -34,6 +34,30 @@ public final class ScreenCallController implements AutoCloseable {
             uiScheduled = new AtomicBoolean(),
             statusScheduled = new AtomicBoolean();
     private volatile MediaSourceState pushedSources;
+    private volatile AdaptiveVideoPolicy.Profile quality = AdaptiveVideoPolicy.Profile.HD;
+    private volatile NetworkSample.Limitation qualityReason = NetworkSample.Limitation.UNKNOWN;
+    void quality(AdaptiveVideoPolicy.Profile profile, NetworkSample.Limitation reason, NetworkStatsConfig config) {
+        if (profile == quality && reason == qualityReason) return;
+        quality = profile;
+        qualityReason = reason;
+        submit(() -> {
+            if (publisher != null) {
+                publisher.quality(profile, reason, config);
+                applyNetworkPause();
+            }
+            return null;
+        }).exceptionally(failure -> { quality = null; failedReceive(failure); return null; });
+    }
+    private volatile String receiveLayer = "high";
+    private final Map<String, String> receivedLayers = new ConcurrentHashMap<>();
+    void receiveQuality(String layer) { receiveLayer = layer; }
+
+    private volatile Set<String> demandedLayers = Set.of("low");
+
+    void layers(Set<String> layers) {
+        demandedLayers = Set.copyOf(layers);
+        submit(() -> { if (publisher != null) publisher.layers(demandedLayers); return null; });
+    }
     private final AtomicBoolean sourcesQueued = new AtomicBoolean();
 
     void mediaSources(JsonObject activeSources, JsonObject pausedSources) {
@@ -496,11 +520,15 @@ public final class ScreenCallController implements AutoCloseable {
             }
             JsonObject body = new JsonObject();
             body.addProperty("sdp", publisher.offer());
+            body.addProperty("simulcast", publisher.simulcast());
             wanted();
             attempted = true;
             var reply = command("SCREEN_PUBLISH", body);
             ownPublication = reply.get("transport").getAsString();
             publisher.answer(reply.get("sdp").getAsString());
+            quality = AdaptiveVideoPolicy.Profile.HD;
+            qualityReason = NetworkSample.Limitation.UNKNOWN;
+            publisher.layers(demandedLayers);
             wanted();
             publishedAt = System.nanoTime();
             shareRequestConfirmed = false;
@@ -625,6 +653,16 @@ public final class ScreenCallController implements AutoCloseable {
             }
         }
         flushUnsubscribes();
+        for (var item : subscriptions.entrySet()) {
+            if (!receiveLayer.equals(receivedLayers.get(item.getKey()))) {
+                var body = new JsonObject();
+                body.addProperty("transport", item.getValue().transport());
+                body.addProperty("layer", receiveLayer);
+                command("SCREEN_LAYER", body);
+                receivedLayers.put(item.getKey(), receiveLayer);
+            }
+        }
+        receivedLayers.keySet().retainAll(subscriptions.keySet());
         for (var source : sources.entrySet()) {
             if (closed.get()) return;
             String target = source.getKey();
@@ -635,6 +673,7 @@ public final class ScreenCallController implements AutoCloseable {
             try {
                 JsonObject body = new JsonObject();
                 body.addProperty("source", target);
+                body.addProperty("layer", receiveLayer);
                 body.addProperty("publication", source.getValue().getAsString());
                 body.addProperty("sdp", peer.offer());
                 var reply = command("SCREEN_SUBSCRIBE", body, transport);
@@ -642,6 +681,7 @@ public final class ScreenCallController implements AutoCloseable {
                 peer.answer(reply.get("sdp").getAsString());
                 subscriptions.put(
                         target, new Subscription(source.getValue().getAsString(), transport, peer));
+                receivedLayers.put(target, receiveLayer);
                 show("");
             } catch (Exception | LinkageError failure) {
                 retiringTransports.add(transport);

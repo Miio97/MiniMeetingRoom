@@ -18,9 +18,9 @@ public final class ScreenVideoInput implements VideoInput {
     public record Settings(int width, int height, int fps, int bitrate) {
         public static Settings configured() {
             return new Settings(
-                    number("width", 1280, 320, 1280),
-                    number("height", 720, 240, 720),
-                    number("fps", 10, 1, 15),
+                    number("width", 1920, 320, 1920),
+                    number("height", 1080, 240, 1080),
+                    number("fps", 24, 1, 24),
                     number("bitrate", 1800000, 200000, 5000000));
         }
 

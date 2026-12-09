@@ -39,13 +39,17 @@ public final class NativeVideoSession implements AutoCloseable {
     }
 
     public Peer publisher(VideoInput input, VideoFrameMailbox preview) {
-        return publisher(input, preview, 600000, Math.min(30, input.fps()));
+        return publisher(input, preview, 2500000, Math.min(30, input.fps()));
     }
 
     public Peer publisher(VideoInput input, VideoFrameMailbox preview, int bitrate, int fps) {
         VideoTrack track = factory.createVideoTrack("camera-video", input.source());
         try {
-            Peer peer = new Peer(track, true, preview, bitrate, fps);
+            Peer peer;
+            try { peer = new Peer(track, true, preview, bitrate, fps, true); }
+            catch (RuntimeException unsupported) {
+                peer = new Peer(track, true, preview, bitrate, fps, false);
+            }
             peer.sourceWidth = input.width();
             peer.sourceHeight = input.height();
             peer.sourceFps = input.fps();
@@ -139,6 +143,11 @@ public final class NativeVideoSession implements AutoCloseable {
 
         private Peer(
                 VideoTrack track, boolean publisher, VideoFrameMailbox sink, int bitrate, int fps) {
+            this(track, publisher, sink, bitrate, fps, false);
+        }
+
+        private Peer(
+                VideoTrack track, boolean publisher, VideoFrameMailbox sink, int bitrate, int fps, boolean multilayer) {
             if (closed.get()) throw new IllegalStateException("VIDEO_OWNER_CLOSED");
             this.publisher = publisher;
             this.local = track;
@@ -153,11 +162,18 @@ public final class NativeVideoSession implements AutoCloseable {
                                 ? RTCRtpTransceiverDirection.SEND_ONLY
                                 : RTCRtpTransceiverDirection.RECV_ONLY;
                 if (publisher) {
-                    RTCRtpEncodingParameters encoding = new RTCRtpEncodingParameters();
-                    encoding.active = true;
-                    encoding.maxBitrate = bitrate;
-                    encoding.maxFramerate = (double) fps;
-                    init.sendEncodings = List.of(encoding);
+                    var encodings = new ArrayList<RTCRtpEncodingParameters>();
+                    String[] rids = {"low", "mid", "high"};
+                    for (int i = multilayer ? 0 : 2; i < 3; i++) {
+                        var encoding = new RTCRtpEncodingParameters();
+                        if (multilayer) encoding.rid = rids[i];
+                        encoding.active = !multilayer || i == 0;
+                        encoding.maxBitrate = i == 0 ? 200000 : i == 1 ? 600000 : bitrate;
+                        encoding.maxFramerate = (double) fps;
+                        encoding.scaleResolutionDownBy = (double) (1 << (2 - i));
+                        encodings.add(encoding);
+                    }
+                    init.sendEncodings = encodings;
                 }
                 RTCRtpTransceiver transceiver = connection.addTransceiver(track, init);
                 try {
@@ -293,6 +309,25 @@ public final class NativeVideoSession implements AutoCloseable {
             set(new RTCSessionDescription(RTCSdpType.ANSWER, sdp), true);
         }
 
+        private boolean transmissionPaused;
+        private Set<String> demanded = Set.of("low");
+        private AdaptiveVideoPolicy.Profile budget = AdaptiveVideoPolicy.Profile.HD;
+        private NetworkSample.Limitation budgetReason = NetworkSample.Limitation.UNKNOWN;
+        private NetworkStatsConfig budgetConfig = NetworkStatsConfig.defaults();
+
+        public void layers(Set<String> layers) {
+            synchronized (nativeLifecycle) {
+                demanded = Set.copyOf(layers);
+                quality(budget, budgetReason, budgetConfig);
+            }
+        }
+
+        public boolean simulcast() {
+            synchronized (nativeLifecycle) {
+                return sender != null && sender.getParameters().encodings.size() == 3;
+            }
+        }
+
         public void quality(AdaptiveVideoPolicy.Profile profile) {
             quality(profile, NetworkSample.Limitation.UNKNOWN, NetworkStatsConfig.defaults());
         }
@@ -306,10 +341,17 @@ public final class NativeVideoSession implements AutoCloseable {
                 RTCRtpSendParameters parameters = sender.getParameters();
                 if (parameters.encodings == null || parameters.encodings.isEmpty())
                     throw new IllegalStateException("VIDEO_ENCODINGS_UNAVAILABLE");
+                parameters.degradationPreference = RTCDegradationPreference.MAINTAIN_RESOLUTION;
+                budget = profile;
+                budgetReason = reason;
+                budgetConfig = config;
                 for (var encoding : parameters.encodings) {
-                    encoding.active = profile != AdaptiveVideoPolicy.Profile.VOICE_PRIORITY;
+                    int index = encoding.rid == null ? -1 : List.of("low", "mid", "high").indexOf(encoding.rid);
+                    var target = index < 0 ? profile : AdaptiveVideoPolicy.Profile.values()[Math.min(index, Math.min(2, profile.ordinal()))];
+                    encoding.active = !transmissionPaused && profile != AdaptiveVideoPolicy.Profile.VOICE_PRIORITY
+                            && (index < 0 || demanded.contains(encoding.rid));
                     encoding.maxBitrate =
-                            switch (profile) {
+                            switch (target) {
                                 case HD -> config.hdBitrate();
                                 case LOW -> config.lowBitrate();
                                 default -> config.savingBitrate();
@@ -322,11 +364,9 @@ public final class NativeVideoSession implements AutoCloseable {
                                                     ? 15
                                                     : profile.fps);
                     encoding.scaleResolutionDownBy =
-                            Math.max(
-                                    1,
-                                    Math.max(
-                                            (double) sourceWidth / profile.width,
-                                            (double) sourceHeight / profile.height));
+                            Math.max(1, Math.max((double) sourceWidth / profile.width,
+                                    (double) sourceHeight / profile.height))
+                                    * (index < 0 ? 1 : 1 << (2 - index));
                 }
                 sender.setParameters(parameters);
                 if (profile != AdaptiveVideoPolicy.Profile.VOICE_PRIORITY)
@@ -339,7 +379,8 @@ public final class NativeVideoSession implements AutoCloseable {
             synchronized (nativeLifecycle) {
                 if (closing.get() || sender == null) return;
                 var parameters = sender.getParameters();
-                for (var encoding : parameters.encodings) encoding.active = !pause;
+                transmissionPaused = pause;
+                for (var encoding : parameters.encodings) encoding.active = !pause && budget != AdaptiveVideoPolicy.Profile.VOICE_PRIORITY && (encoding.rid == null || encoding.rid.isEmpty() || demanded.contains(encoding.rid));
                 sender.setParameters(parameters);
                 if (!pause) sender.generateKeyFrame();
             }

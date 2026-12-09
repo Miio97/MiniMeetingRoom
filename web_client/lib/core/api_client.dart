@@ -68,5 +68,22 @@ class ApiClient {
     return result.bodyBytes;
   }
 
+  Future<Stream<List<int>>> transferStream(Uint8List body) async {
+    final request = http.Request('POST', base.resolve('/api/v1/transfers'))
+      ..headers.addAll({
+        ...headers,
+        'Content-Type': 'application/vnd.minimeeting.transfer',
+      })
+      ..bodyBytes = body;
+    final response = await _http
+        .send(request)
+        .timeout(const Duration(seconds: 30));
+    if (response.statusCode != 200) {
+      await response.stream.drain<void>();
+      throw MeetingException('HTTP_${response.statusCode}');
+    }
+    return response.stream.timeout(const Duration(seconds: 30));
+  }
+
   void close() => _http.close();
 }

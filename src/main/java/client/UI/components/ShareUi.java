@@ -15,15 +15,10 @@ public final class ShareUi {
         Map.entry("screen", "M3 4h18v13H3z M8 21h8 M12 17v4 M8 10h8 M13 7l3 3-3 3"),
         Map.entry("window", "M3 4h18v16H3z M3 8h18 M6 6h.1 M9 6h.1"),
         Map.entry("volume", "M11 5L6 9H2v6h4l5 4z M16 8a6 6 0 0 1 0 8 M19 5a10 10 0 0 1 0 14"),
-        Map.entry("pen", "M4 16L16 4l4 4L8 20H4z M13 7l4 4"),
-        Map.entry("eraser", "M3 13l9-9a2 2 0 0 1 3 0l6 6a2 2 0 0 1 0 3l-8 8H9z M7 9l10 10 M12 21h10"),
         Map.entry("tune", "M3 6h18 M3 12h18 M3 18h18 M8 3v6 M16 9v6 M9 15v6"),
         Map.entry("stop", "M3 4h18v13H3z M8 21h8 M12 17v4 M8 8l8 5 M16 8l-8 5"),
         Map.entry("pause", "M8 5v14 M16 5v14"), Map.entry("play", "M7 4l14 8-14 8z"),
         Map.entry("check", "M4 12l5 5L20 6"), Map.entry("close", "M6 6l12 12 M18 6L6 18"),
-        Map.entry("trash", "M3 6h18 M8 6V3h8v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7"),
-        Map.entry("undo", "M9 5L3 11l6 6 M3 11h10a7 7 0 0 1 7 7"),
-        Map.entry("shapes", "M3 3h8v8H3z M20 17a4 4 0 1 1-8 0a4 4 0 1 1 8 0"),
         Map.entry("eye", "M2 12Q12 0 22 12Q12 24 2 12z M15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0"),
         Map.entry("meeting", "M3 5h13v14H3z M16 9l6-3v12l-6-3"));
 

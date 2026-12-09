@@ -8,6 +8,8 @@ import '../files/file_service.dart';
 import '../media/meeting_media.dart';
 import '../platform/platform.dart';
 import '../signaling/signaling_client.dart';
+import 'room_delta.dart';
+import 'lobby_cache.dart';
 
 class PendingUpload {
   final PickedFile file;
@@ -21,13 +23,52 @@ class AppController extends ChangeNotifier {
   final SignalingClient signal;
   late final MeetingMedia media;
   late final FileService files;
+  late final DirectFiles directFiles;
+  List<JsonMap> directOffers = [];
+  int _fileListRequest = 0, _fileVersion = -1, _fileChanges = 0;
+  Map<String, JsonMap> _fileMetadata = {};
+  void _showFiles() {
+    roomFiles = _fileMetadata.values
+        .where((f) => f['transport'] == 'server')
+        .toList();
+    directOffers = _fileMetadata.values
+        .where((f) => f['transport'] == 'rtc')
+        .map((f) => {...f, 'rtc': true})
+        .toList();
+    _notify();
+  }
+
+  Future<void> _fileDelta(JsonMap body) async {
+    _fileChanges++;
+    final version = body['version'] as int;
+    if (version <= _fileVersion) return;
+    if (body['baseVersion'] != _fileVersion) {
+      await refreshFiles();
+      return;
+    }
+    for (final key in body['removed'] as List) {
+      _fileMetadata.remove(key);
+    }
+    for (final value in body['added'] as List) {
+      final file = value as JsonMap;
+      _fileMetadata["${file['transport']}:${file['id']}"] = file;
+    }
+    _fileVersion = version;
+    _showFiles();
+  }
+
   StreamSubscription<JsonMap>? _events;
   JsonMap? config, user, room, admission;
+  JsonMap? meetingStage;
+  String meetingLayout = readPreference('meetingLayout') ?? 'left';
   String? self, pendingRoom;
   List<JsonMap> catalog = [], messages = [], roomFiles = [];
   PendingUpload? pendingUpload;
   bool busy = false, recovering = false, waiting = false, disposed = false;
-  bool _refreshing = false, _refreshAgain = false;
+  int _roomEpoch = 0, _roomGap = -1, _mediaRevision = -1;
+  bool _refreshing = false, _loadingHistory = false;
+  bool hasOlderMessages = false;
+  List<JsonMap>? _joiningDeltas;
   int _recoveryEpoch = 0;
   Timer? _admissionTimer;
   Timer? _mediaRetry;
@@ -36,6 +77,86 @@ class AppController extends ChangeNotifier {
   bool startMic = false, startCamera = false;
   List<JsonMap> meetingHistory = [];
   JsonMap? lastMeeting;
+  LobbyCache? _lobbyCache;
+  JsonMap? schedule;
+  int _scheduleRequest = 0;
+  String? _bookingKey, _bookingId;
+  Future<void> _restoreLobby() async {
+    final cache = LobbyCache(api.base, user!['id']);
+    _lobbyCache = cache;
+    final saved = await cache.read('rooms', const Duration(minutes: 5));
+    if (identical(cache, _lobbyCache) && saved?['rooms'] is List) {
+      catalog = (saved!['rooms'] as List).whereType<JsonMap>().toList();
+      _notify();
+    }
+  }
+
+  String _scheduleDay() => DateTime.now()
+      .toUtc()
+      .add(const Duration(hours: 7))
+      .toIso8601String()
+      .substring(0, 10);
+  Future<void> loadSchedule({String? day, bool refresh = false}) async {
+    final cache = _lobbyCache;
+    final request = ++_scheduleRequest;
+    final date = day ?? _scheduleDay();
+    final cached = await cache?.read('schedule', const Duration(minutes: 1));
+    if (request != _scheduleRequest || cache != _lobbyCache) return;
+    if (cached?['date'] == date) {
+      schedule = cached;
+      _notify();
+      if (!refresh) return;
+    }
+    final data = await signal.request('SCHEDULE_VIEW', {'date': ?day});
+    if (request != _scheduleRequest || cache != _lobbyCache) return;
+    schedule = data;
+    await cache?.save('schedule', data);
+    _notify();
+  }
+
+  Future<void> bookSchedule(String title, String start, String end) async {
+    final key = jsonEncode([title, start, end]);
+    if (_bookingKey != key) {
+      _bookingKey = key;
+      _bookingId = newId();
+    }
+    await signal.request('SCHEDULE_BOOK', {
+      'title': title,
+      'startsAt': start,
+      'endsAt': end,
+    }, id: _bookingId);
+    _bookingKey = null;
+    _bookingId = null;
+    await _lobbyCache?.save('schedule', null);
+    await loadSchedule(day: schedule?['date'] as String?, refresh: true);
+  }
+
+  Future<void> openSchedule(String code, String pin) async {
+    final opened = await signal.request('SCHEDULE_OPEN', {
+      'joinCode': code,
+      'pin': pin,
+    });
+    await _lobbyCache?.save('schedule', null);
+    pendingRoom = (opened['room'] as JsonMap)['roomId'] as String;
+    signal.roomId = pendingRoom;
+    await _joinRequest('JOIN_ROOM', {
+      'joinCode': code,
+      'pin': pin,
+      'mic': false,
+      'camera': false,
+      ..._boardView,
+    });
+  }
+
+  void _forgetLobby() {
+    _lobbyCache = null;
+    _scheduleRequest++;
+    catalog = [];
+    schedule = null;
+    _bookingKey = null;
+    _bookingId = null;
+  }
+
   DateTime? joinedAt;
   List<String> raisedHands = [];
   List<JsonMap> strokes = [];
@@ -44,7 +165,11 @@ class AppController extends ChangeNotifier {
   JsonMap? documentDraft;
   String? reaction;
   Timer? _reactionTimer;
-  bool _syncingBoard = false, _syncBoardAgain = false;
+  bool boardOpen = false, _loadingBoard = false;
+  int _boardEpoch = 0, _boardRevision = -1, _boardNotice = -1;
+  int _pendingBoardActions = 0;
+  int _handUpdates = 0, _permissionUpdates = 0;
+  final _boardEvents = <int, (String, JsonMap)>{};
   bool get canDraw =>
       host ||
       boardPermission['open'] == true ||
@@ -82,54 +207,166 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  bool _current(int epoch) => !disposed && room != null && epoch == _roomEpoch;
+
   Future<void> syncInteractions() async {
-    if (_syncingBoard) {
-      _syncBoardAgain = true;
-      return;
+    final epoch = _roomEpoch,
+        hands = _handUpdates,
+        permissions = _permissionUpdates;
+    final data = await signal.request('INTERACTION_SYNC', {
+      'includeBoard': false,
+    });
+    if (!_current(epoch)) return;
+    if (_handUpdates == hands) {
+      raisedHands = (data['hands'] as List).cast<String>();
     }
-    _syncingBoard = true;
-    final expected = signal.roomId;
+    if (_permissionUpdates == permissions) {
+      boardPermission = data['wb'] as JsonMap;
+    }
+    _notify();
+  }
+
+  Future<void> setBoardOpen(bool open) async {
+    if (open == boardOpen) return;
+    boardOpen = open;
+    _resetBoard();
+    if (open) {
+      await _loadBoard();
+    } else if (room != null && signal.connected && !disposed) {
+      await signal.request('INTERACTION_SYNC', {
+        'includeBoard': false,
+        'boardOnly': true,
+        ..._boardView,
+      });
+    }
+  }
+
+  JsonMap get _boardView => {
+    'watchBoard': boardOpen,
+    'boardViewVersion': _boardEpoch,
+  };
+
+  void boardVisible(bool visible) => _background(setBoardOpen(visible));
+
+  void _resetBoard() {
+    _boardEpoch++;
+    _boardRevision = -1;
+    _loadingBoard = false;
+    _pendingBoardActions = 0;
+    _boardEvents.clear();
+    strokes = [];
+  }
+
+  Future<void> _loadBoard() async {
+    if (!boardOpen || room == null || _loadingBoard) return;
+    final epoch = _boardEpoch;
+    _loadingBoard = true;
     try {
-      do {
-        _syncBoardAgain = false;
+      for (var attempt = 0; attempt < 3; attempt++) {
         final next = <JsonMap>[];
         var after = 0;
-        var revision = -1;
-        var consistent = true;
-        while (room != null && expected == signal.roomId) {
+        int? revision;
+        while (true) {
           final result = await signal.request('INTERACTION_SYNC', {
             'after': after,
+            'boardOnly': true,
+            if (after == 0) ..._boardView,
           });
-          if (expected != signal.roomId || room == null) return;
-          final current = result['boardRevision'] as int? ?? 0;
-          if (revision >= 0 && revision != current) {
-            consistent = false;
+          if (disposed || epoch != _boardEpoch) return;
+          revision ??= result['boardRevision'] as int;
+          if (revision != result['boardRevision']) break;
+          next.addAll((result['strokes'] as List).cast<JsonMap>());
+          if (result['done'] != false) {
+            strokes = next;
+            _boardRevision = revision;
+            _boardEvents.removeWhere((r, _) => r <= _boardRevision);
+            _drainBoardEvents();
+            if (_boardEvents.isEmpty && _boardRevision >= _boardNotice) return;
             break;
           }
-          revision = current;
-          raisedHands = (result['hands'] as List? ?? []).cast<String>();
-          boardPermission = result['wb'] as JsonMap? ?? boardPermission;
-          next.addAll((result['strokes'] as List? ?? []).cast<JsonMap>());
-          if (result['done'] != false) break;
           final cursor = result['next'] as int;
           if (cursor <= after) {
             throw const MeetingException('INVALID_BOARD_PAGE');
           }
           after = cursor;
         }
-        if (consistent && expected == signal.roomId && room != null) {
-          strokes = next;
-        }
-      } while (_syncBoardAgain && room != null && expected == signal.roomId);
+      }
+      throw const MeetingException(
+        'BOARD_CHANGED',
+        'Bảng đang thay đổi. Hãy mở lại để tải bản mới nhất.',
+      );
     } finally {
-      _syncingBoard = false;
-      _notify();
+      if (epoch == _boardEpoch) {
+        _loadingBoard = false;
+        _boardEvents.clear();
+        _notify();
+      }
+    }
+  }
+
+  Future<void> _boardEvent(String type, JsonMap body) async {
+    if (body['layer'] != null && body['layer'] != 'board') return;
+    final revision = body['boardRevision'] as int;
+    if (!boardOpen || type == 'WB_CHANGED') {
+      if (revision > _boardNotice) _boardNotice = revision;
+      if (boardOpen && revision > _boardRevision) await _loadBoard();
+      return;
+    }
+    if (revision <= _boardRevision) return;
+    _boardEvents[revision] = (type, body);
+    if (_loadingBoard) return;
+    _drainBoardEvents();
+    _notify();
+    if (_boardEvents.isNotEmpty && _pendingBoardActions == 0) {
+      await _loadBoard();
+    }
+  }
+
+  void _drainBoardEvents() {
+    while (true) {
+      final event = _boardEvents.remove(_boardRevision + 1);
+      if (event == null) return;
+      _applyBoardEvent(event.$1, event.$2);
+    }
+  }
+
+  void _applyBoardEvent(String type, JsonMap body) {
+    final index = strokes.indexWhere((s) => s['id'] == body['id']);
+    switch (type) {
+      case 'WB_STROKE':
+        if (index < 0) {
+          strokes.add(body);
+        } else {
+          strokes[index] = {
+            ...strokes[index],
+            'pts': [...strokes[index]['pts'], ...body['pts']],
+          };
+        }
+      case 'WB_TEXT_UPDATED':
+        if (index >= 0) {
+          final x = body['x'] as num, y = body['y'] as num;
+          strokes[index] = {
+            ...strokes[index],
+            'text': body['text'],
+            'pts': [
+              x,
+              y,
+              if (body['w'] != null) ...[x + body['w'], y + body['h']],
+            ],
+          };
+        }
+      case 'WB_UNDONE':
+        if (index >= 0) strokes.removeAt(index);
+      case 'WB_CLEARED':
+        strokes.clear();
+    }
+    if (body['layer'] != 'screen') {
+      _boardRevision = body['boardRevision'] as int;
     }
   }
 
   Future<void> setHand() async {
     await signal.request('HAND_SET', {'raised': !raisedHands.contains(self)});
-    await syncInteractions();
   }
 
   void _showReaction(String kind, String? participant) {
@@ -154,9 +391,70 @@ class AppController extends ChangeNotifier {
     _showReaction(kind, self);
   }
 
+  Future<void> screenAction(String action, [JsonMap body = const {}]) async {
+    final epoch = _roomEpoch;
+    final result = await signal.request(action, {
+      'layer': 'screen',
+      ...body,
+      if (action == 'WB_STROKE') 'returnChange': true,
+    });
+    if (!_current(epoch) || result['changed'] == false || result['id'] == '') {
+      return;
+    }
+    await _boardEvent(
+      switch (action) {
+        'WB_UNDO' => 'WB_UNDONE',
+        'WB_CLEAR' => 'WB_CLEARED',
+        _ => action,
+      },
+      {
+        'layer': 'screen',
+        if (action == 'WB_STROKE') 'pts': body['pts'],
+        ...result,
+      },
+    );
+  }
+
   Future<void> boardAction(String action, [JsonMap body = const {}]) async {
-    await signal.request(action, {'layer': 'board', ...body});
-    await syncInteractions();
+    final epoch = _boardEpoch;
+    _pendingBoardActions++;
+    try {
+      final change = await signal.request(action, {
+        'layer': 'board',
+        ...body,
+        if (action == 'WB_STROKE') 'returnChange': true,
+      });
+      if (epoch != _boardEpoch ||
+          !boardOpen ||
+          action == 'WB_PERMISSION' ||
+          change['changed'] == false ||
+          (action == 'WB_UNDO' && change['id'] == '')) {
+        return;
+      }
+      if (change['boardRevision'] == null) {
+        await _loadBoard(); // Compatibility with a server returning an empty acknowledgement.
+        return;
+      }
+      await _boardEvent(switch (action) {
+        'WB_UNDO' || 'WB_ERASE' => 'WB_UNDONE',
+        'WB_CLEAR' => 'WB_CLEARED',
+        'WB_TEXT_UPDATE' => 'WB_TEXT_UPDATED',
+        _ => action,
+      }, action == 'WB_STROKE' ? {'pts': body['pts'], ...change} : change);
+    } on MeetingException catch (failure) {
+      if (failure.code == 'REQUEST_TIMEOUT' &&
+          epoch == _boardEpoch &&
+          boardOpen) {
+        await _loadBoard();
+      }
+      rethrow;
+    } finally {
+      if (epoch == _boardEpoch &&
+          --_pendingBoardActions == 0 &&
+          _boardEvents.isNotEmpty) {
+        await _loadBoard();
+      }
+    }
   }
 
   Future<void> loadDocument() async {
@@ -183,10 +481,14 @@ class AppController extends ChangeNotifier {
     info = 'Đã lưu tài liệu cho mọi người trong phòng.';
   }
 
-  AppController(this.api, {SignalingClient? signaling})
-    : signal = signaling ?? SignalingClient() {
-    media = createMedia(signal, api);
+  AppController(
+    this.api, {
+    SignalingClient? signaling,
+    MeetingMedia? meetingMedia,
+  }) : signal = signaling ?? SignalingClient() {
+    media = meetingMedia ?? createMedia(signal, api);
     files = FileService(api);
+    directFiles = DirectFiles(signal, api);
     media.addListener(_notify);
     signal.onDisconnected = () {
       if (!disposed && user != null) unawaited(_recover());
@@ -200,6 +502,64 @@ class AppController extends ChangeNotifier {
       );
     });
   }
+  int get sideCount => meetingLayout == 'top'
+      ? 5
+      : meetingLayout == 'float'
+      ? 1
+      : 3;
+  String? get focusedParticipant =>
+      meetingStage?['primary'] as String? ??
+      room?['hostParticipantId'] as String?;
+  List<JsonMap> get stageMembers {
+    final order = (meetingStage?['order'] as List? ?? []).cast<String>();
+    final ranked = List<JsonMap>.of(participants);
+    ranked.sort((a, b) {
+      int index(JsonMap p) {
+        final n = order.indexOf(p['participantId']);
+        return n < 0 ? 1000 + participants.indexOf(p) : n;
+      }
+
+      return index(a).compareTo(index(b));
+    });
+    return ranked
+        .where(
+          (p) =>
+              meetingStage?['sharing'] == true ||
+              p['participantId'] != focusedParticipant,
+        )
+        .take(sideCount)
+        .toList();
+  }
+
+  void setMeetingLayout(String value) {
+    if (!['left', 'right', 'top', 'float'].contains(value)) return;
+    meetingLayout = value;
+    writePreference('meetingLayout', value);
+    _applyViewport();
+    _notify();
+  }
+
+  void _applyViewport() => media.visibleVideos({
+    if (meetingStage?['sharing'] != true && focusedParticipant != null)
+      focusedParticipant!,
+    for (final p in stageMembers) p['participantId'] as String,
+  }, meetingStage?['sharing'] == true ? null : focusedParticipant);
+  void _stageUpdate(JsonMap data) {
+    if ((data['revision'] as int? ?? 0) <
+        (meetingStage?['revision'] as int? ?? -1)) {
+      return;
+    }
+    meetingStage = data;
+    _applyViewport();
+    _notify();
+  }
+
+  Future<void> _watchStage() async {
+    final epoch = _roomEpoch;
+    final data = await signal.request('STAGE_WATCH', {});
+    if (_current(epoch)) _stageUpdate(data);
+  }
+
   bool get host => room != null && room!['hostParticipantId'] == self;
   List<JsonMap> get participants =>
       (room?['participants'] as List? ?? []).cast<JsonMap>();
@@ -261,7 +621,9 @@ class AppController extends ChangeNotifier {
       'password': password,
     });
     api.token = result['token'] as String;
+    _forgetLobby();
     _loadHistory();
+    await _restoreLobby();
     lastMeeting = null;
     await connect();
   }
@@ -298,6 +660,7 @@ class AppController extends ChangeNotifier {
       next.remove(id);
     }
     catalog = next.values.toList();
+    unawaited(_lobbyCache?.save('rooms', {'rooms': catalog}));
     _notify();
   }
 
@@ -321,13 +684,13 @@ class AppController extends ChangeNotifier {
     pendingRoom = preview['roomId'] as String;
     signal.roomId = pendingRoom;
     try {
-      final joined = await signal.request('JOIN_ROOM', {
+      await _joinRequest('JOIN_ROOM', {
+        ..._boardView,
         'joinCode': code,
         'pin': pin,
         'mic': false,
         'camera': false,
       });
-      await _joined(joined);
     } on MeetingException catch (failure) {
       if (failure.code != 'APPROVAL_PENDING') {
         pendingRoom = null;
@@ -336,20 +699,23 @@ class AppController extends ChangeNotifier {
       }
       waiting = true;
       _admissionTimer?.cancel();
-      _admissionTimer = Timer.periodic(const Duration(seconds: 3), (_) {
-        unawaited(_checkAdmission());
+      _admissionTimer = Timer(const Duration(minutes: 5), () {
+        if (waiting) unawaited(_clearRoom());
       });
+      unawaited(_checkAdmission());
       info = 'Đang chờ chủ phòng duyệt. Bạn có thể hủy yêu cầu.';
       _notify();
     }
   }
 
-  bool _checkingAdmission = false;
+  bool _checkingAdmission = false, _admissionAgain = false;
   Future<void> _checkAdmission() async {
+    _admissionAgain = true;
     if (_checkingAdmission || !waiting || !signal.connected) return;
     _checkingAdmission = true;
+    _admissionAgain = false;
     try {
-      await _joined(await signal.request('ADMISSION_STATUS', {}));
+      await _joinRequest('ADMISSION_STATUS', {});
     } on MeetingException catch (failure) {
       if (failure.code != 'APPROVAL_PENDING') {
         error = describe(failure);
@@ -357,14 +723,27 @@ class AppController extends ChangeNotifier {
       }
     } finally {
       _checkingAdmission = false;
+      if (_admissionAgain && waiting) unawaited(_checkAdmission());
       _notify();
     }
   }
 
-  Future<void> _joined(JsonMap result) async {
+  Future<void> _joinRequest(String type, JsonMap body) async {
+    final early = <JsonMap>[];
+    _joiningDeltas = early;
+    final JsonMap result;
+    try {
+      result = await signal.request(type, body);
+      if (!identical(_joiningDeltas, early) || disposed) return;
+    } finally {
+      if (identical(_joiningDeltas, early)) _joiningDeltas = null;
+    }
     final joined = result['join'] as JsonMap;
     final resumed = room != null;
+    _resetRoomSync();
+    final epoch = _roomEpoch;
     room = joined['room'] as JsonMap;
+    _applyViewport();
     if (!resumed) joinedAt = DateTime.now();
     lastMeeting = null;
     self = joined['selfParticipantId'] as String;
@@ -375,25 +754,29 @@ class AppController extends ChangeNotifier {
     messages = [];
     roomFiles = [];
     admission = null;
+    for (final change in early) {
+      await _roomUpdate(change, fetchAdmission: false);
+      if (!_current(epoch)) return;
+    }
     _notify();
-    await Future.wait([
-      refreshHistory().catchError((Object failure) {
-        error = describe(failure);
-      }),
-      refreshAdmission().catchError((Object failure) {
-        error = describe(failure);
-      }),
-      refreshFiles().catchError((Object failure) {
-        error = describe(failure);
-      }),
-    ]);
-    await _watchMedia();
-    await syncInteractions().catchError((Object failure) {
-      error = describe(failure);
-    });
-    await loadDocument().catchError((Object failure) {
-      error = describe(failure);
-    });
+    await Future.wait(
+      [
+        refreshHistory(),
+        refreshAdmission(),
+        refreshFiles(),
+        _watchStage(),
+        _watchMedia(),
+        syncInteractions(),
+        if (boardOpen) _loadBoard(),
+        loadDocument(),
+      ].map(
+        (work) => work.catchError((Object failure) {
+          if (_current(epoch)) error = describe(failure);
+        }),
+      ),
+    );
+    if (!_current(epoch)) return;
+    _notify();
     if (!resumed) {
       for (final kind in [if (startMic) 'AUDIO', if (startCamera) 'VIDEO']) {
         try {
@@ -403,85 +786,231 @@ class AppController extends ChangeNotifier {
         }
       }
     }
+  }
+
+  void _resetRoomSync() {
+    _fileVersion = -1;
+    _fileChanges++;
+    _fileMetadata = {};
+    _joiningDeltas = null;
+    directFiles.close();
+    directOffers = [];
+    meetingStage = null;
+    _roomEpoch++;
+    _roomGap = -1;
+    _refreshing = false;
     _mediaRetry?.cancel();
-    _mediaRetry = Timer.periodic(const Duration(seconds: 8), (_) {
-      if (room != null && signal.connected && !recovering) {
-        unawaited(_watchMedia().catchError((Object _) {}));
+    _mediaRevision = -1;
+    _loadingHistory = false;
+    hasOlderMessages = false;
+    _boardNotice = -1;
+    _resetBoard();
+  }
+
+  Future<void> _watchMedia([int attempt = 0]) async {
+    final epoch = _roomEpoch;
+    try {
+      final state = await signal.request('MEDIA_WATCH', {});
+      if (_current(epoch)) _mediaSources(state);
+    } on MeetingException catch (failure) {
+      if (!_current(epoch) || !signal.connected || _mediaRevision >= 0) return;
+      if (!const {
+        'SERVER_BUSY',
+        'REQUEST_TIMEOUT',
+        'RATE_LIMIT',
+        'ENGINE_UNAVAILABLE',
+        'MEDIA_NOT_READY',
+        'SERVICE_UNAVAILABLE',
+        'MEDIA_BUSY',
+        'MEDIA_CONTROL_FAILED',
+        'ENGINE_CHANGED',
+        'SERVER_ERROR',
+      }.contains(failure.code)) {
+        rethrow;
       }
-    });
+      final delay = 1 << attempt.clamp(0, 5);
+      _mediaRetry = Timer(Duration(seconds: delay), () {
+        if (_current(epoch) && signal.connected) {
+          _background(_watchMedia(attempt + 1));
+        }
+      });
+    }
   }
 
-  Future<void> _watchMedia() async {
-    final state = await signal.request('MEDIA_WATCH', {});
-    if (room != null) unawaited(media.reconcile(state['sources'] as JsonMap));
-  }
-
-  Future<void> refreshRoom() async {
-    if (_refreshing) {
-      _refreshAgain = true;
+  void _mediaSources(JsonMap state) {
+    if (state['generation'] != signal.serverGeneration ||
+        state['snapshot'] != true) {
       return;
     }
-    _refreshing = true;
-    final expected = signal.roomId;
-    try {
-      do {
-        _refreshAgain = false;
-        final result = await signal.request('GET_ROOM', {});
-        if (expected == signal.roomId && room != null) {
-          room = result['room'] as JsonMap;
+    final revision = state['revision'] as int;
+    if (revision <= _mediaRevision) return;
+    _mediaRetry?.cancel();
+    _mediaRevision = revision;
+    media.sourcePolicy(state);
+    _background(media.reconcile(state['sources'] as JsonMap));
+  }
+
+  void _background(Future<void> work) {
+    final epoch = _roomEpoch;
+    unawaited(
+      work.catchError((Object failure) {
+        if (_current(epoch)) {
+          error = describe(failure);
+          _notify();
         }
-      } while (_refreshAgain && room != null && expected == signal.roomId);
+      }),
+    );
+  }
+
+  Future<void> _roomUpdate(JsonMap body, {bool fetchAdmission = true}) async {
+    if (room == null) return;
+    final before = room!['revision'] as int;
+    final wasHost = host;
+    final snapshot = body['room'] as JsonMap?,
+        delta = body['delta'] as JsonMap?;
+    final revision = (snapshot ?? delta ?? body)['revision'] as int?;
+    if (revision == null || revision <= before) return;
+    if (snapshot != null) {
+      room = snapshot;
+    } else if (delta != null && revision == before + 1) {
+      room = applyRoomDelta(room!, delta);
+      if (delta['removed'] != null) {
+        raisedHands = raisedHands.where((p) => p != delta['removed']).toList();
+      }
+    } else {
+      if (revision > _roomGap) _roomGap = revision;
+      if (_refreshing) return;
+      _refreshing = true;
+      final epoch = _roomEpoch;
+      try {
+        while (_current(epoch) && (room!['revision'] as int) < _roomGap) {
+          final state = await signal.request('GET_ROOM', {});
+          if (!_current(epoch)) return;
+          await _roomUpdate(state, fetchAdmission: fetchAdmission);
+        }
+      } finally {
+        if (_current(epoch)) _refreshing = false;
+      }
+      return;
+    }
+    directFiles.retain(
+      participants
+          .where((p) => p['mediaState']?['disconnected'] != true)
+          .map((p) => p['participantId'] as String),
+    );
+    if (!host) admission = null;
+    _notify();
+    if (!wasHost && host && fetchAdmission) await refreshAdmission();
+  }
+
+  Future<void> roomCommand(String type, JsonMap body) async {
+    final epoch = _roomEpoch;
+    final update = await signal.request(type, {
+      ...body,
+      'sinceRevision': room!['revision'],
+    });
+    if (_current(epoch)) await _roomUpdate(update);
+  }
+
+  static const _chatPage = 50, _chatLimit = 500;
+  Future<void> refreshHistory({bool older = false}) async {
+    if (room == null || _loadingHistory || (older && !hasOlderMessages)) return;
+    _loadingHistory = true;
+    final epoch = _roomEpoch;
+    try {
+      final result = await signal.request('CHAT_HISTORY', {
+        'limit': _chatPage,
+        if (older && messages.isNotEmpty) 'beforeId': messages.first['id'],
+      });
+      if (!_current(epoch)) return;
+      final page = (result['messages'] as List).cast<JsonMap>();
+      final byId = {
+        for (final m in [...page, ...messages]) m['id'] as int: m,
+      };
+      final ids = byId.keys.toList()..sort();
+      messages = ids
+          .skip((ids.length - _chatLimit).clamp(0, ids.length))
+          .map((id) => byId[id]!)
+          .toList();
+      hasOlderMessages =
+          page.length == _chatPage && messages.length < _chatLimit;
+    } catch (_) {
+      if (_current(epoch)) hasOlderMessages = true;
+      rethrow;
     } finally {
-      _refreshing = false;
-      _notify();
+      if (_current(epoch)) {
+        _loadingHistory = false;
+        _notify();
+      }
     }
   }
 
-  Future<void> refreshHistory() async {
-    if (room == null) return;
-    final expected = signal.roomId;
-    final result = await signal.request('CHAT_HISTORY', {'limit': 100});
-    if (expected == signal.roomId) {
-      messages = (result['messages'] as List).cast<JsonMap>();
+  void loadOlderMessages() => _background(refreshHistory(older: true));
+
+  void _chatMessage(JsonMap message) {
+    final id = message['id'] as int;
+    if (messages.isEmpty || id > (messages.last['id'] as int)) {
+      messages.add(message);
+    } else {
+      final index = messages.indexWhere((m) => (m['id'] as int) >= id);
+      if (messages[index]['id'] == id) return;
+      messages.insert(index, message);
     }
+    if (messages.length > _chatLimit) messages.removeAt(0);
+    if (messages.length == _chatLimit) hasOlderMessages = false;
     _notify();
   }
 
   Future<void> sendChat(String content, {String? nonce}) async {
+    final epoch = _roomEpoch;
     final id = nonce ?? newId();
+    JsonMap ack;
     try {
-      await signal.request('CHAT_SEND', {
+      ack = await signal.request('CHAT_SEND', {
         'content': content,
         'clientMessageId': id,
       }, id: id);
     } on MeetingException catch (failure) {
-      if (![
-        'REQUEST_TIMEOUT',
-        'CHAT_OUTCOME_UNKNOWN',
-        'CONNECTION_CLOSED',
-      ].contains(failure.code)) {
+      if (!_current(epoch) ||
+          !signal.connected ||
+          !const {
+            'REQUEST_TIMEOUT',
+            'CHAT_OUTCOME_UNKNOWN',
+            'CONNECTION_CLOSED',
+          }.contains(failure.code)) {
         rethrow;
       }
-      if (signal.connected) {
-        final result = await signal.request('CHAT_STATUS', {
-          'clientMessageIds': [id],
-        });
-        if ((result['messages'] as List).isEmpty) rethrow;
-      } else {
-        rethrow;
-      }
+      final result = await signal.request('CHAT_STATUS', {
+        'clientMessageIds': [id],
+      });
+      final found = (result['messages'] as List).cast<JsonMap>();
+      if (found.isEmpty) rethrow;
+      ack = found.single;
     }
-    await refreshHistory();
+    if (_current(epoch)) {
+      _chatMessage({
+        ...ack,
+        'content': content.trim(),
+        'userId': user?['id'],
+        'displayName': user?['displayName'],
+      });
+    }
+  }
+
+  void _admissionUpdate(JsonMap state) {
+    if (!host ||
+        (state['version'] as int) <= (admission?['version'] as int? ?? -1)) {
+      return;
+    }
+    admission = state;
+    _notify();
   }
 
   Future<void> refreshAdmission() async {
-    if (!host) {
-      admission = null;
-      return;
-    }
+    if (!host) return;
+    final epoch = _roomEpoch;
     final result = await signal.request('GET_ADMISSION_VIEW', {});
-    admission = result['admission'] as JsonMap;
-    _notify();
+    if (_current(epoch)) _admissionUpdate(result['admission'] as JsonMap);
   }
 
   Future<void> control(String action, {int target = 0, bool? approval}) async {
@@ -493,28 +1022,78 @@ class AppController extends ChangeNotifier {
         'ticket': self,
         'target': target,
         'approval': ?approval,
+        'omitMembers': true,
       },
     );
-    await refreshRoom();
-    await refreshAdmission();
   }
 
-  Future<void> lockRoom() async {
-    await signal.request('SET_LOCKED', {'locked': room!['locked'] != true});
-    await refreshRoom();
-  }
+  Future<void> lockRoom() =>
+      roomCommand('SET_LOCKED', {'locked': room!['locked'] != true});
 
-  Future<void> kick(String participant) async {
-    await signal.request('KICK', {'targetParticipantId': participant});
-    await refreshRoom();
-  }
+  Future<void> kick(String participant) =>
+      roomCommand('KICK', {'targetParticipantId': participant});
 
   Future<void> refreshFiles() async {
-    final stored = databaseRoom;
-    if (stored == null || !signal.serverFiles) return;
-    final items = await files.list(stored);
-    if (stored == databaseRoom) roomFiles = items;
-    _notify();
+    if (databaseRoom == null) return;
+    final request = ++_fileListRequest, epoch = _roomEpoch;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      final changes = _fileChanges;
+      final entries = <String, JsonMap>{};
+      var offset = 0, version = -1;
+      try {
+        while (true) {
+          final page = await signal.request('FILES_WATCH', {
+            'offset': offset,
+            if (version >= 0) 'version': version,
+          });
+          if (!_current(epoch) || request != _fileListRequest) return;
+          version = page['version'] as int;
+          for (final value in page['files'] as List) {
+            final file = value as JsonMap;
+            entries["${file['transport']}:${file['id']}"] = file;
+          }
+          if (page['more'] != true) break;
+          final next = page['next'] as int;
+          if (next <= offset) throw const MeetingException('INVALID_FILE_PAGE');
+          offset = next;
+        }
+      } on MeetingException catch (failure) {
+        if (failure.code == 'FILE_VERSION_GAP') continue;
+        rethrow;
+      }
+      if (changes != _fileChanges) continue;
+      _fileMetadata = entries;
+      _fileVersion = version;
+      _showFiles();
+      return;
+    }
+    throw const MeetingException('FILE_VERSION_GAP');
+  }
+
+  Future<void> shareDirect() async {
+    final epoch = _roomEpoch;
+    final file = await pickFile(FileService.maximum);
+    if (file == null || !_current(epoch)) return;
+    final checksum = await fileHash(file.size, file.read);
+    if (!_current(epoch)) return;
+    final id = newId();
+    directFiles.add(id, file);
+    try {
+      await signal.request('P2P_RTC_SHARE', {
+        'shareId': id,
+        'name': file.name,
+        'mimeType': file.mimeType,
+        'sizeBytes': file.size,
+        'checksum': checksum,
+      });
+      // The versioned room event installs the new offer.
+    } catch (_) {
+      directFiles.remove(id);
+      if (_current(epoch)) {
+        await signal.request('P2P_RTC_UNSHARE', {'shareId': id});
+      }
+      rethrow;
+    }
   }
 
   Future<void> chooseUpload() async {
@@ -562,8 +1141,13 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> downloadFile(JsonMap file) async {
-    final bytes = await files.download(file);
-    await saveFile(file['originalName'] as String, bytes);
+    final epoch = _roomEpoch;
+    await files.downloadToDisk(
+      '${user!['id']}',
+      file,
+      directFiles,
+      () => _current(epoch),
+    );
     info = 'Đã xác minh SHA-256 và gửi tệp tới trình duyệt.';
   }
 
@@ -577,6 +1161,8 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _clearRoom() async {
+    boardOpen = false;
+    _resetRoomSync();
     _admissionTimer?.cancel();
     _mediaRetry?.cancel();
     if (room != null && joinedAt != null) {
@@ -619,6 +1205,7 @@ class AppController extends ChangeNotifier {
     await account('LOGOUT', {});
     _recoveryEpoch++;
     recovering = false;
+    _forgetLobby();
     user = null;
     api.token = null;
     await signal.disconnect();
@@ -633,7 +1220,29 @@ class AppController extends ChangeNotifier {
       return;
     }
     if (message['roomId'] != signal.roomId) return;
+    if (type == 'ROOM_CLOSED' || type == 'ROOM_LEFT') {
+      final reason = body['reason'] as String? ?? type;
+      await _clearRoom();
+      info = 'Bạn đã rời phòng ($reason).';
+      _notify();
+      return;
+    }
+    if (_joiningDeltas != null && body['delta'] != null) {
+      _joiningDeltas!.add(body);
+      return;
+    }
+    if (type == 'ADMISSION_DECISION') {
+      await signal.request('ADMISSION_ACK', {'decisionId': body['decisionId']});
+      await _checkAdmission();
+      return;
+    }
+    if (room == null) return;
+    if (type == 'MEETING_STAGE') {
+      _stageUpdate(body);
+      return;
+    }
     if (type == 'HAND_CHANGED') {
+      _handUpdates++;
       raisedHands = (body['raised'] as List? ?? []).cast<String>();
       _notify();
       return;
@@ -642,8 +1251,14 @@ class AppController extends ChangeNotifier {
       _showReaction(body['kind'] as String, body['participantId'] as String?);
       return;
     }
+    if (type == 'WB_PERMISSION') {
+      _permissionUpdates++;
+      boardPermission = body;
+      _notify();
+      return;
+    }
     if (type.startsWith('WB_')) {
-      await syncInteractions();
+      await _boardEvent(type, body);
       return;
     }
     if (type == 'DOC_CHANGED') {
@@ -652,7 +1267,19 @@ class AppController extends ChangeNotifier {
       return;
     }
     if (type == 'MEDIA_SOURCES') {
-      await media.reconcile(body['sources'] as JsonMap);
+      _mediaSources(body);
+      return;
+    }
+    if (type == 'P2P_RTC_OFFER' || type == 'P2P_RTC_ANSWER') {
+      await directFiles.event(type, body);
+      return;
+    }
+    if (type == 'FILES_DELTA') {
+      await _fileDelta(body);
+      return;
+    }
+    if (type == 'FILES_RESYNC') {
+      await refreshFiles();
       return;
     }
     if (type == 'P2P_FILES_CHANGED') {
@@ -660,32 +1287,19 @@ class AppController extends ChangeNotifier {
       return;
     }
     if (type == 'ADMISSION_CHANGED') {
-      admission = body['admission'] as JsonMap;
-      _notify();
-      return;
-    }
-    if (type == 'ROOM_CLOSED' || type == 'ROOM_LEFT') {
-      final reason = body['reason'] as String? ?? type;
-      await _clearRoom();
-      info = 'Bạn đã rời phòng ($reason).';
-      _notify();
+      _admissionUpdate(body['admission'] as JsonMap);
       return;
     }
     if (type == 'CHAT_MESSAGE') {
-      await refreshHistory();
+      _chatMessage(body);
       return;
     }
+    final epoch = _roomEpoch;
     if (type == 'PUBLISH_STOPPED' && body['participantId'] == self) {
       await media.stop(body['kind'] as String, notifyServer: false);
       info = 'Chủ phòng đã tắt một thiết bị của bạn.';
     }
-    if (room != null &&
-        (type.startsWith('PARTICIPANT_') ||
-            type.startsWith('ROOM_') ||
-            type == 'PUBLISH_STOPPED')) {
-      await refreshRoom();
-      await refreshAdmission();
-    }
+    if (_current(epoch) && body['delta'] != null) await _roomUpdate(body);
   }
 
   Future<void> _recover() async {
@@ -694,6 +1308,7 @@ class AppController extends ChangeNotifier {
     final epoch = ++_recoveryEpoch;
     final previousRoom = signal.roomId, previousSelf = self;
     final wasWaiting = waiting;
+    _resetRoomSync();
     await media.reset();
     info = 'Mất kết nối. Đang khôi phục trong tối đa 2 phút; camera/micro cần bật lại sau khi kết nối.';
     _notify();
@@ -708,14 +1323,13 @@ class AppController extends ChangeNotifier {
         await connect();
         if (previousRoom != null && previousSelf != null) {
           signal.roomId = previousRoom;
-          await _joined(
-            await signal.request('RESUME_ROOM', {
-              'participantId': previousSelf,
-            }),
-          );
+          await _joinRequest('RESUME_ROOM', {
+            'participantId': previousSelf,
+            ..._boardView,
+          });
         } else if (wasWaiting) {
-          // Pending admission belongs to the previous connection; submit a new request explicitly.
-          await _clearRoom();
+          signal.roomId = previousRoom;
+          await _checkAdmission();
         }
         recovering = false;
         info = 'Đã kết nối lại. Bật camera/micro khi bạn sẵn sàng.';
@@ -727,6 +1341,7 @@ class AppController extends ChangeNotifier {
           'SESSION_EXPIRED',
           'DEVICE_REPLACED',
         ].contains(failure.code)) {
+          _forgetLobby();
           user = null;
           api.token = null;
           await signal.disconnect();
@@ -787,6 +1402,7 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     disposed = true;
+    directFiles.close();
     _reactionTimer?.cancel();
     _recoveryEpoch++;
     _admissionTimer?.cancel();

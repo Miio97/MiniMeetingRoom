@@ -439,6 +439,17 @@ class _WorkspaceState extends State<_Workspace> {
         recovering: app.recovering,
       ),
       children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            icon: const Icon(Icons.calendar_month),
+            label: const Text('Lịch hẹn'),
+            onPressed: () => showDialog<void>(
+              context: context,
+              builder: (_) => _ScheduleDialog(app: app),
+            ),
+          ),
+        ),
         LayoutBuilder(
           builder: (context, c) {
             final create = Container(

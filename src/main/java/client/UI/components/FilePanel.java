@@ -34,7 +34,8 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
     private final Consumer<FileMetadata> onNewFile;
     private final VBox list = new VBox(12);
     private final Label status = Ui.label("Đang lấy danh sách tệp…", "caption");
-    private final Map<Long, TransferRow> files = new HashMap<>();
+    private record FileKey(long id, boolean rtc) {}
+    private final Map<FileKey, TransferRow> files = new HashMap<>();
     private final Set<TransferRow> transfers = new HashSet<>();
     private final ThreadPoolExecutor workers =
             new ThreadPoolExecutor(
@@ -68,9 +69,12 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
         roomIdentity = room == null ? null : room.roomId();
         list.setPadding(new Insets(16));
         setCenter(Ui.scroll(list));
-        Button send = Ui.button("+  Gửi tệp", "primary", this::chooseUpload);
+        boolean rtc = session != null && session.rtcFiles();
+        Button send = Ui.button(rtc ? "Chia sẻ trực tiếp" : "+  Gửi tệp", "primary", () -> chooseUpload(rtc));
         send.setMaxWidth(Double.MAX_VALUE);
         VBox bottom = Ui.column(8, send, status);
+        if (rtc && session.serverFiles()) bottom.getChildren().add(1,
+                Ui.button("Lưu tệp lên server", "small-button", () -> chooseUpload(false)));
         bottom.setPadding(new Insets(12));
         setBottom(bottom);
         if (roomIdentity == null) {
@@ -106,7 +110,8 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
                 try {
                     List<FileMetadata> available =
                             session.peerFiles(roomIdentity).listFiles(0, eventCancellation);
-                    fx(() -> showAvailable(available));
+                    var direct = session.rtcFiles() ? session.peerFiles(roomIdentity).listFiles(0, eventCancellation, true) : List.<FileMetadata>of();
+                    fx(() -> showAvailable(available, direct));
                 } catch (Exception error) {
                     fx(() -> status.setText("Chưa cập nhật được danh sách: " + message(error)));
                 }
@@ -117,17 +122,18 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
         }
     }
 
-    private void showAvailable(List<FileMetadata> available) {
-        Set<Long> visible = new HashSet<>();
-        for (FileMetadata file : available) {
+    private void showAvailable(List<FileMetadata> available, List<FileMetadata> direct) {
+        Set<FileKey> visible = new HashSet<>();
+        for (boolean rtc : List.of(false, true)) for (FileMetadata file : rtc ? direct : available) {
             if (file.roomId() != roomId) continue;
-            visible.add(file.id());
-            TransferRow row = files.get(file.id());
+            var key = new FileKey(file.id(), rtc);
+            visible.add(key);
+            TransferRow row = files.get(key);
             if (row == null) {
                 if (primed && file.userId() != manager.authenticatedUser().id()) {
                     onNewFile.accept(file);
                 }
-                addFile(file);
+                addFile(file, rtc);
             } else {
                 row.shared = true;
                 if (!row.running) row.download.setDisable(false);
@@ -150,7 +156,7 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
         }
         primed = true;
         status.setText(visible.isEmpty() ? "Chưa có tệp đang chia sẻ."
-                : "Tải trực tiếp từ người gửi · TLS");
+                : "Chọn tệp để tải về máy");
     }
 
     static boolean confirmShare(Window owner, String fileName) {
@@ -169,13 +175,14 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
         return confirmation.showAndWait().filter(agree::equals).isPresent();
     }
 
-    private void chooseUpload() {
+    private void chooseUpload(boolean rtc) {
         FileChooser chooser = new FileChooser();
         chooser.setTitle("Chọn tệp để chia sẻ trong phòng");
         File source = chooser.showOpenDialog(manager.stage());
         if (source == null || disposed) return;
-        if (!session.serverFiles() && !confirmShare(manager.stage(), source.getName())) return;
+        if ((rtc || !session.serverFiles()) && !confirmShare(manager.stage(), source.getName())) return;
         TransferRow row = new TransferRow(source.getName());
+        row.rtc = rtc;
         row.source = source.toPath();
         row.uploadId = UUID.randomUUID();
         transfers.add(row);
@@ -183,12 +190,14 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
         start(row);
     }
 
-    private void addFile(FileMetadata file) {
-        if (file.roomId() != roomId || files.containsKey(file.id())) return;
+    private void addFile(FileMetadata file, boolean rtc) {
+        var key = new FileKey(file.id(), rtc);
+        if (file.roomId() != roomId || files.containsKey(key)) return;
         TransferRow row = new TransferRow(file.originalName());
+        row.rtc = rtc;
         row.file = file;
         row.available();
-        files.put(file.id(), row);
+        files.put(key, row);
         transfers.add(row);
         list.getChildren().add(row.view);
     }
@@ -247,10 +256,10 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
                                             row.cancellation,
                                             p -> progress(row, p));
                 completed =
-                        client.upload(row.upload, row.cancellation, p -> progress(row, p));
+                        row.rtc ? client.rtc.share(row.upload, row.cancellation) : client.upload(row.upload, row.cancellation, p -> progress(row, p));
             } else
                 client.download(
-                        row.file, row.destination, row.cancellation, p -> progress(row, p));
+                        row.file, row.destination, row.cancellation, p -> progress(row, p), row.rtc);
             FileMetadata uploaded = completed;
             fx(
                     () -> {
@@ -265,7 +274,7 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
                         if (uploaded != null) {
                             list.getChildren().remove(row.view);
                             transfers.remove(row);
-                            addFile(uploaded);
+                            addFile(uploaded, row.rtc);
                         } else row.download.setDisable(!row.shared);
                     });
         } catch (Exception error) {
@@ -333,7 +342,8 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
         try {
             PeerFileClient client = row.client;
             if (client != null) {
-                if (row.source != null) completed = client.cancelUpload(row.uploadId);
+                if (row.source != null && row.rtc) client.rtc.withdraw(row.uploadId);
+                else if (row.source != null) completed = client.cancelUpload(row.uploadId);
                 else if (row.destination != null) client.deletePartialDownload(row.file, row.destination);
             }
             removed = true;
@@ -357,7 +367,7 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
                                 alreadyComplete == null
                                         ? message
                                         : "Thông báo chia sẻ đã gửi trước yêu cầu hủy.");
-                        if (alreadyComplete != null) addFile(alreadyComplete);
+                        if (alreadyComplete != null) addFile(alreadyComplete, row.rtc);
                     } else {
                         row.failed(message);
                         row.retry.setVisible(false);
@@ -413,7 +423,7 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
         volatile PeerFileClient client;
         volatile Cancellation cancellation;
         volatile boolean running, pauseRequested, cancelRequested;
-        boolean finished, shared = true;
+        boolean rtc, finished, shared = true;
 
         TransferRow(String name) {
             Label title = Ui.label(name, "strong");
@@ -449,7 +459,7 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
             download.setManaged(true);
             progress.setVisible(false);
             progress.setManaged(false);
-            state.setText("Sẵn sàng tải");
+            state.setText(rtc ? "Trực tiếp · WebRTC" : session.serverFiles() ? "Đã lưu trên server" : "Trực tiếp · TLS");
         }
 
         void hideActions() {

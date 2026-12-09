@@ -120,6 +120,13 @@ public final class VideoCoordinator implements AutoCloseable {
                 lastPushed.put(connection.id(), snapshotContent(reply));
                 return reply;
             }
+            case "VIDEO_LAYER", "SCREEN_LAYER" -> {
+                var body = envelope("layer", member);
+                body.addProperty("kind", kind);
+                body.addProperty("transport", text(request.body(), "transport", 96));
+                body.addProperty("layer", text(request.body(), "layer", 8));
+                return engine.control(body);
+            }
             case "VIDEO_STATE", "AUDIO_STATE", "SCREEN_STATE", "SCREEN_AUDIO_STATE" -> {
                 JsonObject stateBody = envelope("state", member);
                 stateBody.addProperty("kind", kind);
@@ -235,6 +242,8 @@ public final class VideoCoordinator implements AutoCloseable {
                 body.addProperty("kind", kind);
                 body.addProperty("transport", request.requestId());
                 body.addProperty("sdp", text(request.body(), "sdp", 110000));
+                if (request.body().has("simulcast")) body.addProperty("simulcast", request.body().get("simulcast").getAsBoolean());
+                if (request.body().has("layer")) body.addProperty("layer", text(request.body(), "layer", 8));
                 if (request.type().endsWith("_SUBSCRIBE")) {
                     String target = text(request.body(), "source", 96);
                     if (target.equals(member.participantId())
@@ -280,7 +289,7 @@ public final class VideoCoordinator implements AutoCloseable {
 
     private static JsonObject emptyKinds() {
         JsonObject kinds = new JsonObject();
-        for (String kind : java.util.List.of("VIDEO", "AUDIO", "SCREEN"))
+        for (String kind : java.util.List.of("VIDEO", "AUDIO", "SCREEN", "SCREEN_AUDIO"))
             kinds.add(kind, new JsonObject());
         return kinds;
     }
@@ -309,6 +318,18 @@ public final class VideoCoordinator implements AutoCloseable {
         result.add("pausedSources", paused);
         JsonObject room = snapshot.getAsJsonObject("rooms").getAsJsonObject(member.roomId());
         if (room == null) return result;
+        result.add("simulcast", room.has("simulcast") ? room.get("simulcast") : new JsonObject());
+        var demand = new JsonObject();
+        if (room.has("demands")) {
+            // Only expose the requesting publisher's own transport demands.
+            var all = room.getAsJsonObject("demands");
+            for (String kind : java.util.List.of("VIDEO", "SCREEN")) {
+                var available = room.getAsJsonObject("sources").getAsJsonObject(kind);
+                var pub = available.get(member.participantId());
+                if (pub != null && all.has(pub.getAsString())) demand.add(kind, all.get(pub.getAsString()));
+            }
+        }
+        result.add("demands", demand);
         var participants = rooms.getRoom(owner.connection().id(), member.roomId()).participants();
         for (Owner source : owners.values()) {
             if (!source.member().roomId().equals(member.roomId())
@@ -323,7 +344,7 @@ public final class VideoCoordinator implements AutoCloseable {
                 continue;
             }
             if (live.generation() != source.member().generation()) continue;
-            for (String kind : java.util.List.of("VIDEO", "AUDIO", "SCREEN")) {
+            for (String kind : java.util.List.of("VIDEO", "AUDIO", "SCREEN", "SCREEN_AUDIO")) {
                 JsonObject available = room.getAsJsonObject("sources").getAsJsonObject(kind);
                 JsonObject retained = room.getAsJsonObject("pausedSources").getAsJsonObject(kind);
                 if (available.has(id) && requested(live.mediaState(), kind))

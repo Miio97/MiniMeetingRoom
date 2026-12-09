@@ -64,7 +64,7 @@ public final class AdaptiveVideoPolicy {
         }
     }
 
-    private Profile profile = Profile.LOW;
+    private Profile profile = Profile.HD;
     private static final long UNSET = Long.MIN_VALUE;
     private long changed = UNSET, last = UNSET;
     private final NetworkStatsConfig config;
@@ -86,7 +86,7 @@ public final class AdaptiveVideoPolicy {
      * subscriptions.
      */
     public void reset() {
-        profile = Profile.LOW;
+        profile = Profile.HD;
         last = changed = UNSET;
     }
 

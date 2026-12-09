@@ -18,6 +18,14 @@ class _InteropPage extends StatefulWidget {
 }
 
 class _InteropState extends State<_InteropPage> {
+  @override
+  void initState() {
+    super.initState();
+    if (Uri.base.queryParameters['autorun'] == 'true') {
+      WidgetsBinding.instance.addPostFrameCallback((_) => run());
+    }
+  }
+
   String status =
       'Kiểm chứng hình VP8 và thoại Opus hai chiều với JavaFX qua Pion bằng nguồn tổng hợp.';
   bool running = false;
@@ -78,13 +86,13 @@ Future<Map<String, dynamic>> runInterop(String base) async {
   final peers = <web.RTCPeerConnection>[];
   final streams = <web.MediaStream>[];
   final canvas = web.HTMLCanvasElement()
-    ..width = 320
-    ..height = 180;
+    ..width = 1280
+    ..height = 720;
   final context = canvas.getContext('2d') as web.CanvasRenderingContext2D;
   var tick = 0;
   final painter = Timer.periodic(const Duration(milliseconds: 50), (_) {
     context.fillStyle = (tick++ % 2 == 0 ? '#2b72df' : '#42c691').toJS;
-    context.fillRect(0, 0, 320, 180);
+    context.fillRect(0, 0, 1280, 720);
   });
   final videoStream = canvas.captureStream(20);
   streams.add(videoStream);
@@ -129,6 +137,7 @@ Future<Map<String, dynamic>> runInterop(String base) async {
         (kind == 'VIDEO' ? 'video' : 'audio').toJS,
         web.RTCRtpTransceiverInit(direction: 'recvonly'),
       );
+      String? receiveTransport;
       receive.ontrack = ((web.RTCTrackEvent event) {
         final stream = web.MediaStream([event.track].toJS);
         streams.add(stream);
@@ -142,9 +151,29 @@ Future<Map<String, dynamic>> runInterop(String base) async {
             try {
               await video.play().toDart;
               await waitFor(
-                () => video.videoWidth == 320 && video.currentTime > .15,
+                () => video.videoWidth == 1280 && video.currentTime > .15,
                 'Browser did not decode JavaFX VP8',
               );
+              await waitFor(
+                () => receiveTransport != null,
+                'Missing receive transport',
+              );
+              for (final layer in ['low', 'mid', 'high']) {
+                await post('layer', {
+                  'kind': 'VIDEO',
+                  'transport': receiveTransport,
+                  'layer': layer,
+                });
+                final width = layer == 'low'
+                    ? 320
+                    : layer == 'mid'
+                    ? 640
+                    : 1280;
+                await waitFor(
+                  () => video.videoWidth == width,
+                  'Layer $layer did not decode ($width)',
+                );
+              }
               if (!videoFrames.isCompleted) videoFrames.complete();
             } catch (error, stack) {
               if (!videoFrames.isCompleted) {
@@ -193,6 +222,7 @@ Future<Map<String, dynamic>> runInterop(String base) async {
         'operation': 'subscribe',
         'sdp': await gatherOffer(receive),
       });
+      receiveTransport = answer['transport'] as String;
       await receive
           .setRemoteDescription(
             web.RTCSessionDescriptionInit(
@@ -205,7 +235,34 @@ Future<Map<String, dynamic>> runInterop(String base) async {
       peers.add(publish);
       final local = kind == 'VIDEO' ? videoStream : destination.stream;
       for (final track in local.getTracks().toDart) {
-        publish.addTrack(track, local);
+        if (kind == 'VIDEO') {
+          publish.addTransceiver(
+            track,
+            web.RTCRtpTransceiverInit(
+              direction: 'sendonly',
+              streams: [local].toJS,
+              sendEncodings: [
+                web.RTCRtpEncodingParameters(
+                  rid: 'low',
+                  scaleResolutionDownBy: 4,
+                  maxBitrate: 200000,
+                ),
+                web.RTCRtpEncodingParameters(
+                  rid: 'mid',
+                  scaleResolutionDownBy: 2,
+                  maxBitrate: 600000,
+                ),
+                web.RTCRtpEncodingParameters(
+                  rid: 'high',
+                  scaleResolutionDownBy: 1,
+                  maxBitrate: 2500000,
+                ),
+              ].toJS,
+            ),
+          );
+        } else {
+          publish.addTrack(track, local);
+        }
       }
       final reply = await post('offer', {
         'kind': kind,
@@ -227,8 +284,33 @@ Future<Map<String, dynamic>> runInterop(String base) async {
       await Future<void>.delayed(const Duration(milliseconds: 500));
       await post('native-subscribe', {'kind': kind});
     }
-    await Future.wait([videoFrames.future, audioPackets.future])
-        .timeout(const Duration(seconds: 30));
+    try {
+      await Future.wait([videoFrames.future, audioPackets.future])
+          .timeout(const Duration(seconds: 30));
+    } catch (error) {
+      final stats = <Object?>[];
+      for (final peer in peers) {
+        final report = await peer.getStats().toDart;
+        final values = <Object?>[];
+        report.callMethod(
+          'forEach'.toJS,
+          ((JSAny item) {
+            final value = item.dartify() as Map;
+            if ([
+              'inbound-rtp',
+              'outbound-rtp',
+              'candidate-pair',
+            ].contains(value['type'])) {
+              values.add(value);
+            }
+          }).toJS,
+        );
+        stats.add(values);
+      }
+      throw StateError(
+        '$error · video=${videoFrames.isCompleted} audio=${audioPackets.isCompleted} · ${jsonEncode(stats)}',
+      );
+    }
     final until = DateTime.now().add(const Duration(seconds: 20));
     Map<String, dynamic> counts = {};
     while (DateTime.now().isBefore(until)) {

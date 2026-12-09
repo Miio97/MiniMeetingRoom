@@ -1,7 +1,7 @@
 # Mini Meeting Room
 
 Flutter Web dùng chung backend: xem [kiến trúc, cách chạy HTTPS/WSS và kiểm thử](WEB_CLIENT.md).
-Chạy `./scripts/start-web-meeting-server.ps1` để bật web; mặc định các script desktop vẫn dùng cấu hình hiện có.
+Các lệnh `./scripts/start-server.ps1` và `./scripts/start-meeting-server.ps1` khởi động cả desktop và web, tự build Flutter và chuẩn bị chứng chỉ web. Thêm `-SkipWebBuild` để dùng lại bản build đã có.
 
 Ứng dụng họp trực tuyến cho Windows, gồm Java/JavaFX client, Java server,
 signaling TCP/TLS, Go/Pion SFU và MySQL. Hai điểm chạy chính là `client.Main`
@@ -24,6 +24,8 @@ Mặc định 10 người/phòng. Tối đa 20 người/ phòng
 1. Giữ cấu hình server riêng, chứng chỉ và database đã hoạt động; không chép mẫu đè lên chúng.
 2. Trong NetBeans, Run File `src/main/java/server/Main.java`; chờ `MMR_MEETING_SERVER_READY`.
 3. Run File `src/main/java/client/Main.java`, hoặc Run Project.
+
+`server.Main` bật web mặc định. Khi chạy từ NetBeans, build Flutter Web trước bằng `flutter build web --release --no-web-resources-cdn` trong `web_client`. Web mặc định tại `https://localhost:9443`, WSS tại `wss://localhost:9444/signaling`. Cấu hình `web.enabled=false` tắt web khi chạy Java trực tiếp. Script web đặt `MMR_WEB_ENABLED=true` cho lần chạy đó.
 
 PowerShell, từ thư mục dự án:
 

@@ -43,12 +43,48 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
     private final RoomChatStore chat = new RoomChatStore();
     private final Runnable removeChatListener;
     private final PeerFileSignals peerFiles = new PeerFileSignals();
+    private final PeerFileSignals rtcFiles = new PeerFileSignals();
     private final Runnable removePeerFileRoomListener;
     private final Runnable removePeerFileConnectionListener;
     private static final java.util.Set<String> INTERACTIONS = java.util.Set.of(
-            "HAND_SET", "HAND_LOWER", "REACTION_SEND",
+            "STAGE_WATCH", "SPEECH_STATE", "HAND_SET", "HAND_LOWER", "REACTION_SEND",
             "WB_STROKE", "WB_UNDO", "WB_ERASE", "WB_CLEAR", "WB_PERMISSION", "WB_TEXT_UPDATE", "DOC_GET", "DOC_SAVE", "INTERACTION_SYNC");
+    private final MeetingStage stage = new MeetingStage();
+    private final FileCatalog fileCatalog = new FileCatalog();
+    private final java.util.Map<String, java.util.List<common.filetransfer.FileMetadata>> storedFileMetadata = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Map<String, Object> fileLoads = new java.util.concurrent.ConcurrentHashMap<>();
+    private void loadStoredFiles(String room, boolean force) throws Exception {
+        var gate = fileLoads.computeIfAbsent(room, ignored -> new Object());
+        try {
+            synchronized (gate) {
+                if (!force && storedFileMetadata.containsKey(room)) return;
+                var members = rooms.roomConnections(room);
+                if (members.isEmpty()) return;
+                var metadata = rooms.listFileMetadata(members.getFirst());
+                rooms.withChatMember(members.getFirst(), room, () -> {
+                    storedFileMetadata.put(room, metadata);
+                    return null;
+                });
+            }
+        } finally {
+            if (!storedFileMetadata.containsKey(room)) fileLoads.remove(room, gate);
+        }
+    }
+
+    private void refreshFileCatalog(String room) throws Exception {
+        var members = rooms.roomConnections(room);
+        if (members.isEmpty()) return;
+        rooms.withChatMember(members.getFirst(), room, () -> {
+            var delta = fileCatalog.update(room, storedFileMetadata.getOrDefault(room, java.util.List.of()),
+                    peerFiles.metadata(room), rtcFiles.metadata(room));
+            if (delta != null) push(room, null, "FILES_DELTA", delta);
+            return null;
+        });
+    }
+    private final java.util.concurrent.ScheduledExecutorService stageTimer = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name("meeting-stage").factory());
     private final RoomInteractionStore interactions = new RoomInteractionStore();
+    private record BoardView(long version, boolean watching) {}
+    private final ConcurrentHashMap<String, BoardView> boardViews = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Long> lastReaction = new ConcurrentHashMap<>();
     private final Runnable removeInteractionListener;
     private volatile SignalingServer signaling;
@@ -97,9 +133,18 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
         this.catalog = new server.meeting.RoomCatalog(this.connections);
         this.removeChatListener = rooms.onLiveRoomClosed(chat::removeRoom);
         this.removeInteractionListener = rooms.onLiveRoomClosed(interactions::removeRoom);
-        this.removePeerFileRoomListener = rooms.onLiveRoomClosed(peerFiles::removeRoom);
+        this.removePeerFileRoomListener = rooms.onLiveRoomClosed(room -> { peerFiles.removeRoom(room); rtcFiles.removeRoom(room); stage.remove(room); stageViews.remove(room); fileCatalog.remove(room); storedFileMetadata.remove(room); fileLoads.remove(room); });
         this.removePeerFileConnectionListener = rooms.onLiveConnectionRemoved(this::removePeerFiles);
+        rooms.onFileMetadataChanged(room -> {
+            try { loadStoredFiles(room, true); refreshFileCatalog(room); }
+            catch (Exception failure) {
+                storedFileMetadata.remove(room);
+                try { push(room, null, "FILES_RESYNC", new JsonObject()); }
+                catch (server.meeting.RoomException ended) { /* A closed room has no recipients. */ }
+            }
+        });
         interactions.startCache();
+        stageTimer.scheduleWithFixedDelay(this::updateStages, 200, 200, java.util.concurrent.TimeUnit.MILLISECONDS);
     }
 
     public void setDispatcher(ChatDispatcher dispatcher) {
@@ -168,7 +213,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                         "VIDEO_SUBSCRIBE",
                         "VIDEO_UNSUBSCRIBE",
                         "VIDEO_STOP",
-                        "VIDEO_STATE",
+                        "VIDEO_LAYER", "SCREEN_LAYER", "VIDEO_STATE",
                         "AUDIO_PUBLISH",
                         "AUDIO_SUBSCRIBE",
                         "AUDIO_UNSUBSCRIBE",
@@ -192,11 +237,6 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                     rooms.assertMember(connection.id(), request.roomId());
                     if (video == null) throw new SignalException("MEDIA_NOT_READY");
                     response = video.handle(connection, request);
-                    if ("SCREEN_PUBLISH".equals(request.type())) {
-                        interactions.clear(request.roomId(), "screen");
-                        var reset = new JsonObject(); reset.addProperty("layer", "screen");
-                        push(request.roomId(), null, "WB_CLEARED", reset);
-                    }
                     type = request.type().substring(0, request.type().lastIndexOf('_')) + "_REPLY";
                 }
                 case "CHAT_SEND", "CHAT_HISTORY" -> {
@@ -207,7 +247,8 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                 case "CHAT_STATUS" -> {
                     return handleAsync(connection, request).toCompletableFuture().getNow(null);
                 }
-                case "P2P_FILE_SHARE", "P2P_FILE_LIST", "P2P_FILE_REQUEST", "P2P_FILE_UNSHARE" -> {
+                case "P2P_FILE_SHARE", "P2P_FILE_LIST", "P2P_FILE_REQUEST", "P2P_FILE_UNSHARE",
+                        "P2P_RTC_SHARE", "P2P_RTC_LIST", "P2P_RTC_OFFER", "P2P_RTC_ANSWER", "P2P_RTC_UNSHARE" -> {
                     return peerFileSignal(connection, request);
                 }
                 case "NETWORK_STATS" -> {
@@ -267,6 +308,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                 }
                 case "JOIN_ROOM" -> {
                     if (request.roomId() == null) throw new SignalException("INVALID_REQUEST");
+                    boardView(connection, body);
                     var joined =
                             rooms.join(
                                     connection.principal(),
@@ -280,6 +322,18 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                                     bool(body, "camera", false));
                     response.add("join", JSON.toJsonTree(joined));
                     type = "ROOM_JOINED";
+                }
+                case "FILES_WATCH" -> {
+                    rooms.assertMember(connection.id(), request.roomId());
+                    loadStoredFiles(request.roomId(), false);
+                    refreshFileCatalog(request.roomId());
+                    response = fileCatalog.page(request.roomId(), body);
+                    type = "FILES_SNAPSHOT";
+                }
+                case "ADMISSION_ACK" -> {
+                    rooms.acknowledgeAdmission(connection.principal(), request.roomId(), text(body, "decisionId", 96));
+                    response.addProperty("ok", true);
+                    type = "ADMISSION_ACK";
                 }
                 case "ADMISSION_STATUS" -> {
                     if (request.roomId() == null) throw new SignalException("INVALID_REQUEST");
@@ -303,6 +357,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                     type = "ADMISSION_VIEW";
                 }
                 case "RESUME_ROOM" -> {
+                    boardView(connection, body);
                     var resumed =
                             rooms.resume(
                                     connection.principal(),
@@ -353,7 +408,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                 case "TRANSFER_HOST" -> {
                     rooms.assertMember(connection.id(), request.roomId());
                     rooms.transferHost(connection.id(), text(body, "targetParticipantId", 96));
-                    response.add("room", JSON.toJsonTree(rooms.getRoom(connection.id(), request.roomId())));
+                    response = JSON.toJsonTree(rooms.updateSince(connection.id(), request.roomId(), since)).getAsJsonObject();
                     type = "ROOM_SNAPSHOT";
                 }
                 case "STOP_PUBLISH" -> {
@@ -524,21 +579,32 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
             if (!principal.expiresAt().isAfter(now)) throw new SignalException("SESSION_INVALID");
             var body = request.body();
             var response = switch (request.type()) {
-                case "P2P_FILE_SHARE" -> {
+                case "P2P_RTC_OFFER", "P2P_RTC_ANSWER" -> {
+                    var member = rooms.assertMember(connection.id(), roomId);
+                    var delivery = rtcFiles.negotiate(roomId, connection.id(), member.participantId(), body,
+                            request.type().equals("P2P_RTC_OFFER"), now);
+                    if (signaling == null || !signaling.isConnected(delivery.connection()))
+                        throw new SignalException("P2P_FILE_UNAVAILABLE");
+                    signaling.event(delivery.connection(), request.type(), roomId, null, delivery.body());
+                    yield new JsonObject();
+                }
+                case "P2P_FILE_SHARE", "P2P_RTC_SHARE" -> {
+                    boolean rtc = request.type().equals("P2P_RTC_SHARE");
                     long storedRoom = rooms.currentStoredRoomIdForConnection(connection.id());
-                    var publication = peerFiles.publish(roomId, storedRoom, connection.id(),
-                            connection.remoteAddress(), principal, now, body);
-                    if (publication.added()) push(roomId, null, "P2P_FILES_CHANGED", new JsonObject());
+                    var publication = (rtc ? rtcFiles : peerFiles).publish(roomId, storedRoom, connection.id(),
+                            rtc ? null : connection.remoteAddress(), principal, now, body);
+                    if (publication.added()) refreshFileCatalog(roomId);
                     var result = new JsonObject();
                     result.add("file", JSON.toJsonTree(publication.file()));
                     yield result;
                 }
                 case "P2P_FILE_LIST" -> peerFiles.list(roomId, body);
+                case "P2P_RTC_LIST" -> rtcFiles.list(roomId, body);
                 case "P2P_FILE_REQUEST" -> peerFiles.request(roomId, now, body,
                         id -> signaling != null && signaling.isConnected(id));
-                case "P2P_FILE_UNSHARE" -> {
-                    if (peerFiles.unpublish(roomId, connection.id(), body))
-                        push(roomId, null, "P2P_FILES_CHANGED", new JsonObject());
+                case "P2P_FILE_UNSHARE", "P2P_RTC_UNSHARE" -> {
+                    if ((request.type().equals("P2P_RTC_UNSHARE") ? rtcFiles : peerFiles).unpublish(roomId, connection.id(), body))
+                        refreshFileCatalog(roomId);
                     var result = new JsonObject();
                     result.addProperty("ok", true);
                     yield result;
@@ -550,8 +616,9 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
     }
 
     private void removePeerFiles(String roomId, String connectionId) {
-        if (peerFiles.removePeer(roomId, connectionId))
-            push(roomId, connectionId, "P2P_FILES_CHANGED", new JsonObject());
+        if (peerFiles.removePeer(roomId, connectionId) | rtcFiles.removePeer(roomId, connectionId))
+            try { refreshFileCatalog(roomId); }
+            catch (Exception failure) { push(roomId, null, "FILES_RESYNC", new JsonObject()); }
     }
 
     int chatRoomCount() {
@@ -564,6 +631,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
 
     @Override
     public void disconnected(SignalingServer.Connection connection, String reason) {
+        boardViews.remove(connection.id());
         catalog.unsubscribe(connection.id());
         catalog.invalidate();
         chatLimits.remove(connection.id());
@@ -584,6 +652,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
 
     @Override
     public void close() {
+        stageTimer.shutdownNow();
         catalog.close();
         chat.close();
         interactions.close();
@@ -591,18 +660,57 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
         removeInteractionListener.run();
         removePeerFileConnectionListener.run();
         removePeerFileRoomListener.run();
+        rooms.onFileMetadataChanged(room -> {});
+        storedFileMetadata.clear();
+        fileLoads.clear();
         peerFiles.clear();
+        rtcFiles.clear();
+        boardViews.clear();
         chatLimits.clear();
     }
 
+    private void updateStages() {
+        for (var room : stage.rooms()) {
+            try {
+                var members = rooms.roomConnections(room);
+                if (members.isEmpty()) { stage.remove(room); continue; }
+                var snapshot = rooms.getRoom(members.getFirst(), room);
+                var before = stage.update(snapshot, null, null, System.nanoTime() / 1_000_000);
+                var body = JSON.toJsonTree(before).getAsJsonObject();
+                // Deduplication is by content; this map is bounded by the live room set.
+                var previous = stageViews.put(room, before);
+                if (!before.equals(previous)) push(room, null, "MEETING_STAGE", body);
+            } catch (Exception ended) { /* A concurrent leave is checked again at the next tick. */ }
+        }
+        stageViews.keySet().retainAll(stage.rooms());
+    }
+    private final java.util.concurrent.ConcurrentHashMap<String, MeetingStage.View> stageViews = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private void boardView(SignalingServer.Connection connection, JsonObject body) throws SignalException {
+        if (!body.has("watchBoard")) return;
+        var view = new BoardView(integer(body, "boardViewVersion"), bool(body, "watchBoard", true));
+        boardViews.compute(connection.id(), (id, previous) -> {
+            if (connection.isClosed()) return null;
+            return previous == null || previous.version() < view.version() ? view : previous;
+        });
+    }
+
     private void push(String roomId, String exceptConnection, String type, JsonObject body) {
-        if (java.util.Set.of("WB_STROKE", "WB_TEXT_UPDATED", "WB_UNDONE", "WB_CLEARED").contains(type)
-                && !(body.has("layer") && "screen".equals(body.get("layer").getAsString())))
+        JsonObject notice = null;
+        if (java.util.Set.of("WB_STROKE", "WB_TEXT_UPDATED", "WB_UNDONE", "WB_CLEARED").contains(type)) {
             interactions.stampBoardChange(roomId, body);
+            notice = new JsonObject();
+            notice.add("boardRevision", body.get("boardRevision"));
+        }
         var s = signaling;
         if (s == null) return;
-        for (String target : rooms.roomConnections(roomId))
-            if (!target.equals(exceptConnection)) s.event(target, type, roomId, null, body);
+        for (String target : rooms.roomConnections(roomId)) {
+            if (target.equals(exceptConnection)) continue;
+            var view = boardViews.get(target);
+            if (notice != null && view != null && !view.watching())
+                s.event(target, "WB_CHANGED", roomId, null, notice);
+            else s.event(target, type, roomId, null, body);
+        }
     }
 
     private JsonObject handsBody(SignalingServer.Connection c, String roomId) throws Exception {
@@ -639,6 +747,21 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
             JsonObject body = request.body(), out = new JsonObject();
             try {
                 switch (request.type()) {
+                    case "STAGE_WATCH", "SPEECH_STATE" -> {
+                        Double level = null;
+                        if (request.type().equals("SPEECH_STATE")) {
+                            var value = body.get("level");
+                            if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber())
+                                throw new SignalException("INVALID_REQUEST");
+                            level = value.getAsDouble();
+                            if (!Double.isFinite(level) || level < 0 || level > 1) throw new SignalException("INVALID_REQUEST");
+                            if (!auth.mediaState().micRequested()) level = 0.0;
+                        }
+                        var view = stage.update(rooms.getRoom(connection.id(), roomId), me, level,
+                                System.nanoTime() / 1_000_000);
+                        if (level == null) out = JSON.toJsonTree(view).getAsJsonObject();
+                        else out.addProperty("ok", true);
+                    }
                     case "HAND_SET" -> {
                         interactions.hand(roomId, me, bool(body, "raised", false));
                         push(roomId, null, "HAND_CHANGED", handsBody(connection, roomId));
@@ -661,8 +784,14 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                     }
                     case "WB_STROKE" -> {
                         if (!interactions.canDraw(roomId, me, host)) throw new SignalException("WB_FORBIDDEN");
-                        push(roomId, connection.id(), "WB_STROKE",
-                                interactions.stroke(roomId, me, body));
+                        boolean returnChange = bool(body, "returnChange", false);
+                        var chunk = interactions.stroke(roomId, me, body);
+                        push(roomId, connection.id(), "WB_STROKE", chunk);
+                        if (returnChange) {
+                            // The author already has the unchanged coordinates for this chunk.
+                            for (var field : chunk.entrySet())
+                                if (!field.getKey().equals("pts")) out.add(field.getKey(), field.getValue());
+                        }
                     }
                     case "WB_TEXT_UPDATE" -> {
                         if (!interactions.canDraw(roomId, me, host)) throw new SignalException("WB_FORBIDDEN");
@@ -680,6 +809,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                         boolean removed = interactions.erase(roomId, me, host, id, layer);
                         out.addProperty("id", id); out.addProperty("layer", layer);
                         if (removed) push(roomId, connection.id(), "WB_UNDONE", out);
+                        else out.addProperty("changed", false);
                     }
                     case "WB_UNDO" -> {
                         if (!interactions.canDraw(roomId, me, host)) throw new SignalException("WB_FORBIDDEN");
@@ -688,19 +818,15 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                         out.addProperty("id", id == null ? "" : id);
                         out.addProperty("layer", layer);
                         if (id != null) {
-                            var e = new JsonObject();
-                            e.addProperty("id", id);
-                            e.addProperty("layer", layer);
-                            push(roomId, connection.id(), "WB_UNDONE", e);
+                            push(roomId, connection.id(), "WB_UNDONE", out);
                         }
                     }
                     case "WB_CLEAR" -> {
                         if (!host) throw new SignalException("HOST_REQUIRED");
                         String layer = RoomInteractionStore.layer(body);
                         interactions.clear(roomId, layer);
-                        var e = new JsonObject();
-                        e.addProperty("layer", layer);
-                        push(roomId, connection.id(), "WB_CLEARED", e);
+                        out.addProperty("layer", layer);
+                        push(roomId, connection.id(), "WB_CLEARED", out);
                     }
                     case "WB_PERMISSION" -> {
                         if (!host) throw new SignalException("HOST_REQUIRED");
@@ -714,9 +840,10 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                         push(roomId, null, "WB_PERMISSION", interactions.permissions(roomId));
                     }
                     case "INTERACTION_SYNC" -> {
+                        boardView(connection, body);
                         boolean boardOnly = bool(body, "boardOnly", false);
                         interactions.page(roomId, body.has("after") ? integer(body, "after") : 0, out,
-                                bool(body, "includeBoard", true), !boardOnly);
+                                bool(body, "includeBoard", true));
                         if (!boardOnly) {
                             out.add("hands", handsBody(connection, roomId).get("raised"));
                             out.add("wb", interactions.permissions(roomId));

@@ -22,13 +22,14 @@ class SignalingClient {
   WebSocketChannel? _channel;
   StreamSubscription<dynamic>? _subscription;
   JsonMap? _welcome;
+  int? get serverGeneration => _welcome?['generation'] as int?;
   Completer<void>? _welcomed;
   Timer? _heartbeat;
   int _generation = 0;
   bool connected = false;
   String? roomId;
   int maxParticipants = 20;
-  bool serverFiles = false;
+  bool serverFiles = false, rtcFiles = false;
   void Function()? onDisconnected;
 
   Future<void> connect(Uri uri, String token) async {
@@ -51,6 +52,7 @@ class SignalingClient {
               _welcome = message;
               final body = message['body'] as JsonMap;
               maxParticipants = body['maxParticipants'] as int? ?? 20;
+              rtcFiles = body['rtcFiles'] == true;
               serverFiles = body['serverFiles'] == true;
               _welcomed?.complete();
               return;
@@ -122,7 +124,10 @@ class SignalingClient {
       }),
     );
     try {
-      return await completer.future.timeout(const Duration(seconds: 18));
+      return await completer.future.timeout(
+        const Duration(seconds: 18),
+        onTimeout: () => throw const MeetingException('REQUEST_TIMEOUT'),
+      );
     } finally {
       _pending.remove(requestId);
     }

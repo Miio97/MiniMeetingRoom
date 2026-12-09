@@ -9,17 +9,29 @@ import java.util.concurrent.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RoomInteractionUpdatesTest {
+    @Test void deletedScreenAnnotationsAreRejectedWithoutChangingWhiteboard() throws Exception {
+        try (var store = new RoomInteractionStore()) {
+            store.stroke("room","owner",textStroke());
+            var unsupported = textStroke();
+            unsupported.addProperty("layer","screen");
+            assertThrows(SignalException.class, () -> store.stroke("room","owner",unsupported));
+            var snapshot = new JsonObject();
+            store.page("room",0,snapshot);
+            assertEquals(1,snapshot.getAsJsonArray("strokes").size());
+            assertFalse(snapshot.has("screenStrokes"));
+        }
+    }
     @Test void eraserRemovesAuthorizedStrokeAndIsIdempotent() throws Exception {
         var store=new RoomInteractionStore();
-        var stroke=textStroke(); stroke.addProperty("layer","screen");
+        var stroke=textStroke(); stroke.addProperty("layer","board");
         store.stroke("room","owner",stroke);
-        assertThrows(SignalException.class,()->store.erase("room","stranger",false,"text-12345678","screen"));
-        store.erase("room","owner",false,"text-12345678","screen");
-        store.erase("room","owner",false,"text-12345678","screen");
+        assertThrows(SignalException.class,()->store.erase("room","stranger",false,"text-12345678","board"));
+        store.erase("room","owner",false,"text-12345678","board");
+        store.erase("room","owner",false,"text-12345678","board");
         var snapshot=new JsonObject(); store.page("room",0,snapshot);
-        assertTrue(snapshot.getAsJsonArray("screenStrokes").isEmpty());
-        store.stroke("room","owner",stroke); store.erase("room","host",true,"text-12345678","screen");
-        snapshot=new JsonObject(); store.page("room",0,snapshot); assertTrue(snapshot.getAsJsonArray("screenStrokes").isEmpty());
+        assertTrue(snapshot.getAsJsonArray("strokes").isEmpty());
+        store.stroke("room","owner",stroke); store.erase("room","host",true,"text-12345678","board");
+        snapshot=new JsonObject(); store.page("room",0,snapshot); assertTrue(snapshot.getAsJsonArray("strokes").isEmpty());
     }
     @Test void imageReferenceSynchronizesAndMoveResizeDoesNotResendImageBytes() throws Exception {
         var store = new RoomInteractionStore();

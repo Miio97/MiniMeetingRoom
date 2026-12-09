@@ -101,6 +101,41 @@ public final class MeetingSession implements AutoCloseable {
     }
     private volatile RoomSnapshot snapshot;
     private volatile String self;
+    private volatile JsonObject stageView;
+    private final ReadOnlyObjectWrapper<JsonObject> stage = new ReadOnlyObjectWrapper<>();
+    public ReadOnlyObjectProperty<JsonObject> stageProperty() { return stage.getReadOnlyProperty(); }
+    public String mainParticipant() {
+        var view = stageView;
+        if (view != null && view.has("primary")) return view.get("primary").getAsString();
+        return snapshot == null ? null : snapshot.hostParticipantId();
+    }
+    public List<ParticipantView> stageParticipants() {
+        var current = snapshot;
+        if (current == null) return List.of();
+        var order = new ArrayList<String>();
+        var view = stageView;
+        if (view != null && view.has("order")) for (var id : view.getAsJsonArray("order")) order.add(id.getAsString());
+        return current.participants().stream().sorted(java.util.Comparator.comparingInt(p -> {
+            int index = order.indexOf(p.participantId());
+            return index < 0 ? Integer.MAX_VALUE : index;
+        })).toList();
+    }
+    private synchronized void applyStage(SignalingClient transport, String roomId, JsonObject body) {
+        if (client != transport || snapshot == null || !snapshot.roomId().equals(roomId) || recovery != null || closed.get()) return;
+        if (stageView != null && body.get("revision").getAsLong() < stageView.get("revision").getAsLong()) return;
+        stageView = body.deepCopy();
+        var value = stageView;
+        Platform.runLater(() -> { if (stageView == value) stage.set(value); });
+    }
+    private void watchStage() {
+        if (snapshot == null) return;
+        var transport = client;
+        String roomId = snapshot.roomId();
+        interact("STAGE_WATCH", new JsonObject()).whenComplete((body, failure) -> {
+            if (failure == null) applyStage(transport, roomId, body);
+        });
+    }
+
     private volatile client.media.VideoCallController video;
     private final Object peerFilesLock = new Object();
     private final List<PeerFilesWatch> peerFilesWatches = new CopyOnWriteArrayList<>();
@@ -127,7 +162,7 @@ public final class MeetingSession implements AutoCloseable {
                         "VIDEO_PUBLISH",
                         "VIDEO_SUBSCRIBE",
                         "VIDEO_UNSUBSCRIBE",
-                        "VIDEO_STATE",
+                        "VIDEO_LAYER", "SCREEN_LAYER", "SPEECH_STATE", "VIDEO_STATE",
                         "VIDEO_STOP",
                         "AUDIO_PUBLISH",
                         "AUDIO_SUBSCRIBE",
@@ -545,7 +580,6 @@ public final class MeetingSession implements AutoCloseable {
     }
 
     private void syncInteraction() {
-        interaction.beginSync();
         var body = new JsonObject();
         body.addProperty("includeBoard", false);
         interact("INTERACTION_SYNC", body).thenAccept(reply -> {
@@ -637,6 +671,8 @@ public final class MeetingSession implements AutoCloseable {
 
     private record PeerFilesWatch(String roomId, Runnable changed) {}
 
+    public boolean rtcFiles() { return client != null && client.rtcFiles(); }
+
     public boolean serverFiles() { return client != null && client.serverFiles(); }
 
     public Runnable watchPeerFiles(String roomId, Runnable changed) {
@@ -706,6 +742,13 @@ public final class MeetingSession implements AutoCloseable {
                 throw new SignalException("SERVER_UPDATE_REQUIRED");
             if (failed.getCause() instanceof IOException failure) throw failure;
             throw new SignalException("CONNECTION_FAILED");
+        }
+    }
+
+    private void retainFilePeers() {
+        synchronized (peerFilesLock) {
+            if (peerFiles != null && snapshot != null) peerFiles.rtc.retainParticipants(snapshot.participants().stream()
+                    .map(common.meeting.ParticipantView::participantId).collect(java.util.stream.Collectors.toSet()));
         }
     }
 
@@ -912,59 +955,71 @@ public final class MeetingSession implements AutoCloseable {
         pin = "";
         admissionPending = false;
         roomTerminated.set(false);
+        stageView = null;
+        watchStage();
         watchMediaSources();
         syncInteraction();
         publish(State.CONNECTED, "Thành viên đã đồng bộ; âm thanh và hình ảnh chưa kết nối.");
         return snapshot;
     }
 
-    private CompletableFuture<RoomSnapshot> awaitAdmission(
-            CompletableFuture<RoomSnapshot> attempt) {
-        return attempt.handle(
-                        (value, failure) -> {
-                            if (failure == null) return CompletableFuture.completedFuture(value);
-                            Throwable cause = failure;
-                            while ((cause instanceof CompletionException
-                                            || cause instanceof ExecutionException)
-                                    && cause.getCause() != null) cause = cause.getCause();
-                            if (cause instanceof SignalException signal
-                                    && "APPROVAL_PENDING".equals(signal.code()))
-                                admissionPending = true;
-                            if (cause instanceof SignalException signal
-                                    && "APPROVAL_PENDING".equals(signal.code())
-                                    && !closed.get()
-                                    && !applicationLeaving.get()) {
-                                publish(
-                                        State.CONNECTED,
-                                        "Đang chờ chủ phòng duyệt. Bạn có thể hủy yêu cầu.");
-                                return CompletableFuture.runAsync(
-                                                () -> {},
-                                                CompletableFuture.delayedExecutor(
-                                                        1, TimeUnit.SECONDS))
-                                        .thenCompose(
-                                                ignored ->
-                                                        awaitAdmission(
-                                                                submit(
-                                                                        () ->
-                                                                                acceptJoin(
-                                                                                        decode(
-                                                                                                command(
-                                                                                                        "ADMISSION_STATUS",
-                                                                                                        Objects
-                                                                                                                .requireNonNull(
-                                                                                                                        preview,
-                                                                                                                        "ROOM_REQUIRED")
-                                                                                                                .roomId(),
-                                                                                                        new JsonObject(),
-                                                                                                        UUID.randomUUID()
-                                                                                                                .toString()),
-                                                                                                "join",
-                                                                                                RoomJoinReply
-                                                                                                        .class)))));
-                            }
-                            return CompletableFuture.<RoomSnapshot>failedFuture(cause);
-                        })
-                .thenCompose(value -> value);
+    private volatile CompletableFuture<RoomSnapshot> admissionResult;
+    private final AtomicBoolean checkingAdmission = new AtomicBoolean(), admissionAgain = new AtomicBoolean();
+    private CompletableFuture<RoomSnapshot> awaitAdmission(CompletableFuture<RoomSnapshot> attempt) {
+        return attempt.handle((value, failure) -> {
+            if (failure == null) return CompletableFuture.completedFuture(value);
+            Throwable cause = failure;
+            while ((cause instanceof CompletionException || cause instanceof ExecutionException) && cause.getCause() != null)
+                cause = cause.getCause();
+            if (!(cause instanceof SignalException signal) || !"APPROVAL_PENDING".equals(signal.code()))
+                return CompletableFuture.<RoomSnapshot>failedFuture(cause);
+            admissionPending = true;
+            publish(State.CONNECTED, "Đang chờ chủ phòng duyệt. Bạn có thể hủy yêu cầu.");
+            var result = new CompletableFuture<RoomSnapshot>();
+            admissionResult = result;
+            result.orTimeout(5, TimeUnit.MINUTES);
+            result.whenComplete((v, e) -> { if (admissionResult == result) admissionPending = false; });
+            checkAdmission(); // One snapshot closes the race with a decision during JOIN_ROOM.
+            return result;
+        }).thenCompose(value -> value);
+    }
+
+    private void cancelPendingAdmission() {
+        admissionPending = false;
+        var result = admissionResult;
+        if (result != null && !result.isDone()) result.completeExceptionally(new SignalException("ADMISSION_CANCELLED"));
+    }
+
+    private void checkAdmission() {
+        admissionAgain.set(true);
+        var result = admissionResult;
+        if (!admissionPending || result == null || result.isDone() || !checkingAdmission.compareAndSet(false, true)) return;
+        admissionAgain.set(false);
+        submit(() -> {
+            try {
+                if (result != admissionResult || result.isDone() || !admissionPending || leavingRoom || applicationLeaving.get()) return null;
+                if (client == null || client.state() != SignalingClient.State.CONNECTED) {
+                    closeTransport();
+                    connectTransport(false);
+                }
+                var joined = decode(command("ADMISSION_STATUS", preview.roomId(), new JsonObject(),
+                        UUID.randomUUID().toString()), "join", RoomJoinReply.class);
+                if (result == admissionResult && admissionPending && !leavingRoom && !applicationLeaving.get())
+                    result.complete(acceptJoin(joined));
+            } catch (SignalException failure) {
+                if (!"APPROVAL_PENDING".equals(failure.code())) {
+                    if (java.util.Set.of("CONNECTION_CLOSED", "REQUEST_TIMEOUT", "SERVER_BUSY", "DATABASE_UNAVAILABLE").contains(failure.code()))
+                        recoveryTimer.schedule(this::checkAdmission, 3, TimeUnit.SECONDS);
+                    else result.completeExceptionally(failure);
+                }
+            } catch (Exception failure) {
+                recoveryTimer.schedule(this::checkAdmission, 3, TimeUnit.SECONDS);
+            } finally {
+                checkingAdmission.set(false);
+                if (admissionAgain.get() && admissionPending) recoveryTimer.execute(this::checkAdmission);
+            }
+            return null;
+        });
     }
 
     public CompletableFuture<RoomSnapshot> refresh() {
@@ -1194,9 +1249,20 @@ public final class MeetingSession implements AutoCloseable {
 
     private CompletableFuture<Void> leaveBody(JsonObject body) {
         leavingRoom = true;
+        boolean cancelWaiting = admissionPending;
+        cancelPendingAdmission();
         return this.<Void>submit(
                         () -> {
-                            if (snapshot == null) return null;
+                            if (snapshot == null) {
+                                if (cancelWaiting && preview != null) {
+                                    command("LEAVE_ROOM", preview.roomId(), new JsonObject(), UUID.randomUUID().toString());
+                                    closeTransport();
+                                    joinIntent = null;
+                                    pin = "";
+                                    publish(State.READY, "Đã hủy yêu cầu vào phòng.");
+                                }
+                                return null;
+                            }
                             String roomId = requireRoom().roomId();
                             JsonObject intent = body.deepCopy();
                             intent.addProperty("roomId", roomId);
@@ -1228,6 +1294,8 @@ public final class MeetingSession implements AutoCloseable {
         if (applicationLeave != null) return applicationLeave;
         if (closed.get()) return CompletableFuture.completedFuture(null);
         applicationLeaving.set(true);
+        boolean cancelWaiting = admissionPending;
+        cancelPendingAdmission();
         final Recovery interruptedRecovery;
         synchronized (recoveryLock) {
             interruptedRecovery = recovery;
@@ -1261,7 +1329,7 @@ public final class MeetingSession implements AutoCloseable {
                                                             active.roomId(),
                                                             new JsonObject())
                                                     .get(10, TimeUnit.SECONDS);
-                                        } else if (admissionPending
+                                        } else if (cancelWaiting
                                                 && preview != null
                                                 && client != null
                                                 && client.state()
@@ -1413,6 +1481,7 @@ public final class MeetingSession implements AutoCloseable {
                                     snapshot = resumed.room();
                                     recovery = null;
                                     if (video != null) video.controlConnected(true);
+                                    watchStage();
                                     watchMediaSources();
                                     syncInteraction();
                                     publish(
@@ -1509,6 +1578,10 @@ public final class MeetingSession implements AutoCloseable {
             applyCatalog(message.body());
             return;
         }
+        if ("MEETING_STAGE".equals(message.type())) {
+            applyStage(connection, message.roomId(), message.body());
+            return;
+        }
         if ("MEDIA_SOURCES".equals(message.type())) {
             applyMediaSources(connection, message.roomId(), message.body());
             return;
@@ -1521,6 +1594,18 @@ public final class MeetingSession implements AutoCloseable {
                             ? "Kết nối dữ liệu đã phục hồi."
                             : "Database tạm gián đoạn. Dữ liệu đang hiển thị có thể chưa được cập"
                                     + " nhật.");
+            return;
+        }
+        if ("ADMISSION_DECISION".equals(message.type()) && preview != null
+                && Objects.equals(preview.roomId(), message.roomId())) {
+            var ack = new JsonObject();
+            ack.add("decisionId", message.body().get("decisionId"));
+            connection.request("ADMISSION_ACK", message.roomId(), ack, UUID.randomUUID().toString());
+            checkAdmission();
+            return;
+        }
+        if ("CONNECTION_CLOSED".equals(message.type()) && admissionPending) {
+            recoveryTimer.schedule(this::checkAdmission, 1, TimeUnit.SECONDS);
             return;
         }
         if ("CONNECTION_CLOSED".equals(message.type()) && snapshot != null) {
@@ -1552,6 +1637,23 @@ public final class MeetingSession implements AutoCloseable {
         if (!Objects.equals(expectedRoom, message.roomId())) return;
         if ("ADMISSION_CHANGED".equals(message.type())) {
             acceptAdmission(connection, message.body());
+            return;
+        }
+        if ("P2P_RTC_OFFER".equals(message.type()) || "P2P_RTC_ANSWER".equals(message.type())) {
+            synchronized (peerFilesLock) {
+                if (peerFiles != null && active != null && recovery == null && peerFilesTransport == connection)
+                    peerFiles.rtc.event(message.type(), message.body());
+            }
+            return;
+        }
+        if ("FILES_DELTA".equals(message.type()) || "FILES_RESYNC".equals(message.type())) {
+            synchronized (peerFilesLock) {
+                if (peerFiles != null && active != null && peerFilesTransport == connection) {
+                    if ("FILES_DELTA".equals(message.type())) peerFiles.fileDelta(message.body());
+                    else peerFiles.invalidateFiles();
+                }
+            }
+            if (active != null && recovery == null) notifyPeerFilesChanged(active.roomId());
             return;
         }
         if ("P2P_FILES_CHANGED".equals(message.type())) {
@@ -1601,6 +1703,7 @@ public final class MeetingSession implements AutoCloseable {
                             closeVideo();
                             snapshot = null;
                             self = null;
+                            if (admissionResult != null) admissionResult.completeExceptionally(new SignalException("ROOM_CLOSED"));
                             publish(State.CONNECTED, "Bạn đã rời phòng hoặc phòng đã đóng.");
                             clearChat();
                         }
@@ -1701,10 +1804,12 @@ public final class MeetingSession implements AutoCloseable {
                 return;
             }
             snapshot = delta.apply(active);
+            if (delta.removed() != null) retainFilePeers();
         } else if (message.body().has("room")) {
             var full = decode(message, "room", RoomSnapshot.class);
             if (!active.roomId().equals(full.roomId()) || full.revision() <= active.revision()) return;
             snapshot = full;
+            retainFilePeers();
         } else {
             if (!message.body().has("revision") || message.body().get("revision").getAsLong() > active.revision())
                 refreshNow();
@@ -1847,6 +1952,7 @@ public final class MeetingSession implements AutoCloseable {
             recovery = null;
             recoveryTimer.shutdownNow();
         }
+        cancelPendingAdmission();
         closeVideo();
         closeTransport();
         worker.shutdownNow();

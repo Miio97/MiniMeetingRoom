@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/pion/interceptor"
 	"github.com/pion/logging"
 	"github.com/pion/rtcp"
@@ -55,6 +56,8 @@ type controlRequest struct {
 	Publication string   `json:"publication"`
 	Transports  []string `json:"transports,omitempty"`
 	SDP         string   `json:"sdp"`
+	Simulcast   bool     `json:"simulcast,omitempty"`
+	Layer       string   `json:"layer,omitempty"`
 }
 type mediaPeer struct {
 	id, room, owner, source string
@@ -63,6 +66,10 @@ type mediaPeer struct {
 	pc                      *webrtc.PeerConnection
 	answer                  string
 	fingerprint             [32]byte
+	simulcast               bool
+	layer                   string                         // requested RID; guarded by engine.mu
+	forwardLayer            string                         // guarded by engine.mu
+	layers                  map[string]*webrtc.TrackRemote // guarded by engine.mu
 	publisher               bool
 	active                  atomic.Bool
 	ssrc                    atomic.Uint32
@@ -123,6 +130,11 @@ func newEngine(secret string) (*engine, error) {
 	}
 	if err := media.RegisterCodec(webrtc.RTPCodecParameters{RTPCodecCapability: webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2, SDPFmtpLine: "minptime=10;useinbandfec=1"}, PayloadType: 111}, webrtc.RTPCodecTypeAudio); err != nil {
 		return nil, err
+	}
+	for _, uri := range []string{"urn:ietf:params:rtp-hdrext:sdes:mid", "urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id"} {
+		if err := media.RegisterHeaderExtension(webrtc.RTPHeaderExtensionCapability{URI: uri}, webrtc.RTPCodecTypeVideo); err != nil {
+			return nil, err
+		}
 	}
 	registry := &interceptor.Registry{}
 	if err := webrtc.RegisterDefaultInterceptorsWithOptions(media, registry, webrtc.WithInterceptorLoggerFactory(quietFactory{})); err != nil {
@@ -275,6 +287,8 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch request.Operation {
+	case "layer":
+		e.changeLayer(w, request)
 	case "state":
 		e.mu.Lock()
 		if !e.liveLocked(request.Participant, request.Room, request.Generation) {
@@ -427,7 +441,7 @@ func (e *engine) negotiate(w http.ResponseWriter, request controlRequest) {
 		return
 	}
 	publisher := request.Operation == "publish"
-	fingerprint := sha256.Sum256([]byte(request.SDP))
+	fingerprint := sha256.Sum256([]byte(fmt.Sprintf("%t:%s:%s", request.Simulcast, request.Layer, request.SDP)))
 	e.mu.Lock()
 	if !e.liveLocked(request.Participant, request.Room, request.Generation) {
 		e.mu.Unlock()
@@ -519,7 +533,7 @@ func (e *engine) negotiate(w http.ResponseWriter, request controlRequest) {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	peer := &mediaPeer{kind: request.Kind, id: request.Transport, room: request.Room, owner: request.Participant, source: request.Source, generation: request.Generation, pc: pc, publisher: publisher, fingerprint: fingerprint, ctx: ctx, cancel: cancel}
+	peer := &mediaPeer{kind: request.Kind, id: request.Transport, room: request.Room, owner: request.Participant, source: request.Source, generation: request.Generation, pc: pc, publisher: publisher, fingerprint: fingerprint, ctx: ctx, cancel: cancel, simulcast: request.Simulcast, layer: request.Layer, layers: map[string]*webrtc.TrackRemote{}}
 	peer.upstream = source
 	peer.screen = screen
 	if publisher && !audioKind(request.Kind) {
@@ -540,19 +554,31 @@ func (e *engine) negotiate(w http.ResponseWriter, request controlRequest) {
 			e.removePeer(peer)
 		}
 	})
+	if !publisher && source.simulcast && !validLayer(peer.layer) {
+		peer.layer = "low"
+	}
+	peer.forwardLayer = peer.layer
 	if publisher {
 		pc.OnTrack(func(track *webrtc.TrackRemote, receiver *webrtc.RTPReceiver) {
-			if !matchesKind(request.Kind, track) || !peer.active.CompareAndSwap(false, true) {
+			if !matchesKind(request.Kind, track) || (peer.simulcast && !validLayer(track.RID())) || (!peer.simulcast && !peer.active.CompareAndSwap(false, true)) {
 				return
 			}
+			peer.active.Store(true)
 			peer.ssrc.Store(uint32(track.SSRC()))
 			e.mu.Lock()
+			peer.layers[track.RID()] = track
 			e.sourcesChangedLocked()
 			e.mu.Unlock()
 			go e.readTrack(peer, track)
 			go func() {
 				for {
-					if _, _, err := receiver.ReadRTCP(); err != nil {
+					var err error
+					if peer.simulcast {
+						_, _, err = receiver.ReadSimulcastRTCP(track.RID())
+					} else {
+						_, _, err = receiver.ReadRTCP()
+					}
+					if err != nil {
 						return
 					}
 				}
@@ -646,6 +672,10 @@ func (e *engine) negotiate(w http.ResponseWriter, request controlRequest) {
 	}
 	if valid {
 		e.peers[peer.id] = peer
+		if publisher && peer.simulcast {
+			peer.active.Store(true)
+		}
+		e.sourcesChangedLocked()
 		installed = true
 	}
 	e.mu.Unlock()
@@ -663,7 +693,12 @@ func (e *engine) negotiate(w http.ResponseWriter, request controlRequest) {
 	reply(w, 200, map[string]any{"sdp": peer.answer, "transport": peer.id})
 }
 func (e *engine) readTrack(source *mediaPeer, track *webrtc.TrackRemote) {
-	defer func() { source.active.Store(false); e.removePeer(source) }()
+	defer func() {
+		if !source.simulcast {
+			source.active.Store(false)
+			e.removePeer(source)
+		}
+	}()
 	for {
 		packet, _, err := track.ReadRTP()
 		if err != nil {
@@ -677,7 +712,7 @@ func (e *engine) readTrack(source *mediaPeer, track *webrtc.TrackRemote) {
 		receivers := []*mediaPeer{}
 		if valid {
 			for _, peer := range e.peers {
-				if !peer.publisher && peer.upstream == source && peer.room == source.room && !peer.closed.Load() && e.liveLocked(peer.owner, peer.room, peer.generation) {
+				if !peer.publisher && peer.upstream == source && (!source.simulcast || peer.layer == track.RID() || peer.forwardLayer == track.RID()) && peer.room == source.room && !peer.closed.Load() && e.liveLocked(peer.owner, peer.room, peer.generation) {
 					receivers = append(receivers, peer)
 				}
 			}
@@ -707,6 +742,7 @@ func codecPacket(packet *rtp.Packet) *rtp.Packet {
 	return &rtp.Packet{Header: rtp.Header{Version: 2, Marker: packet.Marker, PayloadType: packet.PayloadType, SequenceNumber: packet.SequenceNumber, Timestamp: packet.Timestamp, SSRC: packet.SSRC}, Payload: append([]byte(nil), packet.Payload...)}
 }
 func (e *engine) forward(peer *mediaPeer) {
+	var switching simulcastSwitch
 	for {
 		item, ok := peer.queue.pop(peer.ctx)
 		if !ok {
@@ -721,17 +757,41 @@ func (e *engine) forward(peer *mediaPeer) {
 		e.mu.Lock()
 		valid := e.liveLocked(peer.owner, peer.room, peer.generation)
 		paused := peer.upstream != nil && peer.upstream.paused.Load()
+		selected := true
+		needsKeyframe := false
+		if peer.upstream != nil && peer.upstream.simulcast {
+			current := peer.upstream.layers[peer.forwardLayer]
+			requested := peer.upstream.layers[peer.layer]
+			selected = current != nil && uint32(current.SSRC()) == item.packet.SSRC
+			if requested != nil && uint32(requested.SSRC()) == item.packet.SSRC {
+				selected = peer.forwardLayer == peer.layer || vp8Keyframe(item.packet.Payload)
+				needsKeyframe = !selected
+				if selected && peer.forwardLayer != peer.layer {
+					peer.forwardLayer = peer.layer
+					e.sourcesChangedLocked()
+				}
+			}
+		}
 		e.mu.Unlock()
 		if !valid || peer.closed.Load() {
 			return
 		}
-		if paused {
+		if paused || !selected {
+			if needsKeyframe {
+				e.keyframe(peer.upstream)
+			}
 			continue
 		}
 		if peer.pc.ConnectionState() != webrtc.PeerConnectionStateConnected {
 			e.drops.Add(1)
 
 			continue
+		}
+		if peer.upstream != nil && peer.upstream.simulcast {
+			if !switching.translate(item.packet) {
+				e.keyframe(peer.upstream)
+				continue
+			}
 		}
 		if peer.local.WriteRTP(item.packet) != nil {
 			e.writeErrors.Add(1)
@@ -770,7 +830,18 @@ func (e *engine) sendKeyframes(source *mediaPeer) {
 			}
 			e.pli.Add(1)
 
-			_ = source.pc.WriteRTCP([]rtcp.Packet{&rtcp.PictureLossIndication{MediaSSRC: source.ssrc.Load()}})
+			e.mu.Lock()
+			tracks := make([]uint32, 0, len(source.layers))
+			for _, track := range source.layers {
+				tracks = append(tracks, uint32(track.SSRC()))
+			}
+			e.mu.Unlock()
+			if len(tracks) == 0 {
+				tracks = append(tracks, source.ssrc.Load())
+			}
+			for _, ssrc := range tracks {
+				_ = source.pc.WriteRTCP([]rtcp.Packet{&rtcp.PictureLossIndication{MediaSSRC: ssrc}})
+			}
 		}
 	}
 }

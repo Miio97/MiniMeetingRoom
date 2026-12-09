@@ -31,6 +31,7 @@ class WebRoomInteropTest {
         ConnectionProvider connections = () -> DriverManager.getConnection(url);
         schema(connections);
         var current = new AtomicReference<SignalingServer>();
+        var desktopEvents = new LinkedBlockingQueue<SignalMessage>();
         var tls = WebTestSupport.serverTls(directory);
         var clientTls = WebTestSupport.clientTls();
         try (var rooms = new RoomService(new RoomRepository(connections), Clock.systemUTC(), "web-test",
@@ -49,20 +50,69 @@ class WebRoomInteropTest {
                      rooms, null, null, new WebOrigins("https://meeting.test"), "wss://meeting.test/signaling", directory);
              var http = HttpClient.newBuilder().sslContext(clientTls).build();
              var desktop = new SignalingClient(new SignalingClient.Settings("localhost", signaling.port(), directory.resolve("unused.cer"),
-                     SignalWire.DEFAULT_MAX_BYTES), clientTls, message -> {})) {
+                     SignalWire.DEFAULT_MAX_BYTES), clientTls, desktopEvents::add)) {
             rooms.start(); current.set(signaling); signaling.start(); wss.startAndAwait(); api.start();
             JsonObject created = post(http, api.port(), 1, "rooms", obj("name", "Mixed clients", "pin", "1234", "capacity", 4));
             JsonObject room = created.getAsJsonObject("room");
             String roomId = room.get("roomId").getAsString(), code = room.get("joinCode").getAsString();
             try (var host = new Browser(http, wss.getPort(), token(1));
                  var waiting = new Browser(http, wss.getPort(), token(3))) {
-                JsonObject joined = host.request("JOIN_ROOM", roomId, obj("joinCode", code, "pin", "1234"));
+                JsonObject joined = host.request("JOIN_ROOM", roomId, obj("joinCode", code, "pin", "1234",
+                        "watchBoard", false, "boardViewVersion", 0));
                 String self = joined.getAsJsonObject("join").get("selfParticipantId").getAsString();
                 long stored = joined.getAsJsonObject("join").getAsJsonObject("room").getAsJsonObject("collaborationRoom").get("id").getAsLong();
                 desktop.connect(token(2));
                 var guest = desktop.request("JOIN_ROOM", roomId, obj("joinCode", code, "pin", "1234")).get(8, TimeUnit.SECONDS);
                 String guestId = guest.body().getAsJsonObject("join").get("selfParticipantId").getAsString();
                 assertEquals(2, host.request("GET_ROOM", roomId, obj()).getAsJsonObject("room").getAsJsonArray("participants").size());
+                var stroke = obj("id", "board-pen", "color", "#001122", "width", 3,
+                        "pts", List.of(.2, .3), "returnChange", true);
+                var drawn = desktop.request("WB_STROKE", roomId, stroke).get(8, TimeUnit.SECONDS).body();
+                var notice = host.nextBoardEvent("WB_CHANGED");
+                assertEquals(Set.of("boardRevision"), notice.keySet());
+                assertEquals(drawn.get("boardRevision"), notice.get("boardRevision"));
+                assertEquals(guestId, drawn.get("owner").getAsString());
+                assertFalse(drawn.has("pts"));
+                var board = host.request("INTERACTION_SYNC", roomId, obj("boardOnly", true,
+                        "watchBoard", true, "boardViewVersion", 2));
+                assertEquals(1, board.getAsJsonArray("strokes").size());
+                // A delayed close from the previous view must not cancel the new subscription.
+                host.request("INTERACTION_SYNC", roomId, obj("boardOnly", true, "includeBoard", false,
+                        "watchBoard", false, "boardViewVersion", 1));
+                var undo = desktop.request("WB_UNDO", roomId, obj()).get(8, TimeUnit.SECONDS).body();
+                assertEquals(undo, host.nextBoardEvent("WB_UNDONE"));
+                var metadataLoads = new java.util.concurrent.atomic.AtomicInteger();
+                rooms.fileListing((userId, storedId) -> {
+                    metadataLoads.incrementAndGet();
+                    assertEquals(2, CompletableFuture.supplyAsync(rooms::participantCount).get(2, TimeUnit.SECONDS),
+                            "A file database read must not hold the global room lock");
+                    return List.of();
+                });
+                String sharedId = UUID.randomUUID().toString();
+                var shared = host.request("P2P_RTC_SHARE", roomId, obj("shareId", sharedId,
+                        "name", "direct.bin", "mimeType", "application/octet-stream", "sizeBytes", 123, "checksum", "a".repeat(64)));
+                long directId = shared.getAsJsonObject("file").get("id").getAsLong();
+                assertEquals(1, desktop.request("P2P_RTC_LIST", roomId, obj("afterId", 0)).get(8, TimeUnit.SECONDS)
+                        .body().getAsJsonArray("files").size());
+                assertEquals(0, metadataLoads.get(), "Sharing a P2P offer must not read the file database");
+                var filesSnapshot = desktop.request("FILES_WATCH", roomId, obj("offset", 0)).get(8, TimeUnit.SECONDS).body();
+                assertEquals(1, metadataLoads.get());
+                assertEquals("rtc", filesSnapshot.getAsJsonArray("files").get(0).getAsJsonObject().get("transport").getAsString());
+                SignalMessage fileDelta;
+                do { fileDelta = desktopEvents.poll(5, TimeUnit.SECONDS); assertNotNull(fileDelta); }
+                while (!fileDelta.type().equals("FILES_DELTA"));
+                assertEquals(1, fileDelta.body().getAsJsonArray("added").size());
+                assertEquals(filesSnapshot.get("version"), fileDelta.body().get("version"));
+                String directTransfer = UUID.randomUUID().toString();
+                var directOffer = obj("transferId", directTransfer, "fileId", directId,
+                        "sdp", "m=application 9 UDP/DTLS/SCTP webrtc-datachannel");
+                desktop.request("P2P_RTC_OFFER", roomId, directOffer).get(8, TimeUnit.SECONDS);
+                assertEquals(guestId, host.nextDirectOffer().get("participantId").getAsString());
+                host.request("P2P_RTC_ANSWER", roomId, directOffer);
+                host.request("P2P_RTC_UNSHARE", roomId, obj("shareId", sharedId));
+                do { fileDelta = desktopEvents.poll(5, TimeUnit.SECONDS); assertNotNull(fileDelta); }
+                while (!fileDelta.type().equals("FILES_DELTA"));
+                assertEquals("rtc:" + directId, fileDelta.body().getAsJsonArray("removed").get(0).getAsString());
                 host.request("CHAT_SEND", roomId, obj("content", "Hello from web", "clientMessageId", "web-message"));
                 var history = desktop.request("CHAT_HISTORY", roomId, obj()).get(8, TimeUnit.SECONDS);
                 assertEquals("Hello from web", history.body().getAsJsonArray("messages").get(0).getAsJsonObject().get("content").getAsString());
@@ -71,7 +121,9 @@ class WebRoomInteropTest {
                 var transferDenied = assertThrows(ExecutionException.class,
                         () -> desktop.request("TRANSFER_HOST", roomId, obj("targetParticipantId", self)).get(8, TimeUnit.SECONDS));
                 assertEquals("HOST_REQUIRED", ((SignalException) transferDenied.getCause()).code());
-                host.request("TRANSFER_HOST", roomId, obj("targetParticipantId", guestId));
+                var before = host.request("GET_ROOM", roomId, obj()).getAsJsonObject("room").get("revision");
+                assertEquals(guestId, host.request("TRANSFER_HOST", roomId, obj("targetParticipantId", guestId,
+                        "sinceRevision", before)).getAsJsonObject("delta").get("host").getAsString());
                 assertEquals(guestId, desktop.request("GET_ROOM", roomId, obj()).get(8, TimeUnit.SECONDS)
                         .body().getAsJsonObject("room").get("hostParticipantId").getAsString());
                 desktop.request("TRANSFER_HOST", roomId, obj("targetParticipantId", self)).get(8, TimeUnit.SECONDS);
@@ -88,8 +140,15 @@ class WebRoomInteropTest {
                 assertEquals(1, admission.getAsJsonArray("waiting").size());
                 assertEquals("User 3", admission.getAsJsonArray("waiting").get(0).getAsJsonObject().get("name").getAsString());
                 post(http, api.port(), 1, "room-control", obj("action", "ROOM_PENDING_APPROVE", "roomId", stored, "ticket", self, "target", 3));
-                waiting.request("ADMISSION_STATUS", roomId, obj());
-                assertEquals(3, rooms.participantCount());
+                var decision = waiting.nextEvent("ADMISSION_DECISION");
+                assertTrue(decision.get("approved").getAsBoolean());
+                waiting.request("ADMISSION_ACK", roomId, obj("decisionId", decision.get("decisionId").getAsString()));
+                waiting.socket.abort();
+                try (var pendingRecovery = new Browser(http, wss.getPort(), token(3))) {
+                    pendingRecovery.request("ADMISSION_STATUS", roomId, obj());
+                    assertEquals(3, rooms.participantCount());
+                    pendingRecovery.request("LEAVE_ROOM", roomId, obj());
+                }
                 host.socket.abort();
                 try (var recovered = new Browser(http, wss.getPort(), token(1))) {
                     var resumed = recovered.request("RESUME_ROOM", roomId, obj("participantId", self));
@@ -99,6 +158,27 @@ class WebRoomInteropTest {
                     assertEquals(guestId, snapshot.get("hostParticipantId").getAsString());
                     desktop.request("LEAVE_ROOM", roomId, obj("closeRoom", true)).get(8, TimeUnit.SECONDS);
                 }
+            }
+            support.FxTestSupport.start();
+            try (var ownerFlow = new client.meeting.MeetingSession(token(1), java.time.Instant.now().plusSeconds(120),
+                        listener -> new SignalingClient(new SignalingClient.Settings("localhost", signaling.port(),
+                                directory.resolve("unused.cer"), SignalWire.DEFAULT_MAX_BYTES), clientTls, listener));
+                 var guestFlow = new client.meeting.MeetingSession(token(3), java.time.Instant.now().plusSeconds(120),
+                        listener -> new SignalingClient(new SignalingClient.Settings("localhost", signaling.port(),
+                                directory.resolve("unused.cer"), SignalWire.DEFAULT_MAX_BYTES), clientTls, listener))) {
+                var preview = ownerFlow.create(new common.meeting.CreateRoomParams("Desktop lifecycle", "1234", 4, false))
+                        .get(8, TimeUnit.SECONDS);
+                var joined = ownerFlow.join(false, false).get(8, TimeUnit.SECONDS);
+                assertEquals(preview.roomId(), joined.roomId());
+                guestFlow.lookup(preview.joinCode(), "1234").get(8, TimeUnit.SECONDS);
+                var guestRoom = guestFlow.join(false, false).get(8, TimeUnit.SECONDS);
+                assertEquals(2, guestRoom.participants().size());
+                guestFlow.leave().get(8, TimeUnit.SECONDS);
+                ownerFlow.leave(null, true).get(8, TimeUnit.SECONDS);
+                var reopened = ownerFlow.reopen(Long.toString(joined.collaborationRoom().id())).get(8, TimeUnit.SECONDS);
+                assertEquals(preview.joinCode(), reopened.joinCode());
+                assertEquals(reopened.roomId(), ownerFlow.join(false, false).get(8, TimeUnit.SECONDS).roomId());
+                ownerFlow.leave(null, true).get(8, TimeUnit.SECONDS);
             }
         } finally {
             try (var connection = connections.getConnection(); var sql = connection.createStatement()) { sql.execute("DROP ALL OBJECTS"); }
@@ -125,7 +205,28 @@ class WebRoomInteropTest {
             }
             throw new AssertionError("No reply");
         }
+        JsonObject nextEvent(String type) throws Exception {
+            while (true) {
+                var event = messages.next();
+                if (event.type().equals(type)) return event.body();
+            }
+        }
+        JsonObject nextDirectOffer() throws Exception {
+            while (true) {
+                var event = messages.next();
+                if (event.type().equals("P2P_RTC_OFFER")) return event.body();
+            }
+        }
         public void close() { socket.abort(); }
+        JsonObject nextBoardEvent(String type) throws Exception {
+            while (true) {
+                var event = messages.next();
+                if (event.type().startsWith("WB_")) {
+                    assertEquals(type, event.type());
+                    return event.body();
+                }
+            }
+        }
     }
     private static JsonObject post(HttpClient http, int port, int user, String path, JsonObject body) throws Exception {
         var response = http.send(HttpRequest.newBuilder(URI.create("https://localhost:" + port + "/api/v1/" + path))

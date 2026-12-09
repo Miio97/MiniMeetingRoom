@@ -15,7 +15,9 @@ class WebApiServerTest {
     @TempDir Path directory;
     @Test void httpsEnforcesOriginBearerLimitsAndSanitizedErrors() throws Exception {
         AtomicReference<common.auth.AuthRequest> captured = new AtomicReference<>();
-        Files.writeString(directory.resolve("index.html"), "<title>MiniMeeting</title>");
+        Files.writeString(directory.resolve("index.html"), "<base href=\"/\"><title>MiniMeeting</title>");
+        Files.writeString(directory.resolve("main.dart.js"), "app()");
+        Files.writeString(directory.resolve("flutter_bootstrap.js"), "bootstrap()");
         try (var api = new WebApiServer(WebTestSupport.serverTls(directory), new InetSocketAddress("127.0.0.1", 0),
                 request -> {
                     captured.set(request);
@@ -27,6 +29,20 @@ class WebApiServerTest {
             api.start();
             String base = "https://localhost:" + api.port();
             assertEquals(200, client.send(HttpRequest.newBuilder(URI.create(base + "/")).GET().build(), HttpResponse.BodyHandlers.ofString()).statusCode());
+            var index = client.send(HttpRequest.newBuilder(URI.create(base + "/")).GET().build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals("no-cache", index.headers().firstValue("Cache-Control").orElseThrow());
+            var match = java.util.regex.Pattern.compile("/_build/[a-f0-9]{24}/").matcher(index.body());
+            assertTrue(match.find());
+            String buildPath = match.group();
+            var asset = client.send(HttpRequest.newBuilder(URI.create(base + buildPath + "main.dart.js")).GET().build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals("public, max-age=31536000, immutable", asset.headers().firstValue("Cache-Control").orElseThrow());
+            assertEquals("app()", asset.body());
+            var unchanged = client.send(HttpRequest.newBuilder(URI.create(base + buildPath + "main.dart.js"))
+                    .header("If-None-Match", asset.headers().firstValue("ETag").orElseThrow()).GET().build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(304, unchanged.statusCode());
+            var bootstrap = client.send(HttpRequest.newBuilder(URI.create(base + buildPath + "flutter_bootstrap.js")).GET().build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals("no-cache", bootstrap.headers().firstValue("Cache-Control").orElseThrow());
+            assertEquals(404, client.send(HttpRequest.newBuilder(URI.create(base + "/_build/old/main.dart.js")).GET().build(), HttpResponse.BodyHandlers.ofString()).statusCode());
             var evil = client.send(HttpRequest.newBuilder(URI.create(base + "/api/v1/config"))
                     .header("Origin", "https://evil.test").GET().build(), HttpResponse.BodyHandlers.ofString());
             assertEquals(403, evil.statusCode());

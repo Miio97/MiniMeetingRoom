@@ -239,9 +239,31 @@ public final class WebApiServer implements AutoCloseable {
             throw new ApiError(401, "AUTH_REQUIRED");
         return value.substring(7);
     }
+    private String webBuild;
+    private synchronized String webBuild() throws IOException {
+        if (webBuild != null) return webBuild;
+        try {
+            var digest = java.security.MessageDigest.getInstance("SHA-256");
+            if (Files.isDirectory(staticRoot)) try (var paths = Files.walk(staticRoot)) {
+                for (var path : paths.filter(Files::isRegularFile).sorted().toList()) {
+                    digest.update(staticRoot.relativize(path).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    try (var stream = Files.newInputStream(path)) {
+                        byte[] buffer = new byte[65536]; int count;
+                        while ((count = stream.read(buffer)) >= 0) digest.update(buffer, 0, count);
+                    }
+                }
+            }
+            return webBuild = java.util.HexFormat.of().formatHex(digest.digest()).substring(0, 24);
+        } catch (java.security.NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
+    }
+
     private void staticFile(HttpExchange exchange) throws IOException {
         if (!exchange.getRequestMethod().equals("GET")) throw new ApiError(405, "METHOD_NOT_ALLOWED");
         String relative = exchange.getRequestURI().getPath();
+        String build = webBuild();
+        boolean versioned = relative.startsWith("/_build/" + build + "/");
+        if (versioned) relative = relative.substring(("/_build/" + build).length());
+        else if (relative.startsWith("/_build/")) throw new ApiError(404, "BUILD_EXPIRED");
         Path file = staticRoot.resolve(relative.equals("/") ? "index.html" : relative.substring(1)).normalize();
         if (!file.startsWith(staticRoot) || !Files.isRegularFile(file)
                 || !file.toRealPath().startsWith(staticRoot.toRealPath()))
@@ -256,8 +278,23 @@ public final class WebApiServer implements AutoCloseable {
                 : name.endsWith(".svg") ? "image/svg+xml"
                 : name.endsWith(".ico") ? "image/x-icon" : "application/octet-stream";
         exchange.getResponseHeaders().set("Content-Type", type);
-        exchange.sendResponseHeaders(200, Files.size(file));
-        Files.copy(file, exchange.getResponseBody());
+        boolean startup = name.equals("index.html") || name.equals("flutter_bootstrap.js") || name.equals("version.json") || name.equals("flutter_service_worker.js");
+        exchange.getResponseHeaders().set("Cache-Control", versioned && !startup ?
+                "public, max-age=31536000, immutable" : "no-cache");
+        String etag = "\"" + build + "-" + Files.size(file) + "\"";
+        exchange.getResponseHeaders().set("ETag", etag);
+        if (etag.equals(exchange.getRequestHeaders().getFirst("If-None-Match"))) {
+            exchange.sendResponseHeaders(304, -1); return;
+        }
+        if (name.equals("index.html")) {
+            byte[] html = Files.readString(file).replace("<base href=\"/\">", "<base href=\"/_build/" + build + "/\">")
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, html.length);
+            exchange.getResponseBody().write(html);
+        } else {
+            exchange.sendResponseHeaders(200, Files.size(file));
+            Files.copy(file, exchange.getResponseBody());
+        }
     }
     private static Map<String, Object> error(String code) {
         return Map.of("success", false, "code", code, "message", "Không thể xử lý yêu cầu (" + code + ").");

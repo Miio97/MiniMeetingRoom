@@ -38,7 +38,7 @@ func (e *engine) watchSources(w http.ResponseWriter, r *http.Request) {
 		}
 		room, ok := rooms[peer.room].(map[string]any)
 		if !ok {
-			room = map[string]any{"sources": sourceKinds(), "pausedSources": sourceKinds(), "generations": map[string]int64{}}
+			room = map[string]any{"sources": sourceKinds(), "pausedSources": sourceKinds(), "generations": map[string]int64{}, "demands": map[string][]string{}, "simulcast": map[string]bool{}}
 			rooms[peer.room] = room
 		}
 		field := "sources"
@@ -49,6 +49,8 @@ func (e *engine) watchSources(w http.ResponseWriter, r *http.Request) {
 		}
 		room[field].(map[string]map[string]string)[peer.kind][peer.owner] = peer.id
 		room["generations"].(map[string]int64)[peer.owner] = peer.generation
+		room["demands"].(map[string][]string)[peer.id] = e.layerDemandLocked(peer)
+		room["simulcast"].(map[string]bool)[peer.id] = peer.simulcast
 	}
 	revision = e.sourceRevision
 	e.mu.Unlock()

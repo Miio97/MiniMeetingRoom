@@ -22,7 +22,8 @@ import java.util.function.Predicate;
 /** Room-scoped announcements and download authorization. It never opens a transfer socket. */
 final class PeerFileSignals {
     static final Set<String> ACTIONS = Set.of(
-            "P2P_FILE_SHARE", "P2P_FILE_LIST", "P2P_FILE_REQUEST", "P2P_FILE_UNSHARE");
+            "P2P_FILE_SHARE", "P2P_FILE_LIST", "P2P_FILE_REQUEST", "P2P_FILE_UNSHARE",
+            "P2P_RTC_SHARE", "P2P_RTC_LIST", "P2P_RTC_OFFER", "P2P_RTC_ANSWER", "P2P_RTC_UNSHARE");
     private static final int MAX_ROOM_FILES = 64;
     private static final int MAX_USER_FILES = 16;
     private static final int PAGE_SIZE = 6;
@@ -40,7 +41,8 @@ final class PeerFileSignals {
     synchronized Publication publish(String roomId, long storedRoomId, String connection,
             String address, SessionPrincipal sender, Instant now, JsonObject body)
             throws SignalException {
-        if (!body.keySet().equals(Set.of(
+        boolean rtc = address == null;
+        if (!body.keySet().equals(rtc ? Set.of("shareId", "name", "mimeType", "sizeBytes", "checksum") : Set.of(
                 "shareId", "secret", "port", "fingerprint", "name", "mimeType", "sizeBytes", "checksum")))
             throw invalid();
         String shareId = shareId(body);
@@ -51,17 +53,17 @@ final class PeerFileSignals {
         String mimeType = text(body, "mimeType", 100);
         if (!mimeType.matches("[a-zA-Z0-9!#$&^_.+\\-]+/[a-zA-Z0-9!#$&^_.+\\-]+")) throw invalid();
         String checksum = sha256(body, "checksum");
-        String fingerprint = sha256(body, "fingerprint");
-        long port = number(body, "port");
+        String fingerprint = rtc ? "" : sha256(body, "fingerprint");
+        long port = rtc ? 1 : number(body, "port");
         long size = number(body, "sizeBytes");
         if (port < 1 || port > 65535 || size < 0 || size > MAX_FILE_BYTES) throw invalid();
         byte[] secret;
         try {
-            secret = Base64.getUrlDecoder().decode(text(body, "secret", 44));
+            secret = rtc ? new byte[0] : Base64.getUrlDecoder().decode(text(body, "secret", 44));
         } catch (IllegalArgumentException badEncoding) {
             throw invalid();
         }
-        if (secret.length != 32) throw invalid();
+        if (!rtc && secret.length != 32) throw invalid();
 
         Map<Long, Share> files = rooms.computeIfAbsent(roomId, ignored -> new LinkedHashMap<>());
         int ownerFiles = 0;
@@ -122,6 +124,49 @@ final class PeerFileSignals {
         return out;
     }
 
+    synchronized java.util.List<FileMetadata> metadata(String room) {
+        return rooms.getOrDefault(room, Map.of()).values().stream().map(Share::file).toList();
+    }
+
+    private record Pending(String room, String owner, String receiver, long fileId, Instant expires) {}
+    private final Map<String, Pending> pending = new HashMap<>();
+    record Delivery(String connection, JsonObject body) {}
+
+    synchronized Delivery negotiate(String room, String caller, String participant, JsonObject body,
+            boolean offer, Instant now) throws SignalException {
+        String id = text(body, "transferId", 36);
+        if (!id.matches("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")) throw invalid();
+        String sdp = text(body, "sdp", 24000);
+        var media = sdp.lines().filter(line -> line.startsWith("m=")).toList();
+        if (media.size() != 1 || !media.getFirst().matches("m=application [0-9]+ UDP/DTLS/SCTP webrtc-datachannel")
+                || sdp.lines().anyMatch(l -> l.startsWith("a=candidate:") && l.contains(" typ relay"))) throw invalid();
+        pending.values().removeIf(p -> !p.expires().isAfter(now));
+        long fileId = number(body, "fileId");
+        Share share = rooms.getOrDefault(room, Map.of()).get(fileId);
+        if (share == null) throw new SignalException("P2P_FILE_UNAVAILABLE");
+        String target;
+        if (offer) {
+            target = share.connection();
+            if (caller.equals(target) || pending.containsKey(id) || pending.size() >= 1024 ||
+                    pending.values().stream().filter(p -> p.receiver().equals(caller) || p.owner().equals(target)).count() >= 8)
+                throw new SignalException("P2P_BUSY");
+            pending.put(id, new Pending(room, target, caller, fileId, now.plusSeconds(30)));
+        } else {
+            var p = pending.get(id);
+            if (p == null || !p.room().equals(room) || !p.owner().equals(caller) || p.fileId() != fileId)
+                throw new SignalException("P2P_FILE_UNAVAILABLE");
+            pending.remove(id);
+            target = p.receiver();
+        }
+        var event = new JsonObject();
+        event.addProperty("transferId", id);
+        event.addProperty("participantId", participant);
+        event.addProperty("fileId", fileId);
+        event.addProperty("sdp", sdp);
+        if (offer) event.addProperty("shareId", share.shareId());
+        return new Delivery(target, event);
+    }
+
     synchronized boolean unpublish(String roomId, String connection, JsonObject body)
             throws SignalException {
         if (!body.keySet().equals(Set.of("shareId"))) throw invalid();
@@ -130,6 +175,7 @@ final class PeerFileSignals {
     }
 
     synchronized boolean removePeer(String roomId, String connection) {
+        pending.values().removeIf(p -> p.owner().equals(connection) || p.receiver().equals(connection));
         return remove(roomId, share -> share.connection().equals(connection));
     }
 
@@ -143,9 +189,11 @@ final class PeerFileSignals {
 
     synchronized void removeRoom(String roomId) {
         rooms.remove(roomId);
+        pending.values().removeIf(p -> p.room().equals(roomId));
     }
 
     synchronized void clear() {
+        pending.clear();
         rooms.clear();
     }
 

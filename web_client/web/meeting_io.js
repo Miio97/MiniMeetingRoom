@@ -1,0 +1,587 @@
+// Native browser operations that need disk-backed Blobs, WebRTC or an OPFS worker.
+(() => {
+  const chunkSize = 16384;
+  let database;
+  function cacheDb() {
+    if (!database)
+      database = new Promise((resolve, reject) => {
+        const request = indexedDB.open("minimeeting-lobby", 1);
+        request.onupgradeneeded = () =>
+          request.result.createObjectStore("entries");
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      }).catch((error) => {
+        database = null;
+        throw error;
+      });
+    return database;
+  }
+  window.mmrCache = async (key, json) => {
+    const db = await cacheDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(
+        "entries",
+        json == null ? "readonly" : "readwrite",
+      );
+      const store = tx.objectStore("entries");
+      const request = json == null ? store.get(key) : store.put(json, key);
+      tx.oncomplete = () =>
+        resolve(json == null ? (request.result ?? null) : null);
+      tx.onabort = tx.onerror = () => reject(tx.error);
+    });
+  };
+  window.mmrPartial = async (key) => {
+    const worker = new Worker(new URL("file_worker.js", document.baseURI));
+    function call(op, values = {}) {
+      return new Promise((resolve, reject) => {
+        worker.onmessage = ({ data }) =>
+          data.error ? reject(Error(data.error)) : resolve(data.value);
+        worker.onerror = () =>
+          reject(Error("Không mở được tệp tải dở trên thiết bị."));
+        worker.postMessage({ op, ...values });
+      });
+    }
+    try {
+      return {
+        size: await call("open", { key }),
+        read: (offset, length) => call("read", { offset, length }),
+        write: (offset, bytes) => call("write", { offset, bytes }),
+        reset: () => call("reset"),
+        async save(name) {
+          const blob = await call("save");
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = name;
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 60000);
+        },
+        close: () => worker.terminate(),
+      };
+    } catch (error) {
+      worker.terminate();
+      throw error;
+    }
+  };
+  window.mmrUpload = async (url, headers, file, frames, offset) => {
+    const parts = [frames[0]];
+    for (let i = 1; i < frames.length - 1; i++) {
+      const end = Math.min(offset + 65536, file.size);
+      parts.push(frames[i], file.slice(offset, end));
+      offset = end;
+    }
+    parts.push(frames.at(-1));
+    const response = await fetch(url, {
+      method: "POST",
+      headers,
+      body: new Blob(parts),
+      signal: AbortSignal.timeout(180000),
+    });
+    if (!response.ok) throw Error("HTTP " + response.status);
+    return response.arrayBuffer();
+  };
+  function deadline(work, ms = 20000) {
+    let timer;
+    return Promise.race([
+      work,
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(Error("Không kết nối trực tiếp được với người gửi.")),
+          ms,
+        );
+      }),
+    ]).finally(() => clearTimeout(timer));
+  }
+  async function description(pc, offer) {
+    await pc.setLocalDescription(
+      offer ? await pc.createOffer() : await pc.createAnswer(),
+    );
+    if (pc.iceGatheringState !== "complete") {
+      await deadline(
+        new Promise((resolve) => {
+          pc.onicegatheringstatechange = () => {
+            if (pc.iceGatheringState === "complete") resolve();
+          };
+          pc.onicegatheringstatechange();
+        }),
+        12000,
+      );
+    }
+    return pc.localDescription.sdp;
+  }
+  // Samples on the publisher, so bitrate limits directly reduce the SFU ingress.
+  window.mmrAddVideo = (pc, track, stream, screen) => {
+    const profiles = screen
+      ? [
+          { fps: 10, scale: 4, bps: 200000 },
+          { fps: 15, scale: 2, bps: 600000 },
+          { fps: 24, scale: 1, bps: 2500000 },
+        ]
+      : [
+          { fps: 15, scale: 4, bps: 200000 },
+          { fps: 24, scale: 2, bps: 600000 },
+          { fps: 30, scale: 1, bps: 2500000 },
+        ];
+    const encodings = profiles.map((p, i) => ({
+      rid: ["low", "mid", "high"][i],
+      active: i === 0,
+      maxBitrate: p.bps,
+      maxFramerate: p.fps,
+      scaleResolutionDownBy: p.scale,
+    }));
+    try {
+      const transceiver = pc.addTransceiver(track, {
+        direction: "sendonly",
+        streams: [stream],
+        sendEncodings: encodings,
+      });
+      const vp8 = RTCRtpSender.getCapabilities("video").codecs.filter(
+        (c) => c.mimeType.toLowerCase() === "video/vp8",
+      );
+      if (vp8.length && transceiver.setCodecPreferences)
+        transceiver.setCodecPreferences(vp8);
+      return transceiver.sender.getParameters().encodings?.length === 3;
+    } catch (error) {
+      if (pc.getSenders().length) throw error;
+      pc.addTrack(track, stream);
+      return false;
+    }
+  };
+  window.mmrSetDemand = async (pc, layers) => {
+    const promoted =
+      layers.includes("high") && !(pc._mmrDemand ?? []).includes("high");
+    pc._mmrDemand = layers;
+    if (promoted) pc._mmrPromote?.();
+    if (pc._mmrApply) await pc._mmrApply();
+  };
+  window.mmrSpeech = (pc, send) => {
+    let busy = false,
+      last = false,
+      lastSent = 0;
+    const timer = setInterval(async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const stats = await pc.getStats();
+        let level = 0;
+        stats.forEach((s) => {
+          if (s.type === "media-source" && s.kind === "audio")
+            level = Math.max(level, s.audioLevel ?? 0);
+        });
+        const speaking = level >= 0.025;
+        if (speaking !== last || (speaking && Date.now() - lastSent >= 500)) {
+          last = speaking;
+          lastSent = Date.now();
+          await send(speaking ? level : 0);
+        }
+      } catch (_) {
+      } finally {
+        busy = false;
+      }
+    }, 200);
+    return () => {
+      clearInterval(timer);
+      send(0).catch(() => {});
+    };
+  };
+  window.mmrReceiveQuality = (pc, high, choose) => {
+    let layer = high ? "high" : "low",
+      healthySince = 0,
+      busy = false,
+      last = 0,
+      previous = new Map(),
+      stopped = false,
+      promotedUntil = Date.now() + 3000;
+    const timer = setInterval(async () => {
+      if (stopped || busy || !high) return;
+      busy = true;
+      try {
+        const stats = await pc.getStats();
+        if (stopped || Date.now() < promotedUntil) return;
+        let rtt = null,
+          lost = 0,
+          received = 0,
+          measured = false;
+        stats.forEach((s) => {
+          if (
+            s.type === "candidate-pair" &&
+            s.nominated &&
+            s.state === "succeeded"
+          )
+            rtt = s.currentRoundTripTime;
+          if (s.type === "inbound-rtp" && s.kind === "video") {
+            const old = previous.get(s.id);
+            if (old) {
+              const dl = s.packetsLost - old.lost,
+                dr = s.packetsReceived - old.received;
+              if (dl >= 0 && dr >= 0 && dl + dr > 0) {
+                lost += dl;
+                received += dr;
+                measured = true;
+              }
+            }
+            previous.set(s.id, {
+              lost: s.packetsLost,
+              received: s.packetsReceived,
+            });
+          }
+        });
+        const loss = measured ? lost / (lost + received) : null,
+          now = Date.now();
+        if (!Number.isFinite(rtt) && loss === null) return;
+        const poor = rtt > 0.4 || loss > 0.04,
+          severe = rtt > 0.8 || loss > 0.1;
+        const healthy =
+          !poor &&
+          (rtt === null || rtt < 0.2) &&
+          (loss === null || loss < 0.02);
+        if (!healthy) healthySince = 0;
+        else if (!healthySince) healthySince = now;
+        if (now - last < 5000) return;
+        const next = severe
+          ? "low"
+          : poor
+            ? "mid"
+            : healthySince && now - healthySince >= 8000
+              ? "high"
+              : layer;
+        if (next !== layer) {
+          await choose(next);
+          layer = next;
+          last = now;
+          healthySince = 0;
+        }
+      } catch (_) {
+        /* Retain the last working layer when stats or signaling are unavailable. */
+      } finally {
+        busy = false;
+      }
+    }, 2000);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  };
+  window.mmrAutoVideo = (pc, report, screen = false) => {
+    const profiles = [
+      { bitrate: 200000, fps: 15, scale: 4 },
+      { bitrate: 600000, fps: 24, scale: 2 },
+      { bitrate: 2500000, fps: 30, scale: 1 },
+    ];
+    let level = 2,
+      good = 0,
+      bad = 0,
+      previous = new Map(),
+      stopped = false,
+      busy = false,
+      lastChange = 0;
+    let applying = Promise.resolve();
+    function apply() {
+      const next = applying.then(applyParameters);
+      applying = next.catch(() => {});
+      return next;
+    }
+    async function applyParameters() {
+      if (stopped) return;
+      const sender = pc.getSenders().find((s) => s.track?.kind === "video");
+      if (!sender) return;
+      const p = sender.getParameters();
+      if (!p.encodings?.length) return;
+      p.degradationPreference = "maintain-resolution";
+      for (const e of p.encodings) {
+        const index = ["low", "mid", "high"].indexOf(e.rid);
+        const quality = index >= 0 ? Math.min(index, level) : level;
+        e.active = index < 0 || (pc._mmrDemand ?? ["low"]).includes(e.rid);
+        e.maxBitrate = profiles[quality].bitrate;
+        e.maxFramerate = screen ? [10, 15, 24][level] : profiles[level].fps;
+        e.scaleResolutionDownBy =
+          profiles[level].scale * (index < 0 ? 1 : profiles[index].scale);
+      }
+      await sender.setParameters(p);
+    }
+    pc._mmrApply = apply;
+    pc._mmrPromote = () => {
+      level = 2;
+      bad = good = 0;
+      previous.clear();
+      lastChange = Date.now();
+    };
+    apply().catch(() => {});
+    const timer = setInterval(async () => {
+      if (stopped || busy) return;
+      busy = true;
+      try {
+        const stats = await pc.getStats();
+        if (stopped) return;
+        const outgoing = [],
+          remotes = new Map();
+        let rtt = null;
+        stats.forEach((s) => {
+          if (
+            s.type === "outbound-rtp" &&
+            s.kind === "video" &&
+            !s.isRemote &&
+            s.active !== false
+          )
+            outgoing.push(s);
+          if (s.type === "remote-inbound-rtp" && s.kind === "video") {
+            remotes.set(s.id, s);
+            if (s.localId) remotes.set(s.localId, s);
+          }
+          if (
+            s.type === "candidate-pair" &&
+            s.state === "succeeded" &&
+            s.nominated
+          )
+            rtt = s.currentRoundTripTime;
+        });
+        if (!outgoing.length) return;
+        let bitrate = 0,
+          measuredBytes = false,
+          lost = 0,
+          received = 0,
+          measuredLoss = false;
+        const current = new Map();
+        for (const out of outgoing) {
+          const remote = remotes.get(out.remoteId) ?? remotes.get(out.id);
+          const sample = {
+            timestamp: out.timestamp,
+            bytes: out.bytesSent,
+            lost: remote?.packetsLost,
+            received: remote?.packetsReceived,
+          };
+          const before = previous.get(out.id);
+          current.set(out.id, sample);
+          if (!before) continue;
+          const elapsed = (sample.timestamp - before.timestamp) / 1000;
+          if (elapsed > 0 && sample.bytes >= before.bytes) {
+            bitrate += ((sample.bytes - before.bytes) * 8) / elapsed;
+            measuredBytes = true;
+          }
+          const dl = sample.lost - before.lost,
+            dr = sample.received - before.received;
+          if (
+            Number.isFinite(dl) &&
+            Number.isFinite(dr) &&
+            dl >= 0 &&
+            dr >= 0 &&
+            dl + dr > 0
+          ) {
+            lost += dl;
+            received += dr;
+            measuredLoss = true;
+          }
+        }
+        previous = current;
+        if (!measuredBytes) bitrate = null;
+        const loss = measuredLoss ? lost / (lost + received) : null;
+        const known = Number.isFinite(rtt) || loss !== null;
+        const poor =
+          (rtt != null && rtt > 0.4) ||
+          (loss != null && loss > 0.05) ||
+          outgoing.some((out) => out.qualityLimitationReason === "bandwidth");
+        const healthy =
+          known &&
+          (rtt == null || rtt < 0.2) &&
+          (loss == null || loss < 0.02) &&
+          !poor;
+        bad = poor ? bad + 1 : 0;
+        good = healthy ? good + 1 : 0;
+        if (
+          Date.now() - lastChange > 10000 &&
+          ((bad >= 2 && level > 0) || (good >= 8 && level < 2))
+        ) {
+          const old = level;
+          level += bad >= 2 ? -1 : 1;
+          try {
+            await apply();
+            lastChange = Date.now();
+            bad = good = 0;
+          } catch (_) {
+            level = old;
+          }
+        }
+        report(
+          JSON.stringify({
+            profile: ["Tiết kiệm", "Tiêu chuẩn", "HD"][level],
+            bitrate,
+            rttMs: rtt == null ? null : rtt * 1000,
+            lossPct: loss == null ? null : loss * 100,
+            fps:
+              Math.max(...outgoing.map((out) => out.framesPerSecond ?? 0)) ||
+              null,
+          }),
+        );
+      } catch (_) {
+        /* Missing samples never count as a healthy network. */
+      } finally {
+        busy = false;
+      }
+    }, 2000);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  };
+  window.mmrPeers = (send, ice) => {
+    const files = new Map(),
+      peers = new Map();
+    let closed = false;
+    function end(id) {
+      const item = peers.get(id);
+      if (!item) return;
+      peers.delete(id);
+      clearTimeout(item.timer);
+      item.fail?.(Error("Đã ngắt kết nối trực tiếp."));
+      item.pc.close();
+    }
+    async function begin(id, participant) {
+      const servers = await ice();
+      if (closed || peers.size >= 4 || peers.has(id)) throw Error("P2P_BUSY");
+      const urls = servers
+        .flatMap((s) => [s.urls].flat())
+        .filter((u) => /^stuns?:/i.test(u));
+      const pc = new RTCPeerConnection({
+        iceServers: urls.length ? [{ urls }] : [],
+      });
+      const item = { pc, participant };
+      item.touch = () => {
+        clearTimeout(item.timer);
+        item.timer = setTimeout(() => end(id), 30000);
+      };
+      item.touch();
+      peers.set(id, item);
+      pc.onconnectionstatechange = () => {
+        if (["failed", "closed"].includes(pc.connectionState)) end(id);
+      };
+      return item;
+    }
+    return {
+      add(id, file) {
+        if (!files.has(id) && files.size >= 16) throw Error("P2P_FILE_LIMIT");
+        files.set(id, file);
+      },
+      remove(id) {
+        files.delete(id);
+      },
+      retain(members) {
+        for (const [id, p] of peers)
+          if (p.participant && !members.includes(p.participant)) end(id);
+      },
+      async event(type, body) {
+        const { transferId: id, fileId, participantId, sdp, shareId } = body;
+        if (/ typ relay(?:\s|$)/m.test(sdp)) throw Error("RELAY_DISABLED");
+        if (type === "P2P_RTC_ANSWER") {
+          const p = peers.get(id);
+          if (p && p.requested === fileId) {
+            p.participant = participantId;
+            try {
+              await p.pc.setRemoteDescription({ type: "answer", sdp });
+            } catch (error) {
+              end(id);
+              throw error;
+            }
+          }
+          return;
+        }
+        const file = files.get(shareId);
+        if (!file) return;
+        const item = await begin(id, participantId),
+          pc = item.pc;
+        try {
+          pc.ondatachannel = ({ channel }) => {
+            if (channel.label !== "mmr-file-v1" || item.channel) {
+              end(id);
+              return;
+            }
+            item.channel = channel;
+            let next = null,
+              reading = false;
+            channel.onclose = channel.onerror = () => end(id);
+            channel.onmessage = async ({ data }) => {
+              try {
+                if (
+                  reading ||
+                  files.get(shareId) !== file ||
+                  typeof data !== "string" ||
+                  !/^\d{1,16}$/.test(data)
+                )
+                  throw Error("INVALID_OFFSET");
+                const at = Number(data);
+                if (
+                  !Number.isSafeInteger(at) ||
+                  at >= file.size ||
+                  (next != null && at !== next)
+                )
+                  throw Error("INVALID_OFFSET");
+                reading = true;
+                item.touch();
+                next = Math.min(at + chunkSize, file.size);
+                channel.send(await file.slice(at, next).arrayBuffer());
+                reading = false;
+              } catch (_) {
+                end(id);
+              }
+            };
+          };
+          await pc.setRemoteDescription({ type: "offer", sdp });
+          await send("P2P_RTC_ANSWER", {
+            transferId: id,
+            fileId,
+            sdp: await description(pc, false),
+          });
+        } catch (error) {
+          end(id);
+          throw error;
+        }
+      },
+      async receive(fileId, size, offset, write) {
+        const id = crypto.randomUUID(),
+          item = await begin(id, null),
+          pc = item.pc;
+        item.requested = fileId;
+        try {
+          const channel = pc.createDataChannel("mmr-file-v1", {
+            ordered: true,
+          });
+          channel.binaryType = "arraybuffer";
+          const ready = new Promise((resolve, reject) => {
+            channel.onopen = resolve;
+            item.fail = reject;
+          });
+          ready.catch(() => {});
+          channel.onclose = channel.onerror = () => end(id);
+          await send("P2P_RTC_OFFER", {
+            transferId: id,
+            fileId,
+            sdp: await description(pc, true),
+          });
+          await deadline(ready);
+          while (offset < size) {
+            item.touch();
+            const message = new Promise((resolve, reject) => {
+              channel.onmessage = (e) => resolve(e.data);
+              item.fail = reject;
+            });
+            channel.send(String(offset));
+            const data = await deadline(message);
+            if (
+              !(data instanceof ArrayBuffer) ||
+              data.byteLength !== Math.min(chunkSize, size - offset)
+            )
+              throw Error("INVALID_CHUNK");
+            await write(new Uint8Array(data));
+            offset += data.byteLength;
+          }
+        } finally {
+          end(id);
+        }
+      },
+      close() {
+        closed = true;
+        files.clear();
+        for (const id of peers.keys()) end(id);
+      },
+    };
+  };
+})();

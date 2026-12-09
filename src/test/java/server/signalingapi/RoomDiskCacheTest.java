@@ -60,14 +60,10 @@ class RoomDiskCacheTest {
                     {"id":"text-12345678","kind":"TEXT","text":"Cũ","color":"#112233","width":20,"pts":[0.1,0.2]}
                     """).getAsJsonObject();
             store.withBoard("a", () -> store.stroke("a", "An", stroke));
-            var screen = stroke.deepCopy();
-            screen.addProperty("layer", "screen");
-            store.stroke("a", "An", screen);
             store.spillIdleBoards(Long.MAX_VALUE);
             var asleep = new JsonObject();
             store.page("a", 0, asleep);
             assertTrue(asleep.getAsJsonArray("strokes").isEmpty());
-            assertEquals(1, asleep.getAsJsonArray("screenStrokes").size());
             var start = new CountDownLatch(1);
             Callable<String> reader = () -> {
                 start.await();
@@ -92,7 +88,6 @@ class RoomDiskCacheTest {
                 var out = new JsonObject();
                 store.page("a", 0, out);
                 assertTrue(out.getAsJsonArray("strokes").isEmpty());
-                assertTrue(out.getAsJsonArray("screenStrokes").isEmpty());
                 return null;
             });
         }
@@ -117,14 +112,13 @@ class RoomDiskCacheTest {
             store.spillIdleBoards(Long.MAX_VALUE);
             store.withBoard("a", () -> {
                 var first = new JsonObject();
-                store.page("a", 0, first, true, false);
+                store.page("a", 0, first, true);
                 assertFalse(first.get("done").getAsBoolean());
-                assertFalse(first.has("screenStrokes"));
                 assertEquals(2, first.getAsJsonArray("strokes").size());
                 assertEquals(30, first.get("boardRevision").getAsLong());
                 var second = new JsonObject();
                 store.spillIdleBoards(Long.MAX_VALUE);
-                store.page("a", first.get("next").getAsInt(), second, true, false);
+                store.page("a", first.get("next").getAsInt(), second, true);
                 assertTrue(second.get("done").getAsBoolean());
                 assertEquals(first.get("boardRevision"), second.get("boardRevision"));
                 assertEquals(1, second.getAsJsonArray("strokes").size());

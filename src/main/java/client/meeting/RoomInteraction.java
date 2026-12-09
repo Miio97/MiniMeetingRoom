@@ -47,7 +47,6 @@ public final class RoomInteraction {
 
     private final List<Listener> listeners = new CopyOnWriteArrayList<>();
     private final Map<String, Stroke> strokes = new LinkedHashMap<>();
-    private final Map<String, Stroke> screenStrokes = new LinkedHashMap<>();
     private volatile Set<String> hands = Set.of();
     private volatile boolean wbOpen = true;
     private volatile Set<String> wbEditors = Set.of();
@@ -83,10 +82,6 @@ public final class RoomInteraction {
     public boolean wbOpen() { return wbOpen; }
     public Set<String> wbEditors() { return wbEditors; }
     public synchronized List<Stroke> strokes() { return List.copyOf(strokes.values()); }
-    public synchronized List<Stroke> strokes(String layer) {
-        return List.copyOf(("screen".equals(layer) ? screenStrokes : strokes).values());
-    }
-
     public void append(String id, String owner, String color, int width, boolean eraser, List<double[]> pts) {
         append(id, owner, color, width, eraser, "PEN", false, "", "board", pts);
     }
@@ -102,15 +97,15 @@ public final class RoomInteraction {
             String text,
             String layer,
             List<double[]> pts) {
-        String targetLayer = "screen".equals(layer) ? "screen" : "board";
-        Map<String, Stroke> map = "screen".equals(targetLayer) ? screenStrokes : strokes;
+        if (!"board".equals(layer)) return;
+        Map<String, Stroke> map = strokes;
         Stroke s;
         int from;
         synchronized (this) {
             s = map.get(id);
             if (s == null) {
                 if (map.size() >= 1000) return;
-                s = new Stroke(id, owner, color, width, eraser, kind, fill, text, targetLayer);
+                s = new Stroke(id, owner, color, width, eraser, kind, fill, text, "board");
                 map.put(id, s);
             }
             from = s.points.size();
@@ -120,24 +115,12 @@ public final class RoomInteraction {
     }
 
     public void remove(String id) {
-        remove(id, "board");
-    }
-
-    public void remove(String id, String layer) {
-        synchronized (this) {
-            ("screen".equals(layer) ? screenStrokes : strokes).remove(id);
-        }
+        synchronized (this) { strokes.remove(id); }
         listeners.forEach(Listener::redraw);
     }
 
     public void clearBoard() {
-        clearBoard("board");
-    }
-
-    public void clearBoard(String layer) {
-        synchronized (this) {
-            ("screen".equals(layer) ? screenStrokes : strokes).clear();
-        }
+        synchronized (this) { strokes.clear(); }
         listeners.forEach(Listener::redraw);
     }
 
@@ -145,7 +128,6 @@ public final class RoomInteraction {
         synchronized (this) {
             boardRevision = -1;
             strokes.clear();
-            screenStrokes.clear();
             document = null;
         }
         hands = Set.of();
@@ -154,13 +136,6 @@ public final class RoomInteraction {
         listeners.forEach(Listener::redraw);
         listeners.forEach(l -> l.hands(Set.of()));
         listeners.forEach(l -> l.permissions(true, Set.of()));
-    }
-
-    public void beginSync() {
-        synchronized (this) {
-            screenStrokes.clear();
-        }
-        listeners.forEach(Listener::redraw);
     }
 
     public synchronized boolean replaceBoard(JsonArray page, long revision) {
@@ -177,9 +152,6 @@ public final class RoomInteraction {
     public void applySnapshot(JsonObject reply) {
         synchronized (this) {
             addSnapshotStrokes(reply.getAsJsonArray("strokes"), strokes, "board");
-            if (reply.has("screenStrokes") && reply.get("screenStrokes").isJsonArray()) {
-                addSnapshotStrokes(reply.getAsJsonArray("screenStrokes"), screenStrokes, "screen");
-            }
         }
         if (reply.has("hands")) setHands(reply.getAsJsonArray("hands"));
         if (reply.has("document")) updateDocument(reply.getAsJsonObject("document"));
@@ -213,6 +185,7 @@ public final class RoomInteraction {
 
     public synchronized void onEvent(String type, JsonObject b) {
         try {
+            if (b.has("layer") && !"board".equals(b.get("layer").getAsString())) return;
             if (b.has("boardRevision")) {
                 long revision = b.get("boardRevision").getAsLong();
                 if (revision <= boardRevision) return;
@@ -233,10 +206,8 @@ public final class RoomInteraction {
                         b.has("text") ? b.get("text").getAsString() : "",
                         b.has("layer") ? b.get("layer").getAsString() : "board",
                         parse(b.getAsJsonArray("pts")));
-                case "WB_UNDONE" -> remove(
-                        b.get("id").getAsString(),
-                        b.has("layer") ? b.get("layer").getAsString() : "board");
-                case "WB_CLEARED" -> clearBoard(b.has("layer") ? b.get("layer").getAsString() : "board");
+                case "WB_UNDONE" -> remove(b.get("id").getAsString());
+                case "WB_CLEARED" -> clearBoard();
                 case "WB_PERMISSION" -> setPermissions(b);
                 case "WB_TEXT_UPDATED" -> updateText(b);
                 case "DOC_CHANGED" -> updateDocument(b);
