@@ -1,0 +1,53 @@
+.schedule-dialog { -fx-background-color: -bg-main; -fx-padding: 16; }
+.schedule-dialog > .content { -fx-padding: 0; }
+.schedule-header { -fx-padding: 0 4 16 4; }
+.schedule-section {
+    -fx-background-color: -bg-surface; -fx-background-radius: 12;
+    -fx-border-color: -border; -fx-border-radius: 12; -fx-padding: 16;
+}
+.schedule-scroll, .schedule-scroll > .viewport {
+    -fx-background-color: transparent; -fx-background-insets: 0; -fx-padding: 0;
+}
+.schedule-dialog .text-field, .schedule-dialog .combo-box, .schedule-dialog .date-picker {
+    -fx-min-height: 38; -fx-pref-height: 38;
+}
+.schedule-dialog .combo-box { -fx-background-color: -bg-elevated; -fx-padding: 0 4; }
+.schedule-dialog .combo-box .list-cell { -fx-padding: 6 8; }
+.schedule-dialog .combo-box > .arrow-button {
+    -fx-background-color: transparent; -fx-border-width: 0; -fx-padding: 0 8;
+}
+.schedule-dialog .combo-box:editable > .text-field {
+    -fx-background-color: transparent; -fx-background-insets: 0;
+    -fx-border-width: 0; -fx-padding: 6 8; -fx-min-height: 0; -fx-effect: null;
+}
+.schedule-dialog .date-picker {
+    -fx-background-color: -bg-elevated; -fx-background-radius: 10;
+    -fx-border-color: -border; -fx-border-radius: 10; -fx-padding: 0;
+}
+.schedule-dialog .date-picker > .text-field {
+    -fx-background-color: transparent; -fx-border-width: 0;
+    -fx-padding: 6 10; -fx-min-height: 0; -fx-effect: null;
+}
+.schedule-dialog .date-picker > .arrow-button {
+    -fx-background-color: transparent; -fx-border-width: 0; -fx-padding: 0 10;
+}
+.schedule-dialog .date-picker > .arrow-button > .arrow { -fx-background-color: -text-muted; }
+.schedule-dialog .date-picker:focused { -fx-border-color: -primary; }
+.schedule-dialog .button { -fx-min-height: 38; -fx-padding: 8 14; }
+.schedule-dialog .small-button { -fx-min-height: 30; -fx-padding: 5 10; }
+.schedule-dialog .list-view {
+    -fx-background-color: -bg-main; -fx-background-radius: 8;
+    -fx-border-color: -border; -fx-border-radius: 8; -fx-padding: 3;
+}
+.schedule-dialog .list-view .list-cell {
+    -fx-background-color: transparent; -fx-text-fill: -text-main; -fx-padding: 10;
+}
+.schedule-dialog .list-view .list-cell:empty { -fx-padding: 0; }
+.schedule-dialog .list-view .list-cell:filled:hover { -fx-background-color: -bg-elevated; }
+.schedule-dialog .list-view .list-cell:filled:selected {
+    -fx-background-color: -bg-selected; -fx-background-radius: 6;
+    -fx-text-fill: -text-selected;
+}
+.schedule-dialog .list-view .placeholder { -fx-padding: 12; }
+.schedule-scroll > .scroll-bar:vertical { -fx-pref-width: 10; }
+.schedule-dialog .schedule-status { -fx-padding: 12 4 0 4; }

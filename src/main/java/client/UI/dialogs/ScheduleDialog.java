@@ -6,8 +6,12 @@ import client.UI.components.Ui;
 import common.meeting.ScheduledMeeting;
 import common.room.RoomInfo;
 import javafx.application.Platform;
+import javafx.geometry.Rectangle2D;
+import javafx.scene.Node;
 import javafx.scene.control.*;
-import javafx.scene.layout.VBox;
+import javafx.scene.layout.*;
+import javafx.stage.Screen;
+import javafx.stage.Stage;
 import javafx.util.StringConverter;
 import javafx.util.converter.LocalDateStringConverter;
 
@@ -21,6 +25,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 
 public final class ScheduleDialog extends Dialog<RoomInfo> {
+    private static final double DIALOG_WIDTH = 980;
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/uuuu");
     private static final DateTimeFormatter TIME =
             DateTimeFormatter.ofPattern("HH:mm").withResolverStyle(ResolverStyle.STRICT);
@@ -29,11 +34,11 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
     private final TextField title = new TextField();
     private final DatePicker startDate = new DatePicker();
     private final ComboBox<String> slots = new ComboBox<>();
-    private final TextField endTime = new TextField();
+    private final ComboBox<String> endTime = new ComboBox<>();
     private final ListView<ScheduledMeeting> meetings = new ListView<>();
     private final PasswordField pin = new PasswordField();
     private final Label status = Ui.label("", "muted");
-    private final VBox content;
+    private final GridPane content;
     private LocalDate earliestDate;
     private String suggestedEnd;
     private boolean pending;
@@ -44,13 +49,17 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
         initOwner(manager.stage());
         setTitle("Lịch hẹn");
         Ui.style(this);
+        getDialogPane().getStyleClass().add("schedule-dialog");
+        getDialogPane().getStylesheets().add(
+                getClass().getResource("/styles/schedule.css").toExternalForm());
         getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
+        ((Button) getDialogPane().lookupButton(ButtonType.CLOSE)).setText("Đóng");
         setResultConverter(button -> null);
 
         startDate.setConverter(new LocalDateStringConverter(DATE, DATE));
         startDate.setPromptText("dd/mm/yyyy");
         startDate.setEditable(false);
-        startDate.setPrefWidth(160);
+        startDate.setMaxWidth(Double.MAX_VALUE);
         startDate.setDayCellFactory(picker -> new DateCell() {
             @Override
             public void updateItem(LocalDate day, boolean empty) {
@@ -65,6 +74,8 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
             load(null, false);
         });
         slots.setPromptText("HH:mm");
+        slots.setMaxWidth(Double.MAX_VALUE);
+        slots.setVisibleRowCount(8);
         slots.setConverter(new StringConverter<>() {
             @Override
             public String toString(String value) {
@@ -77,11 +88,28 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
             }
         });
         slots.valueProperty().addListener((observable, before, after) -> suggestEnd(after));
-        endTime.setPromptText("HH:mm");
-        endTime.setPrefColumnCount(6);
-        meetings.setPlaceholder(new Label("Bạn chưa có lịch sắp tới."));
-        meetings.setPrefHeight(140);
+        endTime.setEditable(true);
+        endTime.getEditor().setPromptText("HH:mm");
+        endTime.setMaxWidth(Double.MAX_VALUE);
+        endTime.setVisibleRowCount(8);
+        for (int minute = 0; minute < 24 * 60; minute += 15) {
+            endTime.getItems().add(LocalTime.of(minute / 60, minute % 60).format(TIME));
+        }
+        title.setPromptText("Ví dụ: Họp nhóm dự án");
+        var empty = Ui.column(4, Ui.label("Chưa có lịch hẹn", "strong"),
+                Ui.label("Lịch bạn đặt sẽ xuất hiện tại đây.", "caption"));
+        empty.setAlignment(javafx.geometry.Pos.CENTER);
+        meetings.setPlaceholder(empty);
+        meetings.setId("schedule-meetings");
+        meetings.setMinHeight(110);
+        meetings.setPrefHeight(180);
+        VBox.setVgrow(meetings, Priority.ALWAYS);
         meetings.setCellFactory(view -> new ListCell<>() {
+            {
+                setWrapText(true);
+                prefWidthProperty().bind(view.widthProperty().subtract(22));
+            }
+
             @Override
             protected void updateItem(ScheduledMeeting meeting, boolean empty) {
                 super.updateItem(meeting, empty);
@@ -93,25 +121,110 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
             }
         });
 
-        pin.setPromptText("PIN 6 chữ số trong email");
+        pin.setPromptText("PIN 6 số trong email");
+        pin.setTextFormatter(new TextFormatter<String>(change ->
+                change.getControlNewText().matches("[0-9]{0,6}") ? change : null));
         status.setWrapText(true);
-        content = Ui.column(12,
+        status.getStyleClass().add("schedule-status");
+        status.setMinHeight(Region.USE_PREF_SIZE);
+        status.visibleProperty().bind(status.textProperty().isNotEmpty());
+        status.managedProperty().bind(status.visibleProperty());
+        var timeFields = new GridPane();
+        timeFields.setHgap(12);
+        for (double width : new double[] {44, 28, 28}) {
+            var column = new ColumnConstraints();
+            column.setPercentWidth(width);
+            column.setMinWidth(0);
+            timeFields.getColumnConstraints().add(column);
+        }
+        timeFields.add(field("Ngày bắt đầu", startDate), 0, 0);
+        timeFields.add(field("Giờ bắt đầu", slots), 1, 0);
+        timeFields.add(field("Giờ kết thúc", endTime), 2, 0);
+        var note = Ui.label("Giờ Việt Nam (UTC+7). Kết thúc sớm hơn giờ bắt đầu sẽ tính sang ngày hôm sau.", "caption");
+        note.setMinHeight(Region.USE_PREF_SIZE);
+        var booking = Ui.column(12,
+                Ui.label("Đặt lịch mới", "strong"),
                 Ui.field("Tên cuộc họp", title),
-                Ui.row(12, Ui.field("Ngày bắt đầu", startDate), Ui.field("Giờ bắt đầu", slots)),
-                Ui.field("Giờ kết thúc", endTime),
-                Ui.label("Giờ Việt Nam. Nếu giờ kết thúc sớm hơn giờ bắt đầu, lịch kết thúc vào ngày hôm sau.",
-                        "caption"),
-                Ui.row(8, Ui.button("Đặt phòng 20 người", "primary", this::book),
-                        Ui.button("Làm mới", "secondary", () -> load(null, true))),
-                Ui.field("Lịch đã đặt", meetings), Ui.field("PIN mở phòng", pin),
-                Ui.button("Mở phòng đã chọn", "primary", this::open), status);
-        content.setPrefWidth(460);
-        getDialogPane().setContent(content);
-        setOnShown(event -> load(null, false));
+                timeFields, note, Ui.spacer(),
+                Ui.row(12, Ui.button("Đặt lịch hẹn", "primary", this::book),
+                        Ui.label("Tối đa 20 người / phòng", "caption")));
+        booking.getStyleClass().add("schedule-section");
+        var open = Ui.button("Mở phòng", "primary", this::open);
+        open.disableProperty().bind(meetings.getSelectionModel().selectedItemProperty().isNull()
+                .or(pin.textProperty().length().isNotEqualTo(6)));
+        var pinField = field("PIN mở phòng", pin);
+        HBox.setHgrow(pinField, Priority.ALWAYS);
+        var openRow = Ui.row(12, pinField, open);
+        openRow.setAlignment(javafx.geometry.Pos.BOTTOM_LEFT);
+        var refresh = Ui.button("Làm mới", "secondary", () -> load(null, true));
+        refresh.getStyleClass().add("small-button");
+        var upcoming = Ui.column(12,
+                Ui.row(12, Ui.label("Lịch đã đặt", "strong"), Ui.spacer(), refresh),
+                meetings, openRow);
+        upcoming.getStyleClass().add("schedule-section");
+        content = new GridPane();
+        content.setHgap(20);
+        for (double width : new double[] {48, 52}) {
+            var column = new ColumnConstraints();
+            column.setPercentWidth(width);
+            column.setMinWidth(0);
+            content.getColumnConstraints().add(column);
+        }
+        booking.setMinWidth(0);
+        upcoming.setMinWidth(0);
+        content.add(booking, 0, 0);
+        content.add(upcoming, 1, 0);
+        GridPane.setVgrow(booking, Priority.ALWAYS);
+        GridPane.setVgrow(upcoming, Priority.ALWAYS);
+        content.setMinWidth(0);
+        var scroll = Ui.scroll(content);
+        scroll.setFitToHeight(true);
+        scroll.getStyleClass().add("schedule-scroll");
+        scroll.setMinHeight(100);
+        scroll.setMinWidth(0);
+        scroll.setPrefViewportHeight(340);
+        var header = Ui.column(4, Ui.label("Lịch hẹn", "subtitle"),
+                Ui.label("Đặt lịch và mở phòng họp của bạn.", "caption"));
+        header.getStyleClass().add("schedule-header");
+        var layout = new BorderPane(scroll);
+        layout.setTop(header);
+        layout.setBottom(status);
+        getDialogPane().setContent(layout);
+        getDialogPane().setPrefWidth(DIALOG_WIDTH);
+        setResizable(true);
+        setOnShown(event -> {
+            fitWindow();
+            load(null, false);
+        });
         setOnCloseRequest(event -> {
             if (pending) event.consume();
         });
         setOnHidden(event -> pin.clear());
+    }
+
+    private static VBox field(String label, Node control) {
+        var field = Ui.field(label, control);
+        field.setMinWidth(0);
+        field.setMaxWidth(Double.MAX_VALUE);
+        return field;
+    }
+
+    private void fitWindow() {
+        var owner = manager.stage();
+        Rectangle2D screen = Screen.getScreensForRectangle(owner.getX(), owner.getY(),
+                Math.max(1, owner.getWidth()), Math.max(1, owner.getHeight()))
+                .stream().findFirst().orElse(Screen.getPrimary()).getVisualBounds();
+        var window = (Stage) getDialogPane().getScene().getWindow();
+        double width = Math.min(DIALOG_WIDTH, screen.getWidth() - 32);
+        double height = Math.min(520, screen.getHeight() - 48);
+        window.setWidth(width);
+        window.setHeight(height);
+        window.setMinWidth(Math.min(880, width));
+        window.setMinHeight(Math.min(380, height));
+        window.setX(Math.max(screen.getMinX() + 16, Math.min(
+                owner.getX() + (owner.getWidth() - width) / 2, screen.getMaxX() - width - 16)));
+        window.setY(Math.max(screen.getMinY() + 16, Math.min(
+                owner.getY() + (owner.getHeight() - height) / 2, screen.getMaxY() - height - 16)));
     }
 
     private void load(String confirmation, boolean refresh) {
@@ -154,9 +267,9 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
 
     private void suggestEnd(String slot) {
         if (slot == null) return;
-        if (suggestedEnd != null && !suggestedEnd.equals(endTime.getText())) return;
+        if (suggestedEnd != null && !suggestedEnd.equals(endTime.getEditor().getText())) return;
         suggestedEnd = VietnamTime.formatTime(Instant.parse(slot).plus(1, ChronoUnit.HOURS));
-        endTime.setText(suggestedEnd);
+        endTime.setValue(suggestedEnd);
     }
 
     private static LocalDate localDate(Instant time) {
@@ -172,7 +285,7 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
         }
         LocalTime end;
         try {
-            end = LocalTime.parse(endTime.getText().strip(), TIME);
+            end = LocalTime.parse(endTime.getEditor().getText().strip(), TIME);
         } catch (DateTimeParseException failure) {
             status.setText("Nhập giờ kết thúc theo định dạng HH:mm.");
             return;

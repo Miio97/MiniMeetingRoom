@@ -245,7 +245,7 @@ class _MeetingState extends State<_Meeting> {
       children: [
         Positioned.fill(
           child: Padding(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(24),
             child: screen != null
                 ? Column(
                     children: [
@@ -390,11 +390,15 @@ class _MeetingState extends State<_Meeting> {
     final muted = local
         ? !app.media.publishing.contains('AUDIO')
         : (person['mediaState'] as Map?)?['audioPublishing'] != true;
+    final avatarColor = _avatarColor(name);
     return Container(
       decoration: BoxDecoration(
-        color: _tileSurface,
-        borderRadius: BorderRadius.circular(12),
-        border: hand ? Border.all(color: _teal, width: 2) : null,
+        color: Color.lerp(_tileSurface, avatarColor, .18),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: hand ? _lime : const Color(0xff3c5145),
+          width: hand ? 2 : 1,
+        ),
       ),
       clipBehavior: Clip.antiAlias,
       child: Stack(
@@ -402,89 +406,123 @@ class _MeetingState extends State<_Meeting> {
           Positioned.fill(
             child: feed != null
                 ? mediaView(feed)
-                : Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
+                : LayoutBuilder(
+                    builder: (context, c) => Stack(
+                      alignment: Alignment.center,
                       children: [
-                        CircleAvatar(
-                          radius: 38,
-                          backgroundColor: _avatarColor(name),
-                          foregroundColor: Colors.white,
-                          child: Text(
-                            _initials(name),
-                            style: const TextStyle(
-                              fontSize: 24,
-                              fontWeight: FontWeight.bold,
+                        Positioned(
+                          right: -45,
+                          top: -70,
+                          child: Container(
+                            width: 240,
+                            height: 240,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: .035),
+                                width: 40,
+                              ),
                             ),
                           ),
                         ),
-                        const SizedBox(height: 12),
-                        const Text(
-                          'Camera đang tắt hoặc đang chờ video',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Color(0xffc1c8da),
-                          ),
+                        Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(7),
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: .12),
+                                ),
+                              ),
+                              child: CircleAvatar(
+                                radius: c.maxHeight < 180 ? 24 : 40,
+                                backgroundColor: avatarColor,
+                                foregroundColor: Colors.white,
+                                child: Text(
+                                  _initials(name),
+                                  style: TextStyle(
+                                    fontSize: c.maxHeight < 180 ? 18 : 27,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            if (c.maxHeight >= 220) ...[
+                              const SizedBox(height: 16),
+                              const Text(
+                                'Camera đang tắt',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: Color(0xffa6bdb0),
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ],
                     ),
                   ),
           ),
           Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: Container(
-              padding: const EdgeInsets.all(8),
-              color: const Color(0x590a0c14),
-              child: Row(
-                children: [
-                  Icon(
-                    muted ? Icons.mic_off_outlined : Icons.mic_none_outlined,
-                    size: 19,
-                    color: muted ? const Color(0xffff9292) : Colors.white70,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      '$name${local ? ' (Bạn)' : ''}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Color(0xfff3f4f6),
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                      ),
+            left: 14,
+            bottom: 14,
+            right: 14,
+            child: Row(
+              children: [
+                Flexible(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 7,
                     ),
-                  ),
-                  if (person['role'] == 'HOST')
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.black26,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: const Text(
-                        'HOST',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
+                    decoration: BoxDecoration(
+                      color: const Color(0x99101f1a),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          muted
+                              ? Icons.mic_off_outlined
+                              : Icons.mic_none_outlined,
+                          size: 14,
+                          color: muted ? const Color(0xffe9b8aa) : _lime,
                         ),
-                      ),
+                        const SizedBox(width: 7),
+                        Flexible(
+                          child: Text(
+                            '$name${local ? ' (Bạn)' : ''}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
+                  ),
+                ),
+                if (person['role'] == 'HOST') ...[
+                  const SizedBox(width: 8),
+                  const Tooltip(
+                    message: 'Chủ phòng',
+                    child: Icon(Icons.verified_rounded, size: 17, color: _lime),
+                  ),
                 ],
-              ),
+              ],
             ),
           ),
           if (hand)
             const Positioned(
-              right: 12,
-              top: 12,
-              child: Icon(Icons.front_hand, color: Color(0xffffd166)),
+              right: 16,
+              top: 16,
+              child: Icon(Icons.front_hand_rounded, color: _lime),
             ),
         ],
       ),
@@ -501,6 +539,8 @@ class _MeetingState extends State<_Meeting> {
     message: label,
     child: IconButton.filledTonal(
       style: IconButton.styleFrom(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        minimumSize: const Size(44, 44),
         backgroundColor: danger
             ? const Color(0xffc93546)
             : selected
@@ -685,7 +725,7 @@ class _MeetingState extends State<_Meeting> {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       decoration: BoxDecoration(
         color: _elevated(context),
-        borderRadius: BorderRadius.circular(40),
+        borderRadius: BorderRadius.circular(16),
       ),
       child: main,
     );

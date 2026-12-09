@@ -13,8 +13,12 @@ Backend phải chạy bằng `../scripts/start-web-meeting-server.ps1` và trìn
 chứng chỉ local. Camera/micro mặc định tắt. Các giới hạn và phần nghiệm thu thực tế được
 liệt kê trong tài liệu ở thư mục gốc.
 
-Giao diện theo bộ mẫu Stitch Mini Meeting Room: nền sáng/tối, tím `#6350D8`,
-sidebar, sảnh, xem trước camera/micro, phòng chờ duyệt và màn hình kết thúc.
+Giao diện dùng nền kem `#F6F7F3`, xanh ngọc `#16735B`, xanh rừng `#182E29`
+và điểm nhấn xanh nhạt `#D6ED96`, hỗ trợ chế độ sáng/tối.
+Đăng nhập có bố cục hai cột và minh họa; sảnh có thao tác tạo/tham gia phòng,
+danh sách phòng và lối tắt đến thiết bị, lịch sử. Thanh điều hướng chuyển từ
+sidebar sang rail ở 600–1023 px và thanh dưới trên điện thoại.
+Phòng họp dùng thẻ thành viên, nhãn trạng thái và thanh công cụ đồng bộ.
 Các phông Instrument Sans, Wix Madefor Display và Source Code Pro được đóng gói
 trong `assets/fonts`, kèm giấy phép OFL.
 
@@ -35,5 +39,6 @@ flutter build web --release --no-pub
 ```
 
 Kiểm thử `ui_review_test.dart` xuất ảnh các màn hình desktop/mobile vào
-`build/ui-review/`. Các kiểm thử tự động dùng dữ liệu giả; kiểm chứng camera,
+`build/ui-review/`, gồm các cỡ 375–1920 px và chế độ sáng/tối.
+Các kiểm thử tự động dùng dữ liệu giả; kiểm chứng camera,
 loa và cuộc họp nhiều thiết bị cần backend HTTPS/WSS đang chạy.

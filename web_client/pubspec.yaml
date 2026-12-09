@@ -65,9 +65,6 @@ flutter:
     - family: Noto Sans
       fonts:
         - asset: assets/fonts/NotoSans.ttf
-    - family: Noto Sans
-      fonts:
-        - asset: assets/fonts/NotoSans.ttf
     - family: Instrument Sans
       fonts:
         - asset: assets/fonts/InstrumentSans.ttf
