@@ -358,7 +358,7 @@ public final class WhiteboardPane extends BorderPane implements RoomInteraction.
         g.fillRoundRect(r[0], r[1], r[2], r[3], 12, 12);
         g.save();
         g.beginPath(); g.rect(r[0], r[1], r[2], r[3]); g.clip();
-        var strokes = model.strokes("board");
+        var strokes = model.strokes();
         if (images != null) images.retain(strokes.stream().filter(s -> "IMAGE".equals(s.kind)).map(s -> s.text).collect(java.util.stream.Collectors.toSet()));
         for (var s : strokes) {
             if (s != editingText) drawItem(g, s, 0, r);
@@ -385,7 +385,7 @@ public final class WhiteboardPane extends BorderPane implements RoomInteraction.
 
     private RoomInteraction.Stroke objectAt(double x, double y, double[] r) {
         var text = textAt(x, y, r);
-        var strokes = model.strokes("board");
+        var strokes = model.strokes();
         for (int i = strokes.size()-1; i >= 0; i--) {
             var s = strokes.get(i);
             if (s == text) return s;
@@ -416,7 +416,7 @@ public final class WhiteboardPane extends BorderPane implements RoomInteraction.
         if (clipboard.hasImage()) {
             if (images == null) { error.setText("Chức năng ảnh cần kết nối kênh tệp của phòng."); return; }
             if (imageUpload) { error.setText("Đang xử lý ảnh trước. Vui lòng chờ."); return; }
-            if (model.strokes("board").stream().filter(s -> "IMAGE".equals(s.kind)).count() >= 12) {
+            if (model.strokes().stream().filter(s -> "IMAGE".equals(s.kind)).count() >= 12) {
                 error.setText("Mỗi bảng hỗ trợ tối đa 12 ảnh. Hoàn tác hoặc xóa bớt ảnh trước."); return;
             }
             var image = clipboard.getImage();
@@ -738,7 +738,7 @@ public final class WhiteboardPane extends BorderPane implements RoomInteraction.
         if (save && !closed && canDraw() && !text.isEmpty()) {
             if (original == null) {
                 sendShapeOrText("TEXT", false, text, textSize, List.of(new double[] {textX, textY}), textColor);
-            } else if (model.strokes("board").contains(original)
+            } else if (model.strokes().contains(original)
                     && (!text.equals(original.text) || textX != original.points.getFirst()[0]
                     || textY != original.points.getFirst()[1])) {
                 updateText(original, text, textX, textY);
@@ -748,7 +748,7 @@ public final class WhiteboardPane extends BorderPane implements RoomInteraction.
     }
 
     private RoomInteraction.Stroke textAt(double x, double y, double[] r) {
-        var strokes = model.strokes("board");
+        var strokes = model.strokes();
         for (int i = strokes.size() - 1; i >= 0; i--) {
             var s = strokes.get(i);
             if (!"TEXT".equals(s.kind) || s.points.isEmpty() || !(Objects.equals(self, s.owner) || session.isHost())) continue;
@@ -806,7 +806,7 @@ public final class WhiteboardPane extends BorderPane implements RoomInteraction.
         body.add("pts", flat);
         writeBoard("WB_STROKE", body).whenComplete((r, e) -> Platform.runLater(() -> {
             if (closed) return;
-            if (e != null) model.remove(id, "board");
+            if (e != null) model.remove(id);
             error.setText(e == null ? "" : SceneManager.connectionError(e));
         }));
     }
@@ -862,7 +862,7 @@ public final class WhiteboardPane extends BorderPane implements RoomInteraction.
         writeBoard("WB_UNDO", body).whenComplete((r, e) -> Platform.runLater(() -> {
             if (e != null) { error.setText(SceneManager.connectionError(e)); return; }
             String id = r.get("id").getAsString();
-            if (!id.isEmpty()) model.remove(id, "board");
+            if (!id.isEmpty()) model.remove(id);
         }));
     }
 
@@ -871,7 +871,7 @@ public final class WhiteboardPane extends BorderPane implements RoomInteraction.
         body.addProperty("layer", "board");
         writeBoard("WB_CLEAR", body).whenComplete((r, e) -> Platform.runLater(() -> {
             if (e != null) error.setText(SceneManager.connectionError(e));
-            else model.clearBoard("board");
+            else model.clearBoard();
         }));
     }
 

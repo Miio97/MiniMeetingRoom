@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -18,7 +19,7 @@ class TransferFrame {
 
 /// Same bounded big-endian MMRF protocol as JavaFX, transported over HTTPS.
 class TransferCodec {
-  static Uint8List encode(TransferFrame frame) {
+  static Uint8List encode(TransferFrame frame, {int? followingBytes}) {
     final header = utf8.encode(jsonEncode(frame.header));
     if (header.length > 16384 || frame.payload.length > 262144) {
       throw const MeetingException('FRAME_LIMIT');
@@ -29,7 +30,7 @@ class TransferCodec {
     data.setUint16(4, 1);
     data.setUint16(6, frame.type);
     data.setUint32(8, header.length);
-    data.setUint32(12, frame.payload.length);
+    data.setUint32(12, followingBytes ?? frame.payload.length);
     final uuid = frame.id.replaceAll('-', '');
     for (var i = 0; i < 16; i++) {
       bytes[16 + i] = int.parse(uuid.substring(i * 2, i * 2 + 2), radix: 16);
@@ -87,6 +88,76 @@ class TransferCodec {
   }
 }
 
+class _Digest implements Sink<Digest> {
+  late Digest value;
+  @override
+  void add(Digest digest) {
+    value = digest;
+  }
+
+  @override
+  void close() {}
+}
+
+Future<String> fileHash(
+  int length,
+  Future<Uint8List> Function(int, int) read,
+) async {
+  final result = _Digest();
+  final hash = sha256.startChunkedConversion(result);
+  for (var at = 0; at < length;) {
+    final n = (length - at).clamp(0, 262144);
+    final block = await read(at, n);
+    if (block.length != n) throw const MeetingException('INVALID_PARTIAL');
+    hash.add(block);
+    at += n;
+  }
+  hash.close();
+  return result.value.toString();
+}
+
+/// Fetch delivers arbitrary byte boundaries, including splits inside a frame header.
+Stream<TransferFrame> transferFrames(Stream<List<int>> body, String id) async* {
+  final input = StreamIterator(body);
+  var block = <int>[], at = 0;
+  Future<Uint8List?> read(int size, {bool eof = false}) async {
+    final result = Uint8List(size);
+    var filled = 0;
+    while (filled < size) {
+      if (at == block.length) {
+        if (!await input.moveNext()) {
+          if (eof && filled == 0) return null;
+          throw const MeetingException('TRANSFER_INCOMPLETE');
+        }
+        block = input.current;
+        at = 0;
+        continue;
+      }
+      final count = (block.length - at).clamp(0, size - filled);
+      result.setRange(filled, filled + count, block, at);
+      filled += count;
+      at += count;
+    }
+    return result;
+  }
+
+  try {
+    while (true) {
+      final header = await read(32, eof: true);
+      if (header == null) return;
+      final view = ByteData.sublistView(header);
+      final h = view.getUint32(8), p = view.getUint32(12);
+      if (h > 16384 || p > 262144) throw const MeetingException('FRAME_LIMIT');
+      final frame = Uint8List(32 + h + p)
+        ..setAll(0, header)
+        ..setAll(32, (await read(h + p))!);
+      yield TransferCodec.decode(frame, expectedId: id).single;
+    }
+  } finally {
+    await input.cancel();
+  }
+}
+
 class FileService {
   static const maximum = 64 * 1024 * 1024;
   final ApiClient api;
@@ -110,7 +181,7 @@ class FileService {
     required String transferId,
     bool resume = false,
   }) async {
-    if (file.bytes.length > maximum) {
+    if (file.size > maximum) {
       throw const MeetingException('FILE_TOO_LARGE');
     }
     final id = transferId;
@@ -122,37 +193,36 @@ class FileService {
       final frame = TransferCodec.decode(status, expectedId: id).last;
       if (frame.type == 4) return frame.header;
       offset = frame.header['offset'] as int;
-      if (offset < 0 || offset > file.bytes.length) {
+      if (offset < 0 || offset > file.size) {
         throw const MeetingException('INVALID_OFFSET');
       }
     }
-    final request = BytesBuilder(copy: false)
-      ..add(
-        TransferCodec.encode(
-          TransferFrame(1, id, {
-            'roomId': room,
-            'roomIdentity': roomIdentity,
-            'originalName': file.name,
-            'mimeType': file.mimeType,
-            'sizeBytes': file.bytes.length,
-            'checksum': sha256.convert(file.bytes).toString(),
-          }),
-        ),
-      );
-    while (offset < file.bytes.length) {
-      final end = (offset + 65536).clamp(0, file.bytes.length);
+    final initialOffset = offset;
+    final request = <Uint8List>[
+      TransferCodec.encode(
+        TransferFrame(1, id, {
+          'roomId': room,
+          'roomIdentity': roomIdentity,
+          'originalName': file.name,
+          'mimeType': file.mimeType,
+          'sizeBytes': file.size,
+          'checksum': await fileHash(file.size, file.read),
+        }),
+      ),
+    ];
+    while (offset < file.size) {
+      final end = (offset + 65536).clamp(0, file.size);
       request.add(
         TransferCodec.encode(
-          TransferFrame(3, id, {
-            'offset': offset,
-          }, Uint8List.sublistView(file.bytes, offset, end)),
+          TransferFrame(3, id, {'offset': offset}),
+          followingBytes: end - offset,
         ),
       );
       offset = end;
     }
     request.add(TransferCodec.encode(TransferFrame(4, id, {})));
     final result = TransferCodec.decode(
-      await api.transfer(request.takeBytes()),
+      await uploadFileFrames(api, file, request, initialOffset),
       expectedId: id,
     );
     if (result.last.type != 4) {
@@ -170,6 +240,111 @@ class FileService {
     );
   }
 
+  Future<void> downloadToDisk(
+    String account,
+    JsonMap file,
+    DirectFiles peers,
+    bool Function() current,
+  ) async {
+    final length = file['sizeBytes'] as int;
+    if (length < 0 || length > maximum) {
+      throw const MeetingException('FILE_TOO_LARGE');
+    }
+    final checksum = file['checksum'] as String;
+    final key = sha256
+        .convert(
+          utf8.encode(
+            jsonEncode([
+              api.base.origin,
+              account,
+              file['roomId'],
+              file['id'],
+              file['rtc'] == true,
+              checksum,
+            ]),
+          ),
+        )
+        .toString();
+    final disk = await PartialFile.open(key);
+    try {
+      var offset = disk.size;
+      if (offset > length) {
+        await disk.reset();
+        offset = 0;
+      }
+      void checkRoom() {
+        if (!current()) throw const MeetingException('ROOM_LEFT');
+      }
+
+      Future<void> write(Uint8List bytes) async {
+        checkRoom();
+        if (bytes.isEmpty || offset + bytes.length > length) {
+          throw const MeetingException('INVALID_OFFSET');
+        }
+        await disk.write(offset, bytes);
+        offset += bytes.length;
+      }
+
+      checkRoom();
+      if (file['rtc'] == true) {
+        await peers.receive(file['id'] as int, length, offset, write);
+      } else {
+        final id = newId();
+        final prefix = offset == 0 ? '' : await fileHash(offset, disk.read);
+        checkRoom();
+        final body = await api.transferStream(
+          TransferCodec.encode(
+            TransferFrame(6, id, {
+              'fileId': file['id'],
+              'offset': offset,
+              'checksum': checksum,
+              'prefixChecksum': prefix,
+            }),
+          ),
+        );
+        var accepted = false, done = false;
+        await for (final frame in transferFrames(body, id)) {
+          checkRoom();
+          if (done) throw const MeetingException('INVALID_FRAME');
+          if (!accepted &&
+              frame.type == 7 &&
+              frame.header['offset'] == offset &&
+              frame.header['file']?['id'] == file['id'] &&
+              frame.header['file']?['checksum'] == checksum) {
+            accepted = true;
+          } else if (accepted &&
+              frame.type == 8 &&
+              frame.header['offset'] == offset) {
+            await write(frame.payload);
+          } else if (accepted &&
+              frame.type == 9 &&
+              frame.header['id'] == file['id'] &&
+              frame.header['checksum'] == checksum) {
+            done = true;
+          } else {
+            throw const MeetingException('INVALID_FRAME');
+          }
+        }
+        if (!done) throw const MeetingException('TRANSFER_INCOMPLETE');
+      }
+      if (offset != length) throw const MeetingException('TRANSFER_INCOMPLETE');
+      if (await fileHash(length, disk.read) != checksum) {
+        await disk.reset();
+        throw const MeetingException('CHECKSUM_MISMATCH');
+      }
+      checkRoom();
+      await disk.save(file['originalName'] as String);
+    } on MeetingException catch (e) {
+      if (e.code == 'PREFIX_MISMATCH' || e.code == 'INVALID_PREFIX') {
+        await disk.reset();
+      }
+      rethrow;
+    } finally {
+      disk.close();
+    }
+  }
+
+  // Inline board images need decoded bytes; ordinary file downloads use downloadToDisk.
   Future<Uint8List> download(JsonMap file) async {
     if ((file['sizeBytes'] as num) > maximum) {
       throw const MeetingException(

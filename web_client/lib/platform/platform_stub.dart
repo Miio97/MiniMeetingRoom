@@ -8,7 +8,7 @@ import '../signaling/signaling_client.dart';
 
 MeetingMedia createMedia(SignalingClient signal, ApiClient api) =>
     _UnavailableMedia();
-Widget mediaView(MediaFeed feed) => const SizedBox();
+Widget mediaView(MediaFeed feed, {Key? key}) => const SizedBox();
 Future<PickedFile?> pickFile(int maximum) async => null;
 Future<void> saveFile(String name, Uint8List bytes) async {}
 
@@ -38,6 +38,50 @@ class PickedFile {
   final String mimeType;
   final Uint8List bytes;
   PickedFile(this.name, this.mimeType, this.bytes);
+  int get size => bytes.length;
+  Future<Uint8List> read(int at, int length) async =>
+      Uint8List.sublistView(bytes, at, at + length);
+}
+
+final _cache = <String, String>{};
+Future<String?> diskCache(String key, [String? value]) async {
+  if (value != null) _cache[key] = value;
+  return _cache[key];
+}
+
+class PartialFile {
+  static Future<PartialFile> open(String key) async =>
+      throw UnsupportedError('browser');
+  int get size => 0;
+  Future<Uint8List> read(int at, int length) async =>
+      throw UnsupportedError('browser');
+  Future<void> write(int at, Uint8List data) async =>
+      throw UnsupportedError('browser');
+  Future<void> reset() async {}
+  Future<void> save(String name) async => throw UnsupportedError('browser');
+  void close() {}
+}
+
+Future<Uint8List> uploadFileFrames(
+  ApiClient api,
+  PickedFile file,
+  List<Uint8List> frames,
+  int offset,
+) async => throw UnsupportedError('browser');
+
+class DirectFiles {
+  DirectFiles(SignalingClient signal, ApiClient api);
+  void close() {}
+  void retain(Iterable<String> ids) {}
+  void add(String id, PickedFile file) => throw UnsupportedError('browser');
+  void remove(String id) {}
+  Future<void> event(String type, JsonMap body) async {}
+  Future<void> receive(
+    int id,
+    int size,
+    int offset,
+    Future<void> Function(Uint8List) write,
+  ) async => throw UnsupportedError('browser');
 }
 
 class _UnavailableMedia extends MeetingMedia {

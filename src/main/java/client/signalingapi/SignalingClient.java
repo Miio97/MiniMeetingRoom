@@ -98,6 +98,8 @@ public final class SignalingClient implements AutoCloseable {
         return serverMaxParticipants;
     }
 
+    public boolean rtcFiles() { return welcome != null && welcome.body().has("rtcFiles") && welcome.body().get("rtcFiles").getAsBoolean(); }
+
     public boolean serverFiles() {
         return welcome != null && welcome.body().has("serverFiles")
                 && welcome.body().get("serverFiles").getAsBoolean();

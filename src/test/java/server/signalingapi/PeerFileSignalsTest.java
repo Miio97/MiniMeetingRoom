@@ -88,6 +88,20 @@ class PeerFileSignalsTest {
         assertTrue(signals.list("room", after(0)).getAsJsonArray("files").isEmpty());
     }
 
+    @Test void rtcOffersAreRoomScopedBoundedAndRejectRelays() throws Exception {
+        var meta=offer();meta.remove("secret");meta.remove("port");meta.remove("fingerprint");
+        long id=signals.publish("room",42,"owner",null,OWNER,NOW,meta).file().id();
+        var b=new JsonObject();b.addProperty("fileId",id);b.addProperty("transferId",UUID.randomUUID().toString());
+        b.addProperty("sdp","v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n");
+        assertThrows(SignalException.class,()->signals.negotiate("other","receiver","person",b,true,NOW));
+        var relay=b.deepCopy();relay.addProperty("sdp",b.get("sdp").getAsString()+"a=candidate:1 1 UDP 1 1.1.1.1 9 typ relay\r\n");
+        assertThrows(SignalException.class,()->signals.negotiate("room","receiver","person",relay,true,NOW));
+        assertEquals("owner",signals.negotiate("room","receiver","person",b,true,NOW).connection());
+        assertThrows(SignalException.class,()->signals.negotiate("room","intruder","person",b,false,NOW));
+        assertEquals("receiver",signals.negotiate("room","owner","person",b,false,NOW).connection());
+        assertThrows(SignalException.class,()->signals.negotiate("room","owner","person",b,false,NOW));
+    }
+
     private PeerFileSignals.Publication share(JsonObject body) throws SignalException {
         return signals.publish("room", 42, "owner-connection", "26.1.2.3", OWNER, NOW, body);
     }

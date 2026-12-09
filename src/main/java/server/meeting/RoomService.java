@@ -48,6 +48,7 @@ public final class RoomService implements AutoCloseable {
     private final String instanceId, epoch;
     private final byte[] receiptKey;
     private final int maxParticipants;
+    private final int admissionRetrySeconds = Math.clamp(server.config.ServerConfig.getInt("signaling.admission.retrySeconds", 5), 5, 30);
     private final Consumer<RoomEvent> listener;
     private final PasswordHasher pins = new PasswordHasher();
     private final SecureRandom random = new SecureRandom();
@@ -561,6 +562,22 @@ public final class RoomService implements AutoCloseable {
         }
     }
 
+    private void pushAdmissionDecision(LiveRoom room, Waiting waiting) {
+        waiting.decisionSent = clock.instant();
+        enqueue(List.of(new RoomEvent(waiting.connectionId, "ADMISSION_DECISION", room.stored.roomId(),
+                room.revision, Map.of("decisionId", waiting.decisionId,
+                        "approved", waiting.approved))));
+    }
+
+    public void acknowledgeAdmission(SessionPrincipal principal, String roomId, String decisionId) {
+        synchronized (lock) {
+            checkPrincipal(principal);
+            Waiting waiting = requireRoom(roomId).waiting.get(principal.userId());
+            if (waiting != null && waiting.principal.tokenHash().equals(principal.tokenHash())
+                    && Objects.equals(waiting.decisionId, decisionId)) waiting.decisionAcknowledged = true;
+        }
+    }
+
     /** Only the connection/session whose PIN was already validated may poll this admission. */
     public RoomJoinReply admissionStatus(
             SessionPrincipal principal, String connectionId, long generation, String roomId)
@@ -582,11 +599,11 @@ public final class RoomService implements AutoCloseable {
                 return new RoomJoinReply(admitted.participantId, snapshot(room));
             Waiting waiting = room.waiting.get(principal.userId());
             if (waiting == null) throw new RoomException("ADMISSION_EXPIRED");
-            if (!waiting.connectionId.equals(connectionId)
-                    || waiting.generation != generation
-                    || waiting.principal.sessionId() != principal.sessionId()
+            if (waiting.principal.sessionId() != principal.sessionId()
                     || !waiting.principal.tokenHash().equals(principal.tokenHash()))
                 throw new RoomException("ADMISSION_FORBIDDEN");
+            waiting.connectionId = connectionId;
+            waiting.generation = generation;
             if (waiting.rejected) {
                 room.waiting.remove(principal.userId());
                 throw new RoomException("ADMISSION_REJECTED");
@@ -816,14 +833,26 @@ public final class RoomService implements AutoCloseable {
     }
 
     /** Shared server-file metadata changed; both JavaFX and WSS clients refresh their file list. */
+    @FunctionalInterface public interface FileListing {
+        java.util.List<common.filetransfer.FileMetadata> list(long userId, long roomId) throws Exception;
+    }
+    private volatile FileListing fileListing = (user, room) -> List.of();
+    private volatile java.util.function.Consumer<String> fileChanges = room -> {};
+    public void fileListing(FileListing listing) { fileListing = Objects.requireNonNull(listing); }
+    public void onFileMetadataChanged(java.util.function.Consumer<String> listener) { fileChanges = listener; }
+    public java.util.List<common.filetransfer.FileMetadata> listFileMetadata(String connectionId) throws Exception {
+        Member member;
+        long roomId;
+        synchronized (lock) { member = member(connectionId); roomId = requireRoom(member.roomId).stored.id(); }
+        return fileListing.list(member.principal.userId(), roomId);
+    }
     public void filesChanged(long roomDatabaseId) {
+        List<String> affected;
         synchronized (lock) {
-            for (LiveRoom room : rooms.values()) {
-                if (room.stored.id() == roomDatabaseId)
-                    broadcast(room, "P2P_FILES_CHANGED", Map.of());
-            }
+            affected = rooms.values().stream().filter(room -> room.stored.id() == roomDatabaseId)
+                    .map(room -> room.stored.roomId()).toList();
         }
-        drainEvents();
+        affected.forEach(fileChanges);
     }
 
     private void pruneWaiting(LiveRoom room) {
@@ -1199,10 +1228,6 @@ public final class RoomService implements AutoCloseable {
      */
     public void suspend(String connectionId) {
         synchronized (lock) {
-            for (LiveRoom room : rooms.values())
-                if (room.waiting
-                        .values()
-                        .removeIf(waiting -> waiting.connectionId.equals(connectionId))) admissionChanged(room);
             Member member = connections.get(connectionId);
             if (member != null && member.reconnectUntil == null) {
                 member.reconnectUntil = clock.instant().plus(RECONNECT_GRACE);
@@ -1713,7 +1738,13 @@ public final class RoomService implements AutoCloseable {
         synchronized (lock) {
             if (closed) return;
             Instant now = clock.instant();
-            for (LiveRoom room : rooms.values()) pruneWaiting(room);
+            for (LiveRoom room : rooms.values()) {
+                pruneWaiting(room);
+                for (Waiting waiting : room.waiting.values())
+                    if (waiting.decisionId != null && !waiting.decisionAcknowledged
+                            && (waiting.decisionSent == null || !waiting.decisionSent.plusSeconds(admissionRetrySeconds).isAfter(now)))
+                        pushAdmissionDecision(room, waiting);
+            }
             for (Member member : new ArrayList<>(connections.values())) {
                 if ((!member.principal.expiresAt().isAfter(now)
                                 || member.reconnectUntil != null
@@ -2105,13 +2136,16 @@ public final class RoomService implements AutoCloseable {
 
     private static final class Waiting {
         final SessionPrincipal principal;
-        final String connectionId, requestId;
-        final long generation;
+        String connectionId;
+        final String requestId;
+        long generation;
         final byte[] hash;
         final boolean mic, camera;
         final Instant expiresAt;
         Instant decisionExpiresAt;
-        boolean approved, rejected;
+        boolean approved, rejected, decisionAcknowledged;
+        String decisionId;
+        Instant decisionSent;
 
         Waiting(
                 SessionPrincipal principal,
@@ -2374,6 +2408,16 @@ public final class RoomService implements AutoCloseable {
                         switch (request.action()) {
                             case "ROOM_SETTINGS" -> {
                                 if (request.approval() != null) room.approval = request.approval();
+                                if (!room.approval && !room.stored.locked()) {
+                                    for (Waiting waiting : room.waiting.values()) {
+                                        if (waiting.rejected) continue;
+                                        waiting.approved = true;
+                                        waiting.decisionId = java.util.UUID.randomUUID().toString();
+                                        waiting.decisionAcknowledged = false;
+                                        waiting.decisionExpiresAt = clock.instant().plusSeconds(30);
+                                        pushAdmissionDecision(room, waiting);
+                                    }
+                                }
                                 room.revision++;
                                 broadcast(room, "ROOM_STATE", Map.of());
                             }
@@ -2394,6 +2438,9 @@ public final class RoomService implements AutoCloseable {
                                 waiting.rejected = !waiting.approved;
                                 if (waiting.decisionExpiresAt == null)
                                     waiting.decisionExpiresAt = clock.instant().plusSeconds(30);
+                                waiting.decisionId = java.util.UUID.randomUUID().toString();
+                                waiting.decisionAcknowledged = false;
+                                pushAdmissionDecision(room, waiting);
                                 admissionChanged(room);
                             }
                             case "ROOM_CLOSE" -> {

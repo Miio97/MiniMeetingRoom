@@ -7,12 +7,11 @@
     -fx-font-family: "Segoe UI"; -fx-font-size: 13px; -fx-background-color: transparent;
 }
 .share-shell { -fx-padding: 10; -fx-spacing: 8; -fx-alignment: top-center; -fx-background-color: transparent; }
-.share-bar, .share-draw-bar {
+.share-bar {
     -fx-padding: 8 12; -fx-background-color: rgba(33,37,47,.98); -fx-background-radius: 22;
     -fx-border-radius: 22; -fx-border-color: #2C313D;
     -fx-effect: dropshadow(gaussian, rgba(0,0,0,.35), 16, 0, 0, 4);
 }
-.share-draw-bar { -fx-background-radius: 16; -fx-border-radius: 16; }
 .share-root .label { -fx-text-fill: #F3F4F6; }
 .share-button, .share-source-dialog .button {
     -fx-background-color: #21252F; -fx-text-fill: #F3F4F6; -fx-border-color: #2C313D;
@@ -27,7 +26,6 @@
 .share-source-button .share-icon, .share-button:selected .share-icon { -fx-stroke: #C5BAFF; }
 .share-audio:selected { -fx-background-color: #173B2C; -fx-text-fill: #2ECC71; -fx-border-color: #24573F; }
 .share-audio:selected .share-icon { -fx-stroke: #2ECC71; }
-.share-draw .share-icon { -fx-stroke: #00C2A8; }
 .share-stop { -fx-background-color: #C34753; -fx-text-fill: white; }
 .share-stop:hover { -fx-background-color: #E5484D; }
 .share-stop .share-icon { -fx-stroke: white; }
@@ -35,14 +33,6 @@
 .share-grip { -fx-text-fill: #9AA0AE !important; -fx-font-size: 17px; -fx-padding: 0 2; }
 .share-source-number { -fx-background-color: #342D55; -fx-background-radius: 6; -fx-text-fill: #C5BAFF !important; -fx-padding: 3 6; -fx-font-size: 11px; -fx-font-weight: bold; }
 .share-icon-only { -fx-padding: 6; -fx-min-width: 36; -fx-pref-width: 36; }
-.share-pen:selected { -fx-background-color: #6C5CE7; -fx-text-fill: white; }
-.share-pen:selected .share-icon { -fx-stroke: white; }
-.share-clear { -fx-text-fill: #FF5D5D; -fx-background-color: #181B23; }
-.share-clear .share-icon { -fx-stroke: #FF5D5D; }
-.share-swatch { -fx-min-width: 26; -fx-min-height: 26; -fx-pref-width: 26; -fx-pref-height: 26; -fx-padding: 2; -fx-background-radius: 20; -fx-border-radius: 20; -fx-border-color: transparent; -fx-background-color: transparent; }
-.share-swatch:selected { -fx-border-color: white; -fx-background-color: transparent; }
-.share-width { -fx-min-width: 28; -fx-pref-width: 28; -fx-min-height: 28; -fx-pref-height: 28; -fx-padding: 4; -fx-background-color: transparent; -fx-background-radius: 8; -fx-border-radius: 8; -fx-border-color: transparent; }
-.share-width:selected { -fx-background-color: #342D55; }
 .share-status { -fx-font-size: 11px; -fx-text-fill: #FFB020 !important; -fx-background-color: #181B23; -fx-background-radius: 8; -fx-padding: 5 10; }
 .share-menu { -fx-background-color: #21252F; -fx-background-radius: 12; -fx-border-color: #2C313D; -fx-border-radius: 12; -fx-padding: 6; }
 .share-menu .menu-item { -fx-padding: 8 12; -fx-background-radius: 8; }

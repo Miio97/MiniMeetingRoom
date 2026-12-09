@@ -25,15 +25,18 @@ class BrowserMediaInteropTest {
         int mediaPort;
         try (var reservation = new java.net.ServerSocket(0)) { mediaPort = reservation.getLocalPort(); }
         String secret = Base64.getUrlEncoder().withoutPadding().encodeToString(new byte[32]);
-        var builder = new ProcessBuilder(root.resolve(".tools/bin/mmr-video.exe").toString());
+        var builder = new ProcessBuilder(root.resolve(System.getProperty("mmr.media.binary", ".tools/bin/mmr-video-test.exe")).toString());
         builder.environment().put("MMR_MEDIA_CONTROL_SECRET", secret);
         builder.environment().put("MMR_MEDIA_CONTROL_PORT", Integer.toString(mediaPort));
         builder.environment().remove("MMR_MEDIA_PUBLIC_IP");
         builder.environment().remove("MMR_MEDIA_ICE_SERVERS");
-        builder.redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD);
+        Path engineLog = Files.createTempFile(root.resolve("target"), "media-interop-", ".log");
+        builder.redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(engineLog.toFile());
         Process engineProcess = builder.start();
         VideoEngineClient engine = null;
         HttpServer bridge = null;
+        Process browserProcess = null;
+        Path browserProfile = Files.createTempDirectory("mmr-simulcast-browser-");
         var workers = Executors.newScheduledThreadPool(3);
         var httpWorkers = Executors.newVirtualThreadPerTaskExecutor();
         var nativePeers = new CopyOnWriteArrayList<AutoCloseable>();
@@ -59,8 +62,8 @@ class BrowserMediaInteropTest {
             var source = new CustomVideoSource(); nativePeers.add(source::dispose);
             VideoInput input = new VideoInput() {
                 public VideoTrackSource source() { return source; }
-                public int width() { return 320; }
-                public int height() { return 180; }
+                public int width() { return 1280; }
+                public int height() { return 720; }
                 public int fps() { return 20; }
                 public void start() {}
                 public void close() {}
@@ -70,10 +73,23 @@ class BrowserMediaInteropTest {
             var audioReceiverOwner = new NativeAudioSession(true, false, null, null); nativePeers.add(audioReceiverOwner);
             var audioSender = audioSenderOwner.publisher(); nativePeers.add(audioSender);
             String nativeVideoId = UUID.randomUUID().toString(), nativeAudioId = UUID.randomUUID().toString();
-            videoSender.answer(media.control(command("publish", "native", "VIDEO", nativeVideoId, videoSender.offer())).get("sdp").getAsString());
+            var videoPublish = command("publish", "native", "VIDEO", nativeVideoId, videoSender.offer());
+            assertTrue(videoPublish.get("sdp").getAsString().contains("a=simulcast:send"));
+            videoPublish.addProperty("simulcast", true);
+            videoSender.answer(media.control(videoPublish).get("sdp").getAsString());
+            videoSender.layers(Set.of());
             audioSender.answer(media.control(command("publish", "native", "AUDIO", nativeAudioId, audioSender.offer())).get("sdp").getAsString());
+            workers.scheduleWithFixedDelay(() -> {
+                try {
+                    var wanted = new HashSet<String>();
+                    media.sources(0).getAsJsonObject("rooms").getAsJsonObject("web-interop")
+                            .getAsJsonObject("demands").getAsJsonArray(nativeVideoId)
+                            .forEach(layer -> wanted.add(layer.getAsString()));
+                    videoSender.layers(wanted);
+                } catch (Exception ignored) {}
+            }, 500, 500, TimeUnit.MILLISECONDS);
             workers.scheduleAtFixedRate(() -> {
-                var buffer = NativeI420Buffer.allocate(320, 180);
+                var buffer = NativeI420Buffer.allocate(1280, 720);
                 fill(buffer.getDataY(), (byte) 100); fill(buffer.getDataU(), (byte) 80); fill(buffer.getDataV(), (byte) 180);
                 var frame = new VideoFrame(buffer, System.nanoTime());
                 try { source.pushFrame(frame); } finally { frame.release(); }
@@ -123,7 +139,11 @@ class BrowserMediaInteropTest {
                             var body = JsonParser.parseString(new String(exchange.getRequestBody().readNBytes(131073), java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();
                             if (path.equals("/result")) {
                                 boolean passed = body.get("passed").getAsBoolean();
-                                if (!passed && body.has("error")) System.out.println("INTEROP_BROWSER_FAILED: " + body.get("error").getAsString());
+                                if (!passed && body.has("error")) {
+                                    System.out.println("INTEROP_BROWSER_FAILED: " + body.get("error").getAsString());
+                                    System.out.println("NATIVE_VIDEO_FRAMES: " + mailbox.receivedFrames());
+
+                                }
                                 byte[] bytes = "{}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
                                 exchange.sendResponseHeaders(200, bytes.length); exchange.getResponseBody().write(bytes);
                                 workers.schedule(() -> browserFinished.complete(passed), 500, TimeUnit.MILLISECONDS);
@@ -131,8 +151,19 @@ class BrowserMediaInteropTest {
                             }
                             String kind = body.get("kind").getAsString();
                             if (!Set.of("VIDEO", "AUDIO").contains(kind)) throw new IllegalArgumentException();
-                            if (path.equals("/native-subscribe")) {
+                            if (path.equals("/layer")) {
+                                var change = command("layer", "browser", "VIDEO", body.get("transport").getAsString(), null);
+                                change.addProperty("layer", body.get("layer").getAsString());
+                                result = media.control(change);
+                                var layers = media.sources(0).getAsJsonObject("rooms").getAsJsonObject("web-interop")
+                                        .getAsJsonObject("demands").getAsJsonArray(nativeVideoId);
+                                var wanted = new HashSet<String>();
+                                layers.forEach(layer -> wanted.add(layer.getAsString()));
+                                assertTrue(wanted.contains(body.get("layer").getAsString()));
+                                videoSender.layers(wanted);
+                            } else if (path.equals("/native-subscribe")) {
                                 var request = command("subscribe", "native", kind, UUID.randomUUID().toString(), null);
+                                request.addProperty("layer", "high");
                                 request.addProperty("source", "browser"); request.addProperty("publication", browserPublications.get(kind));
                                 if (kind.equals("VIDEO")) {
                                     var peer = video.subscriber(receiveMailbox); nativePeers.add(peer);
@@ -147,17 +178,24 @@ class BrowserMediaInteropTest {
                                 if (!Set.of("publish", "subscribe").contains(operation)) throw new IllegalArgumentException();
                                 String id = UUID.randomUUID().toString();
                                 var request = command(operation, "browser", kind, id, body.get("sdp").getAsString());
+                                if (kind.equals("VIDEO")) {
+                                    request.addProperty("simulcast", operation.equals("publish"));
+                                    request.addProperty("layer", "high");
+                                }
                                 if (operation.equals("subscribe")) {
                                     request.addProperty("source", "native");
                                     request.addProperty("publication", kind.equals("VIDEO") ? nativeVideoId : nativeAudioId);
                                 }
                                 result = media.control(request);
                                 if (operation.equals("publish")) browserPublications.put(kind, id);
+                                if (operation.equals("subscribe") && kind.equals("VIDEO")) videoSender.layers(Set.of("high"));
                             } else throw new IllegalArgumentException();
                         }
                         byte[] bytes = result.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
                         exchange.sendResponseHeaders(200, bytes.length); exchange.getResponseBody().write(bytes);
                     } catch (Exception failure) {
+                        System.out.println("BRIDGE_FAILURE: " + failure);
+                        System.out.println("ENGINE_LOG: " + Files.readString(engineLog));
                         byte[] bytes = "{\"code\":\"INTEROP_FAILED\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
                         exchange.sendResponseHeaders(500, bytes.length); exchange.getResponseBody().write(bytes);
                     }
@@ -167,10 +205,20 @@ class BrowserMediaInteropTest {
             assertTrue(Files.isRegularFile(browserRoot.resolve("index.html")), "Build test/browser/interop_app.dart first");
             System.out.println("MMR_WEB_INTEROP_OPEN=http://localhost:" + bridge.getAddress().getPort());
             System.out.flush();
-            assertTrue(browserFinished.get(180, TimeUnit.SECONDS), "Browser media interop failed");
+            Path edge = Path.of("C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe");
+            browserProcess = new ProcessBuilder(edge.toString(), "--headless=new", "--disable-gpu",
+                    "--autoplay-policy=no-user-gesture-required", "--user-data-dir=" + browserProfile,
+                    "http://localhost:" + bridge.getAddress().getPort() + "/?autorun=true")
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start();
+            assertTrue(browserFinished.get(120, TimeUnit.SECONDS), "Browser media interop failed");
             assertTrue(receiveMailbox.receivedFrames() >= 5, "JavaFX did not decode browser VP8 frames");
             assertTrue(audioFrames.get() > 4800, "JavaFX did not decode browser Opus audio");
         } finally {
+            if (browserProcess != null) {
+                browserProcess.descendants().forEach(ProcessHandle::destroy);
+                browserProcess.destroyForcibly();
+                browserProcess.waitFor(5, TimeUnit.SECONDS);
+            }
             if (bridge != null) bridge.stop(0);
             httpWorkers.shutdownNow(); workers.shutdownNow(); workers.awaitTermination(3, TimeUnit.SECONDS);
             Collections.reverse(nativePeers);

@@ -1,0 +1,576 @@
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/widgets.dart';
+import 'package:minimeeting_web/core/api_client.dart';
+import 'package:minimeeting_web/media/meeting_media.dart';
+import 'package:minimeeting_web/signaling/signaling_client.dart';
+import 'package:minimeeting_web/state/app_controller.dart';
+import 'package:minimeeting_web/ui/meeting_app.dart';
+
+JsonMap person(String id, {bool audio = false}) => {
+  'participantId': id,
+  'displayName': id,
+  'role': id == 'self' ? 'HOST' : 'MEMBER',
+  'mediaState': {'audioPublishing': audio},
+};
+
+JsonMap snapshot(int revision) => {
+  'name': 'Sync test',
+  'joinCode': 'CODE',
+  'roomId': 'r',
+  'revision': revision,
+  'hostParticipantId': 'self',
+  'locked': false,
+  'participants': [person('self'), person('guest')],
+  'collaborationRoom': {
+    'id': 12,
+    'hostId': 1,
+    'participants': [
+      {'userId': 1, 'displayName': 'self', 'role': 'CHU_PHONG'},
+      {'userId': 2, 'displayName': 'guest', 'role': 'THANH_VIEN'},
+    ],
+  },
+};
+
+JsonMap chat(int id) => {
+  'id': id,
+  'displayName': 'guest',
+  'content': 'chat $id',
+};
+
+class _Api extends ApiClient {
+  _Api() : super(Uri.parse('https://meeting.test'));
+  @override
+  Future<JsonMap> request(
+    String path, {
+    JsonMap? body,
+    String? requestId,
+  }) async => {
+    'preview': {'roomId': 'r'},
+  };
+}
+
+class _Media extends MeetingMedia {
+  Set<String> visible = {};
+  String? focus;
+  @override
+  void visibleVideos(Set<String> ids, String? primary) {
+    visible = ids;
+    focus = primary;
+  }
+
+  final received = <JsonMap>[];
+  @override
+  List<MediaFeed> get feeds => [];
+  @override
+  Set<String> get publishing => {};
+  @override
+  String? get notice => null;
+  @override
+  Future<void> reconcile(JsonMap sources) async => received.add(sources);
+  @override
+  Future<void> reset() async {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Signal extends SignalingClient {
+  final pushes = StreamController<JsonMap>.broadcast(sync: true);
+  final calls = <(String, JsonMap)>[];
+  final replies = <String, FutureOr<JsonMap> Function(JsonMap)>{};
+  @override
+  Stream<JsonMap> get events => pushes.stream;
+  @override
+  int serverGeneration = 1;
+  @override
+  Future<void> connect(Uri uri, String token) async {
+    serverGeneration++;
+    connected = true;
+  }
+
+  @override
+  Future<void> dispose() async {
+    await pushes.close();
+    await super.dispose();
+  }
+
+  List<JsonMap> sent(String type) =>
+      calls.where((c) => c.$1 == type).map((c) => c.$2).toList();
+  void push(String type, JsonMap body) =>
+      pushes.add({'type': type, 'roomId': 'r', 'body': body});
+  JsonMap sources(int revision, [String camera = 'cam']) => {
+    'revision': revision,
+    'generation': serverGeneration,
+    'snapshot': true,
+    'sources': {
+      'VIDEO': {'guest': camera},
+    },
+  };
+  @override
+  Future<JsonMap> request(
+    String type,
+    JsonMap body, {
+    String? id,
+    String? inRoom,
+  }) async {
+    calls.add((type, body));
+    if (replies.containsKey(type)) return await replies[type]!(body);
+    return switch (type) {
+      'JOIN_ROOM' || 'RESUME_ROOM' => {
+        'join': {'room': snapshot(1), 'selfParticipantId': 'self'},
+      },
+      'GET_ADMISSION_VIEW' => {
+        'admission': {'version': 1, 'state': <String, dynamic>{}},
+      },
+      'STAGE_WATCH' => {
+        'revision': 1,
+        'primary': 'self',
+        'sharing': false,
+        'order': ['self', 'guest'],
+      },
+      'FILES_WATCH' => {
+        'version': 0,
+        'files': <JsonMap>[],
+        'more': false,
+        'next': 0,
+      },
+      'CHAT_HISTORY' => {'messages': <JsonMap>[]},
+      'INTERACTION_SYNC' => {
+        'hands': <String>[],
+        'wb': {'open': true},
+        'boardRevision': 0,
+        'strokes': <JsonMap>[],
+        'done': true,
+      },
+      'MEDIA_WATCH' => sources(3),
+      'ROOM_CATALOG_WATCH' || 'DOC_GET' => {},
+      _ => throw StateError('Unexpected request: $type'),
+    };
+  }
+}
+
+void main() {
+  late AppController app;
+  late _Signal signal;
+  late _Media media;
+  setUp(() {
+    signal = _Signal()..connected = true;
+    media = _Media();
+    app =
+        AppController(
+            _Api()..token = 'test',
+            signaling: signal,
+            meetingMedia: media,
+          )
+          ..config = {'signalingUrl': 'wss://meeting.test'}
+          ..user = {'id': 1, 'displayName': 'self'};
+  });
+  tearDown(() => app.dispose());
+
+  test(
+    'Stage chooses only the main and visible thumbnail videos for each layout',
+    () async {
+      await app.joinRoom('code', 'pin');
+      app.room!['participants'] = [
+        person('self'),
+        for (var i = 0; i < 8; i++) person('p$i'),
+      ];
+      signal.push('MEETING_STAGE', {
+        'revision': 2,
+        'primary': 'p3',
+        'sharing': false,
+        'order': ['p3', 'p1', 'p7', 'self', 'p0', 'p2', 'p4', 'p5', 'p6'],
+      });
+      await Future<void>.delayed(Duration.zero);
+      app.setMeetingLayout('left');
+      expect(media.focus, 'p3');
+      expect(media.visible, {'p3', 'p1', 'p7', 'self'});
+      app.setMeetingLayout('top');
+      expect(media.visible.length, 6);
+      app.setMeetingLayout('float');
+      expect(media.visible, {'p3', 'p1'});
+      signal.push('MEETING_STAGE', {
+        'revision': 3,
+        'primary': 'p4',
+        'sharing': true,
+        'order': ['p1', 'p7', 'p4', 'self'],
+      });
+      await Future<void>.delayed(Duration.zero);
+      expect(media.focus, isNull);
+      expect(media.visible, {'p1'});
+    },
+  );
+
+  test(
+    'File metadata deltas update locally and a version gap reloads a snapshot',
+    () async {
+      await app.joinRoom('code', 'pin');
+      final requests = signal.sent('FILES_WATCH').length;
+      signal.push('FILES_DELTA', {
+        'baseVersion': 0,
+        'version': 1,
+        'added': [
+          {
+            'id': 9,
+            'transport': 'rtc',
+            'originalName': 'notes.txt',
+            'sizeBytes': 1,
+          },
+        ],
+        'removed': <String>[],
+      });
+      await Future<void>.delayed(Duration.zero);
+      expect(app.directOffers.single['id'], 9);
+      expect(signal.sent('FILES_WATCH').length, requests);
+      signal.push('FILES_DELTA', {
+        'baseVersion': 1,
+        'version': 2,
+        'added': <JsonMap>[],
+        'removed': ['rtc:9'],
+      });
+      await Future<void>.delayed(Duration.zero);
+      expect(app.directOffers, isEmpty);
+      signal.push('FILES_DELTA', {
+        'baseVersion': 9,
+        'version': 10,
+        'added': <JsonMap>[],
+        'removed': <String>[],
+      });
+      await Future<void>.delayed(Duration.zero);
+      expect(signal.sent('FILES_WATCH').length, requests + 1);
+    },
+  );
+
+  test('Admission waits for push without periodic status requests', () async {
+    signal.replies['JOIN_ROOM'] = (_) =>
+        throw const MeetingException('APPROVAL_PENDING');
+    var approved = false;
+    signal.replies['ADMISSION_STATUS'] = (_) {
+      if (!approved) throw const MeetingException('APPROVAL_PENDING');
+      return {
+        'join': {'room': snapshot(1), 'selfParticipantId': 'self'},
+      };
+    };
+    signal.replies['ADMISSION_ACK'] = (_) => {};
+    await app.joinRoom('code', 'pin');
+    await Future<void>.delayed(Duration.zero);
+    expect(app.waiting, isTrue);
+    final requests = signal.sent('ADMISSION_STATUS').length;
+    await Future<void>.delayed(const Duration(milliseconds: 3100));
+    expect(signal.sent('ADMISSION_STATUS').length, requests);
+    approved = true;
+    signal.push('ADMISSION_DECISION', {'decisionId': 'd', 'approved': true});
+    await Future<void>.delayed(Duration.zero);
+    expect(app.waiting, isFalse);
+    expect(app.room, isNotNull);
+    expect(signal.sent('ADMISSION_ACK'), hasLength(1));
+  });
+
+  test('Changes received before the join reply survive installation of the snapshot', () async {
+    final join = Completer<JsonMap>();
+    signal.replies['JOIN_ROOM'] = (_) => join.future;
+    final entering = app.joinRoom('code', 'pin');
+    await Future<void>.delayed(Duration.zero);
+    signal.push('PARTICIPANT_STATE', {
+      'delta': {
+        'revision': 2,
+        'userId': 2,
+        'member': person('guest', audio: true),
+      },
+    });
+    join.complete({
+      'join': {'room': snapshot(1), 'selfParticipantId': 'self'},
+    });
+    await entering;
+    expect(app.room!['revision'], 2);
+    expect(app.participants.last['mediaState']['audioPublishing'], true);
+    expect(signal.sent('GET_ROOM'), isEmpty);
+  });
+
+  test('Roster pushes preserve unaffected rows and only a revision gap requests a snapshot', () async {
+    await app.joinRoom('code', 'pin');
+    final self = app.participants.first;
+    final change = {
+      'delta': {
+        'revision': 2,
+        'userId': 2,
+        'member': person('guest', audio: true),
+      },
+    };
+    signal.push('PARTICIPANT_STATE', change);
+    signal.push('PARTICIPANT_STATE', change);
+    expect(app.participants.first, same(self));
+    expect(app.participants.last['mediaState']['audioPublishing'], true);
+    signal.push('PARTICIPANT_JOINED', {
+      'delta': {'revision': 3, 'userId': 3, 'member': person('third')},
+    });
+    signal.replies['SET_LOCKED'] = (body) {
+      expect(body['sinceRevision'], 3);
+      return {
+        'delta': {'revision': 4, 'locked': true},
+      };
+    };
+    await app.lockRoom();
+    signal.push('PARTICIPANT_LEFT', {
+      'delta': {'revision': 5, 'removed': 'third', 'host': 'self'},
+    });
+    signal.push('ROOM_STATE', {
+      'delta': {'revision': 6, 'host': 'guest'},
+    });
+    expect(app.room!['locked'], true);
+    expect(app.host, false);
+    expect(app.admission, isNull);
+    expect(app.participants.last['role'], 'HOST');
+    expect(app.room!['collaborationRoom']['hostId'], 2);
+    expect(app.room!['collaborationRoom']['people'], 2);
+    expect(signal.sent('GET_ROOM'), isEmpty);
+    expect(signal.sent('GET_ADMISSION_VIEW'), hasLength(1));
+    final full = Completer<JsonMap>();
+    signal.replies['GET_ROOM'] = (_) => full.future;
+    signal.push('ROOM_STATE', {
+      'delta': {'revision': 8, 'locked': false},
+    });
+    signal.push('PARTICIPANT_STATE', {
+      'delta': {'revision': 9, 'member': person('guest')},
+    });
+    full.complete({'room': snapshot(9)});
+    await Future<void>.delayed(Duration.zero);
+    expect(signal.sent('GET_ROOM'), hasLength(1));
+    expect(app.room!['revision'], 9);
+    expect(app.host, true);
+    expect(signal.sent('GET_ADMISSION_VIEW'), hasLength(2));
+  });
+
+  test(
+    'Chat merges live arrivals with pages, send echoes and timeout receipts',
+    () async {
+      final firstPage = Completer<JsonMap>();
+      signal.replies['CHAT_HISTORY'] = (_) => firstPage.future;
+      final joining = app.joinRoom('code', 'pin');
+      await Future<void>.delayed(Duration.zero);
+      signal.push('CHAT_MESSAGE', chat(101));
+      firstPage.complete({
+        'messages': [for (var i = 51; i <= 100; i++) chat(i)],
+      });
+      await joining;
+      expect(app.messages.last['id'], 101);
+      final older = Completer<JsonMap>();
+      signal.replies['CHAT_HISTORY'] = (body) {
+        expect(body['beforeId'], 51);
+        return older.future;
+      };
+      app.loadOlderMessages();
+      app.loadOlderMessages();
+      signal.push('CHAT_MESSAGE', chat(102));
+      signal.replies['CHAT_SEND'] = (_) {
+        signal.push('CHAT_MESSAGE', chat(103));
+        return {'id': 103};
+      };
+      await app.sendChat('from self');
+      signal.replies['CHAT_SEND'] = (_) =>
+          throw const MeetingException('REQUEST_TIMEOUT');
+      signal.replies['CHAT_STATUS'] = (_) => {
+        'messages': [
+          {'id': 104},
+        ],
+      };
+      await app.sendChat('receipt');
+      older.complete({
+        'messages': [chat(50)],
+      });
+      await Future<void>.delayed(Duration.zero);
+      expect(app.messages.map((m) => m['id']), [
+        for (var i = 50; i <= 104; i++) i,
+      ]);
+      expect(app.messages.last['content'], 'receipt');
+      expect(signal.sent('CHAT_HISTORY'), hasLength(2));
+      expect(app.hasOlderMessages, false);
+    },
+  );
+
+  test('Board opens on demand, replays live chunks over a snapshot and merges own edits', () async {
+    await app.joinRoom('code', 'pin');
+    expect(signal.sent('JOIN_ROOM').single['watchBoard'], false);
+    expect(signal.sent('INTERACTION_SYNC').single['includeBoard'], false);
+    signal.push('WB_CHANGED', {'boardRevision': 5});
+    expect(app.strokes, isEmpty);
+    final board = Completer<JsonMap>();
+    signal.replies['INTERACTION_SYNC'] = (_) => board.future;
+    final opening = app.setBoardOpen(true);
+    final chunk = {
+      'id': 'p',
+      'kind': 'PEN',
+      'pts': [.1, .2],
+    };
+    signal.push('WB_STROKE', {...chunk, 'boardRevision': 6});
+    board.complete({
+      'boardRevision': 5,
+      'strokes': [chunk],
+      'done': true,
+    });
+    await opening;
+    signal.push('WB_STROKE', {...chunk, 'boardRevision': 6});
+    expect(app.strokes.single['pts'], [.1, .2, .1, .2]);
+    final ack = Completer<JsonMap>();
+    signal.replies['WB_STROKE'] = (_) => ack.future;
+    final drawing = app.boardAction('WB_STROKE', {
+      'id': 'text',
+      'pts': [0, 0],
+    });
+    signal.push('WB_TEXT_UPDATED', {
+      'boardRevision': 8,
+      'id': 'text',
+      'text': 'updated',
+      'x': .2,
+      'y': .3,
+    });
+    ack.complete({'boardRevision': 7, 'id': 'text', 'kind': 'TEXT'});
+    await drawing;
+    expect(app.strokes.last['pts'], [.2, .3]);
+    signal.push('WB_CLEARED', {'layer': 'screen'});
+    expect(app.strokes, hasLength(2));
+    signal.push('WB_UNDONE', {'boardRevision': 9, 'id': 'text'});
+    expect(app.strokes.single['id'], 'p');
+    signal.push('WB_CLEARED', {'boardRevision': 10});
+    expect(app.strokes, isEmpty);
+    expect(signal.sent('INTERACTION_SYNC'), hasLength(2));
+    await app.setBoardOpen(false);
+    signal.push('WB_CHANGED', {'boardRevision': 11});
+    expect(signal.sent('INTERACTION_SYNC').last['includeBoard'], false);
+    signal.replies['INTERACTION_SYNC'] = (_) => {
+      'boardRevision': 11,
+      'done': true,
+      'strokes': [chunk],
+    };
+    await app.setBoardOpen(true);
+    expect(app.strokes.single['id'], 'p');
+    expect(signal.sent('INTERACTION_SYNC'), hasLength(4));
+  });
+
+  test('Board discards pages from different revisions and ignores a response after closing', () async {
+    await app.joinRoom('code', 'pin');
+    var page = 0;
+    signal.replies['INTERACTION_SYNC'] = (request) {
+      page++;
+      return {
+        'boardRevision': page == 1 ? 1 : 2,
+        'done': page != 1,
+        'next': 1,
+        'strokes': [
+          {'id': 'page-$page'},
+        ],
+      };
+    };
+    await app.setBoardOpen(true);
+    expect(page, 3);
+    expect(app.strokes.single['id'], 'page-3');
+    final late = Completer<JsonMap>();
+    signal.replies['INTERACTION_SYNC'] = (request) =>
+        request['includeBoard'] == false ? <String, dynamic>{} : late.future;
+    signal.push('WB_CHANGED', {'boardRevision': 4});
+    await app.setBoardOpen(false);
+    late.complete({
+      'boardRevision': 4,
+      'done': true,
+      'strokes': [
+        {'id': 'late'},
+      ],
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(app.strokes, isEmpty);
+  });
+
+  testWidgets(
+    'Compact rails center real participants and layout selector stays in footer',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1200, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await app.joinRoom('code', 'pin');
+      await tester.pumpWidget(MeetingApp(controller: app));
+      for (final layout in ['left', 'right', 'top', 'float']) {
+        app.setMeetingLayout(layout);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        final selector = find.byKey(const ValueKey('meeting-layout'));
+        expect(tester.getCenter(selector).dy, greaterThan(600));
+        final thumbnail = find.byKey(const ValueKey('thumbnail-guest'));
+        if (layout == 'float') {
+          expect(media.focus, 'self');
+          expect(media.visible, {'self', 'guest'});
+          continue;
+        }
+        expect(tester.getSize(thumbnail), const Size(160, 100));
+        final strip = find.byKey(
+          ValueKey(
+            layout == 'top' ? 'meeting-top-strip' : 'meeting-side-strip',
+          ),
+        );
+        final center = tester.getCenter(strip);
+        if (layout == 'top') {
+          expect(tester.getCenter(thumbnail).dx, closeTo(center.dx, .1));
+        } else {
+          expect(tester.getCenter(thumbnail).dy, closeTo(center.dy, .1));
+        }
+      }
+      expect(find.text('Chú thích'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'Scrolling to the oldest visible chat requests the preceding page',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      signal.replies['CHAT_HISTORY'] = (body) => {
+        'messages': body['beforeId'] == null
+            ? [for (var i = 51; i <= 100; i++) chat(i)]
+            : [chat(50)],
+      };
+      await app.joinRoom('code', 'pin');
+      await tester.pumpWidget(MeetingApp(controller: app));
+      await tester.tap(find.byTooltip('Trong cuộc họp'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Chat'));
+      await tester.pumpAndSettle();
+      expect(find.text('chat 100'), findsOneWidget);
+      expect(signal.sent('CHAT_HISTORY'), hasLength(1));
+      final list = find.byType(ListView);
+      await tester.drag(list, const Offset(0, 6000));
+      await tester.pumpAndSettle();
+      expect(signal.sent('CHAT_HISTORY').last['beforeId'], 51);
+      expect(app.messages.first['id'], 50);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'Media retries a failed watch, idles on success and registers again on reconnect',
+    (tester) async {
+      signal.replies['MEDIA_WATCH'] = (_) =>
+          throw const MeetingException('SERVER_BUSY');
+      await app.joinRoom('code', 'pin');
+      signal.replies.remove('MEDIA_WATCH');
+      await tester.pump(const Duration(seconds: 1));
+      expect(signal.sent('MEDIA_WATCH'), hasLength(2));
+      signal.push('MEDIA_SOURCES', signal.sources(10, 'new'));
+      signal.push('MEDIA_SOURCES', signal.sources(9, 'old'));
+      signal.push('MEDIA_SOURCES', {...signal.sources(11), 'generation': 0});
+      await tester.pump(const Duration(seconds: 40));
+      expect(signal.sent('MEDIA_WATCH'), hasLength(2));
+      expect(media.received.map((s) => s['VIDEO']['guest']), ['cam', 'new']);
+      signal.connected = false;
+      signal.onDisconnected!();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(signal.sent('RESUME_ROOM'), hasLength(1));
+      expect(signal.sent('MEDIA_WATCH'), hasLength(3));
+      expect(media.received.last['VIDEO']['guest'], 'cam');
+      await tester.pump(const Duration(seconds: 40));
+      expect(signal.sent('MEDIA_WATCH'), hasLength(3));
+    },
+  );
+}

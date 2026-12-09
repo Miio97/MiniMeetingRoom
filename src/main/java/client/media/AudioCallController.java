@@ -211,6 +211,7 @@ public final class AudioCallController implements AutoCloseable {
         this.headless = headless;
         this.consent = consent;
         worker.setRemoveOnCancelPolicy(true);
+        worker.scheduleWithFixedDelay(this::reportSpeech, 200, 200, TimeUnit.MILLISECONDS);
         worker.scheduleWithFixedDelay(
                 () -> {
                     if (!entered || closed.get()) return;
@@ -228,6 +229,38 @@ public final class AudioCallController implements AutoCloseable {
                 1,
                 1,
                 TimeUnit.SECONDS);
+    }
+
+    private final AtomicBoolean speechSample = new AtomicBoolean();
+    private boolean wasSpeaking;
+    private long speechSent;
+    private void reportSpeech() {
+        var peer = publisher;
+        if (closed.get() || !controlConnected || !entered || room.get() == null) return;
+        if (peer == null) {
+            if (wasSpeaking) sendSpeech(0);
+            return;
+        }
+        if (!speechSample.compareAndSet(false, true)) return;
+        peer.statsAsync().whenComplete((report, failure) -> {
+            try {
+                if (report == null || publisher != peer || closed.get()) return;
+                double level = report.getStats().values().stream()
+                        .map(stat -> stat.getAttributes().get("audioLevel"))
+                        .filter(Number.class::isInstance).map(Number.class::cast)
+                        .mapToDouble(Number::doubleValue).filter(Double::isFinite).max().orElse(0);
+                boolean speaking = level >= .025;
+                if (speaking != wasSpeaking || speaking && System.nanoTime() - speechSent >= TimeUnit.MILLISECONDS.toNanos(500))
+                    sendSpeech(speaking ? Math.min(1, level) : 0);
+            } finally { speechSample.set(false); }
+        });
+    }
+    private synchronized void sendSpeech(double level) {
+        wasSpeaking = level >= .025;
+        speechSent = System.nanoTime();
+        var body = new JsonObject();
+        body.addProperty("level", level);
+        signaling.request("SPEECH_STATE", body, UUID.randomUUID().toString()).exceptionally(failure -> null);
     }
 
     public ReadOnlyBooleanProperty requestedProperty() {

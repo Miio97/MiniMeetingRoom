@@ -13,6 +13,8 @@ try {
             & flutter build web --release --no-web-resources-cdn
             if ($LASTEXITCODE -ne 0) { throw 'Flutter Web build failed.' }
         } finally { Pop-Location }
+    } elseif (-not (Test-Path -LiteralPath (Join-Path $projectRoot 'web_client/build/web/index.html') -PathType Leaf)) {
+        throw 'Flutter Web build is missing. Run this command without -SkipWebBuild first.'
     }
     if (-not $env:MMR_WEB_KEYSTORE) {
         & (Join-Path $PSScriptRoot 'init-web-tls.ps1')

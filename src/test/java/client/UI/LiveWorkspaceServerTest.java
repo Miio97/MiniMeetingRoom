@@ -84,7 +84,6 @@ class LiveWorkspaceServerTest {
         assertNotEquals(sessions.get(0).userId(),sessions.get(1).userId(),"Two distinct existing accounts required");
         var managers = new SceneManager[2]; var windows = new Stage[2];
         var boards = new WhiteboardPane[2]; var images = new BoardImages[2];
-        var overlays = new ScreenAnnotationOverlay[2];
         var previousClipboard = new HashMap<DataFormat,Object>();
         try {
             fx(() -> {
@@ -126,8 +125,8 @@ class LiveWorkspaceServerTest {
                 boards[0].fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED,"","",KeyCode.V,false,true,false,false));
                 return null;
             });
-            await(() -> receiver.interaction().strokes("board").stream().anyMatch(s -> "IMAGE".equals(s.kind)),"Image paste did not reach the second client");
-            String fileId=receiver.interaction().strokes("board").stream().filter(s -> "IMAGE".equals(s.kind)).findFirst().orElseThrow().text;
+            await(() -> receiver.interaction().strokes().stream().anyMatch(s -> "IMAGE".equals(s.kind)),"Image paste did not reach the second client");
+            String fileId=receiver.interaction().strokes().stream().filter(s -> "IMAGE".equals(s.kind)).findFirst().orElseThrow().text;
             var downloaded=new Image[1]; var downloadError=new String[1];
             await(() -> { downloaded[0]=images[1].get(fileId,() -> {},message -> downloadError[0]=message); return downloaded[0]!=null; },"Receiver could not download the pasted image");
             assertNull(downloadError[0]);
@@ -139,9 +138,9 @@ class LiveWorkspaceServerTest {
             System.out.println("LIVE_CHECK: clipboard image uploaded, accepted by server, downloaded and decoded by receiver");
 
             fx(() -> {tool(boards[0],"Bút").fire();stroke(canvas(boards[0]),650,250,800,250);return null;});
-            await(() -> receiver.interaction().strokes("board").stream().anyMatch(s -> "PEN".equals(s.kind) && !s.eraser),"Board pen did not synchronize");
+            await(() -> receiver.interaction().strokes().stream().anyMatch(s -> "PEN".equals(s.kind) && !s.eraser),"Board pen did not synchronize");
             fx(() -> {tool(boards[0],"Tẩy").fire();stroke(canvas(boards[0]),725,230,725,270);return null;});
-            await(() -> receiver.interaction().strokes("board").stream().anyMatch(s -> s.eraser),"Board eraser did not synchronize");
+            await(() -> receiver.interaction().strokes().stream().anyMatch(s -> s.eraser),"Board eraser did not synchronize");
             assertTrue(snapshot(sender).getAsJsonArray("strokes").asList().stream().anyMatch(s -> s.getAsJsonObject().get("eraser").getAsBoolean()));
             fx(() -> {
                 for(int i=0;i<2;i++) {
@@ -154,35 +153,6 @@ class LiveWorkspaceServerTest {
             });
             System.out.println("LIVE_CHECK: whiteboard pen and eraser synchronized and stored on server");
 
-            fx(() -> {
-                for(int i=0;i<2;i++) {
-                    overlays[i]=new ScreenAnnotationOverlay(managers[i].sfuSession(),null,true);
-                    overlays[i].detachControls(); overlays[i].drawing(true);
-                    var root=new BorderPane(overlays[i]); root.setTop(overlays[i].drawingTools(() -> {}));
-                    windows[i].getScene().setRoot(root); root.applyCss();root.layout();
-                }
-                stroke(canvas(overlays[0]),120,120,180,160);return null;
-            });
-            await(() -> receiver.interaction().strokes("screen").size()==1 && receiver.interaction().strokes("screen").getFirst().points.size()>=2,"First screen stroke did not synchronize");
-            fx(() -> {stroke(canvas(overlays[0]),350,250,420,300);return null;});
-            await(() -> receiver.interaction().strokes("screen").size()==2 && receiver.interaction().strokes("screen").getLast().points.size()>=2,"Second screen stroke did not synchronize");
-            String erasedId=sender.interaction().strokes("screen").getFirst().id;
-            String retainedId=sender.interaction().strokes("screen").getLast().id;
-            fx(() -> {
-                ((ToggleButton)windows[0].getScene().lookup("#share-tool-eraser")).fire();
-                stroke(canvas(overlays[0]),150,140,150,140); return null;
-            });
-            await(() -> sender.interaction().strokes("screen").size()==1 && receiver.interaction().strokes("screen").size()==1,"Screen eraser did not complete on both clients");
-            assertEquals(retainedId,receiver.interaction().strokes("screen").getFirst().id);
-            assertFalse(receiver.interaction().strokes("screen").stream().anyMatch(s -> erasedId.equals(s.id)));
-            var stored=snapshot(sender).getAsJsonArray("screenStrokes");
-            assertEquals(1,stored.size());assertEquals(retainedId,stored.get(0).getAsJsonObject().get("id").getAsString());
-            fx(() -> {
-                assertEquals("",overlays[0].errorProperty().get()); assertEquals("",overlays[1].errorProperty().get());
-                for(int i=0;i<2;i++) support.FxTestSupport.snapshot(windows[i].getScene().getRoot(),"target/live-screen-erased-client"+(i+1)+".png");
-                return null;
-            });
-            System.out.println("LIVE_CHECK: WB_ERASE succeeded; targeted screen stroke removed on both clients and server; other stroke retained");
         } finally {
             for(int i=1;i>=0;i--) if(managers[i]!=null) {
                 var manager=managers[i];
@@ -190,7 +160,7 @@ class LiveWorkspaceServerTest {
             }
             fx(() -> {
                 for(int i=0;i<2;i++) {
-                    if(overlays[i]!=null) overlays[i].close(); if(boards[i]!=null) boards[i].close();
+                    if(boards[i]!=null) boards[i].close();
                     if(images[i]!=null) images[i].close(); if(managers[i]!=null) managers[i].shutdown();
                     if(windows[i]!=null) windows[i].close();
                 }

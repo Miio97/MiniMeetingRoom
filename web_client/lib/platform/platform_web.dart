@@ -1,18 +1,22 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:web/web.dart' as web;
 
 import '../core/api_client.dart';
 import '../media/meeting_media.dart';
 import '../signaling/signaling_client.dart';
 
+part 'browser_files.dart';
+
 MeetingMedia createMedia(SignalingClient signal, ApiClient api) =>
     BrowserMedia(signal, api);
-Widget mediaView(MediaFeed feed) =>
-    BrowserVideo(key: ValueKey(feed.id), feed: feed);
+Widget mediaView(MediaFeed feed, {Key? key}) =>
+    BrowserVideo(key: key ?? ObjectKey(feed.stream), feed: feed);
 
 String? readPreference(String key) {
   try {
@@ -96,8 +100,12 @@ class _BrowserPreview extends MediaPreview {
 class PickedFile {
   final String name;
   final String mimeType;
-  final Uint8List bytes;
-  PickedFile(this.name, this.mimeType, this.bytes);
+  final web.Blob blob;
+  PickedFile(this.name, this.mimeType, this.blob);
+  int get size => blob.size;
+  Future<Uint8List> read(int at, int length) async =>
+      (await blob.slice(at, at + length).arrayBuffer().toDart).toDart
+          .asUint8List();
 }
 
 Future<PickedFile?> pickFile(int maximum) async {
@@ -125,12 +133,11 @@ Future<PickedFile?> pickFile(int maximum) async {
               'Web hỗ trợ tệp tối đa 64 MiB.',
             );
           }
-          final bytes = (await file.arrayBuffer().toDart).toDart.asUint8List();
           result.complete(
             PickedFile(
               file.name,
               file.type.isEmpty ? 'application/octet-stream' : file.type,
-              bytes,
+              file,
             ),
           );
         } catch (error, stack) {
@@ -189,6 +196,9 @@ class _Peer {
   final String participant;
   final String kind;
   web.MediaStream? stream;
+  bool simulcast = false;
+  String layer = 'low';
+  JSFunction? monitor;
   _Peer(
     this.connection,
     this.transport,
@@ -198,6 +208,8 @@ class _Peer {
     this.stream,
   ]);
   void close() {
+    monitor?.callAsFunction();
+    monitor = null;
     connection.close();
     for (final track
         in stream?.getTracks().toDart ?? <web.MediaStreamTrack>[]) {
@@ -268,7 +280,46 @@ class BrowserMedia extends MeetingMedia {
     }
   }
 
+  Set<String>? _visible;
+  String? _focus;
+  @override
+  void visibleVideos(Set<String> visible, String? focus) {
+    if (_focus == focus && setEquals(_visible ?? {}, visible)) return;
+    _visible = Set.of(visible);
+    _focus = focus;
+    if (_desiredSources != null) unawaited(_reconcile(_desiredSources!));
+  }
+
+  JsonMap _layerPolicy = {};
+  @override
+  void sourcePolicy(JsonMap body) {
+    _layerPolicy = body;
+    final demands = body['demands'] as JsonMap? ?? {};
+    for (final kind in ['VIDEO', 'SCREEN']) {
+      final peer = _publishers[kind];
+      if (peer?.simulcast == true && demands[kind] is List) {
+        unawaited(
+          _setDemand(
+            peer!.connection,
+            (demands[kind] as List)
+                .cast<String>()
+                .map((s) => s.toJS)
+                .toList()
+                .toJS,
+          ).toDart.catchError((Object _) => null),
+        );
+      }
+    }
+  }
+
   JsonMap? _latest;
+  JSFunction? _stopAutoVideo;
+  JsonMap? _network;
+  @override
+  JsonMap? get network => _network;
+  JsonMap? _desiredSources;
+  Timer? _subscriptionRetry;
+  int _retryAttempt = 0;
   bool _reconciling = false;
   int _epoch = 0;
   String? _notice;
@@ -288,7 +339,12 @@ class BrowserMedia extends MeetingMedia {
   @override
   void dispose() {
     _disposed = true;
+    _stopAutoVideo?.callAsFunction();
+    _stopAutoVideo = null;
     _epoch++;
+    _visible = null;
+    _focus = null;
+    _subscriptionRetry?.cancel();
     for (final peer in [..._publishers.values, ..._subscribers.values]) {
       peer.close();
     }
@@ -320,15 +376,19 @@ class BrowserMedia extends MeetingMedia {
       final epoch = _epoch;
       web.MediaStream? stream;
       web.RTCPeerConnection? peer;
-      bool attempted = false;
+      bool attempted = false, simulcast = false;
       try {
         // Capture immediately after the click, preserving getDisplayMedia user activation.
         stream = kind == 'SCREEN'
             ? await web.window.navigator.mediaDevices
                   .getDisplayMedia(
                     web.DisplayMediaStreamOptions(
-                      video: true.toJS,
-                      audio: false.toJS,
+                      video: {
+                        'width': {'ideal': 1920, 'max': 1920},
+                        'height': {'ideal': 1080, 'max': 1080},
+                        'frameRate': {'ideal': 24, 'max': 24},
+                      }.jsify()!,
+                      audio: true.toJS,
                     ),
                   )
                   .toDart
@@ -347,8 +407,8 @@ class BrowserMedia extends MeetingMedia {
                           ? {
                               if (deviceId('VIDEO').isNotEmpty)
                                 'deviceId': {'exact': deviceId('VIDEO')},
-                              'width': {'ideal': 640},
-                              'height': {'ideal': 360},
+                              'width': {'ideal': 1280},
+                              'height': {'ideal': 720},
                               'frameRate': {'ideal': 24, 'max': 30},
                             }.jsify()!
                           : false.toJS,
@@ -357,8 +417,14 @@ class BrowserMedia extends MeetingMedia {
                   .toDart;
         if (epoch != _epoch) throw const MeetingException('MEDIA_CLOSED');
         peer = await _createPeer();
-        for (final track in stream.getTracks().toDart) {
-          peer.addTrack(track, stream);
+        for (final track
+            in (kind == 'SCREEN' ? stream.getVideoTracks() : stream.getTracks())
+                .toDart) {
+          if (kind == 'AUDIO') {
+            peer.addTrack(track, stream);
+          } else {
+            simulcast = _addVideo(peer, track, stream, kind == 'SCREEN');
+          }
         }
         final id = newId();
         final sdp = await gatherOffer(peer);
@@ -366,6 +432,7 @@ class BrowserMedia extends MeetingMedia {
         attempted = true;
         final answer = await signal.request('${kind}_PUBLISH', {
           'sdp': sdp,
+          if (simulcast) 'simulcast': true,
         }, id: id);
         if (epoch != _epoch) throw const MeetingException('MEDIA_CLOSED');
         await peer
@@ -377,7 +444,42 @@ class BrowserMedia extends MeetingMedia {
             )
             .toDart;
         final owned = _Peer(peer, id, id, 'self', kind, stream);
+        owned.simulcast = simulcast;
         _publishers[kind] = owned;
+        sourcePolicy(_layerPolicy);
+        if (kind == 'AUDIO') {
+          owned.monitor = _speech(
+            peer,
+            ((JSNumber level) => signal
+                    .request('SPEECH_STATE', {'level': level.toDartDouble})
+                    .then((_) => null)
+                    .toJS)
+                .toJS,
+          );
+        }
+        if (kind == 'SCREEN') {
+          owned.monitor = _autoVideo(peer, ((JSString _) {}).toJS, true);
+        }
+        if (kind == 'VIDEO') {
+          _stopAutoVideo = _autoVideo(
+            peer,
+            ((JSString stats) {
+              if (epoch == _epoch) {
+                _network = jsonDecode(stats.toDart) as JsonMap;
+                notifyListeners();
+              }
+            }).toJS,
+            false,
+          );
+        }
+        _notice = null;
+        if (kind == 'SCREEN' && stream.getAudioTracks().toDart.isNotEmpty) {
+          try {
+            await _shareAudio(stream, owned, epoch);
+          } catch (_) {
+            _notice = 'Đang chia sẻ hình. Chưa kết nối được âm thanh màn hình.';
+          }
+        }
         peer.onconnectionstatechange = ((web.Event _) {
           if (owned.connection.connectionState == 'failed' &&
               _publishers[kind] == owned) {
@@ -386,13 +488,14 @@ class BrowserMedia extends MeetingMedia {
             unawaited(stop(kind).catchError((Object _) {}));
           }
         }).toJS;
-        if (kind != 'AUDIO') {
+        if (kind != 'AUDIO' && kind != 'SCREEN_AUDIO') {
           _feeds['local-$kind'] = MediaFeed(
             'local-$kind',
             'self',
             kind,
             stream,
             local: true,
+            aspectRatio: kind == 'SCREEN' ? ValueNotifier(16 / 9) : null,
           );
         }
         for (final track in stream.getTracks().toDart) {
@@ -402,7 +505,6 @@ class BrowserMedia extends MeetingMedia {
             }
           }).toJS;
         }
-        _notice = null;
         notifyListeners();
       } catch (error) {
         peer?.close();
@@ -419,6 +521,38 @@ class BrowserMedia extends MeetingMedia {
       }
     } finally {
       _toggling.remove(kind);
+    }
+  }
+
+  Future<void> _shareAudio(
+    web.MediaStream stream,
+    _Peer screen,
+    int epoch,
+  ) async {
+    final peer = await _createPeer(), id = newId();
+    try {
+      for (final track in stream.getAudioTracks().toDart) {
+        peer.addTrack(track, stream);
+      }
+      final sdp = await gatherOffer(peer);
+      if (epoch != _epoch) throw const MeetingException('MEDIA_CLOSED');
+      final answer = await signal.request('SCREEN_AUDIO_PUBLISH', {
+        'sdp': sdp,
+        'publication': screen.publication,
+      }, id: id);
+      await peer
+          .setRemoteDescription(
+            web.RTCSessionDescriptionInit(
+              type: 'answer',
+              sdp: answer['sdp'] as String,
+            ),
+          )
+          .toDart;
+      if (epoch != _epoch) throw const MeetingException('MEDIA_CLOSED');
+      _publishers['SCREEN_AUDIO'] = _Peer(peer, id, id, 'self', 'SCREEN_AUDIO');
+    } catch (_) {
+      peer.close();
+      rethrow;
     }
   }
 
@@ -439,6 +573,14 @@ class BrowserMedia extends MeetingMedia {
 
   @override
   Future<void> stop(String kind, {bool notifyServer = true}) async {
+    if (kind == 'VIDEO') {
+      _stopAutoVideo?.callAsFunction();
+      _stopAutoVideo = null;
+      _network = null;
+    }
+    if (kind == 'SCREEN') {
+      await stop('SCREEN_AUDIO', notifyServer: notifyServer);
+    }
     _publishers.remove(kind)?.close();
     _feeds.remove('local-$kind');
     notifyListeners();
@@ -449,6 +591,28 @@ class BrowserMedia extends MeetingMedia {
 
   @override
   Future<void> reconcile(JsonMap sources) async {
+    _desiredSources = sources;
+    _subscriptionRetry?.cancel();
+    _retryAttempt = 0;
+    await _reconcile(sources);
+  }
+
+  void _retrySubscriptions(int epoch) {
+    if (epoch != _epoch ||
+        !signal.connected ||
+        _subscriptionRetry?.isActive == true) {
+      return;
+    }
+    final seconds = 1 << _retryAttempt.clamp(0, 5);
+    _retryAttempt++;
+    _subscriptionRetry = Timer(Duration(seconds: seconds), () {
+      if (epoch == _epoch && signal.connected && _desiredSources != null) {
+        unawaited(_reconcile(_desiredSources!));
+      }
+    });
+  }
+
+  Future<void> _reconcile(JsonMap sources) async {
     _latest = sources;
     if (_reconciling) return;
     _reconciling = true;
@@ -459,9 +623,16 @@ class BrowserMedia extends MeetingMedia {
         _latest = null;
         final wanted =
             <String, ({String participant, String publication, String kind})>{};
-        for (final kind in ['AUDIO', 'SCREEN', 'VIDEO']) {
+        for (final kind in ['AUDIO', 'SCREEN_AUDIO', 'SCREEN', 'VIDEO']) {
           final entries = (latest[kind] as JsonMap? ?? {}).entries;
-          for (final entry in (kind == 'VIDEO' ? entries.take(6) : entries)) {
+          for (final entry
+              in (kind == 'VIDEO'
+                  ? entries
+                        .where(
+                          (e) => _visible == null || _visible!.contains(e.key),
+                        )
+                        .take(6)
+                  : entries)) {
             wanted['$kind-${entry.key}'] = (
               participant: entry.key,
               publication: entry.value as String,
@@ -471,6 +642,37 @@ class BrowserMedia extends MeetingMedia {
         }
         for (final key in _subscribers.keys.toList()) {
           if (_subscribers[key]!.publication == wanted[key]?.publication) {
+            final peer = _subscribers[key]!;
+            final high = peer.kind == 'SCREEN' || peer.participant == _focus;
+            final layer = high ? 'high' : 'low';
+            if (!['AUDIO', 'SCREEN_AUDIO'].contains(peer.kind) &&
+                peer.layer != layer) {
+              peer.monitor?.callAsFunction();
+              peer.monitor = null;
+              try {
+                await signal.request('${peer.kind}_LAYER', {
+                  'transport': peer.transport,
+                  'layer': layer,
+                });
+              } catch (_) {
+                _retrySubscriptions(epoch);
+                continue;
+              }
+              if (epoch != _epoch) break;
+              peer.layer = layer;
+              peer.monitor = _receiveQuality(
+                peer.connection,
+                high,
+                ((JSString selected) => signal
+                        .request('${peer.kind}_LAYER', {
+                          'transport': peer.transport,
+                          'layer': selected.toDart,
+                        })
+                        .then((_) => null)
+                        .toJS)
+                    .toJS,
+              );
+            }
             continue;
           }
           final old = _subscribers.remove(key)!;
@@ -485,6 +687,9 @@ class BrowserMedia extends MeetingMedia {
         for (final entry in wanted.entries) {
           if (_subscribers.containsKey(entry.key) || epoch != _epoch) continue;
           final target = entry.value;
+          final layer = target.kind == 'VIDEO' && target.participant != _focus
+              ? 'low'
+              : 'high';
           web.RTCPeerConnection? peer;
           final id = newId();
           try {
@@ -494,7 +699,10 @@ class BrowserMedia extends MeetingMedia {
               break;
             }
             peer.addTransceiver(
-              (target.kind == 'AUDIO' ? 'audio' : 'video').toJS,
+              (['AUDIO', 'SCREEN_AUDIO'].contains(target.kind)
+                      ? 'audio'
+                      : 'video')
+                  .toJS,
               web.RTCRtpTransceiverInit(direction: 'recvonly'),
             );
             final owned = _Peer(
@@ -511,6 +719,7 @@ class BrowserMedia extends MeetingMedia {
                 _feeds.remove(entry.key);
                 owned.close();
                 _notice = 'Một luồng nhận bị gián đoạn. Đang thử kết nối lại.';
+                _retrySubscriptions(epoch);
                 notifyListeners();
                 if (signal.connected) {
                   unawaited(
@@ -535,6 +744,9 @@ class BrowserMedia extends MeetingMedia {
                 target.participant,
                 target.kind,
                 stream,
+                aspectRatio: target.kind == 'SCREEN'
+                    ? ValueNotifier(16 / 9)
+                    : null,
               );
               notifyListeners();
             }).toJS;
@@ -546,6 +758,7 @@ class BrowserMedia extends MeetingMedia {
             final answer = await signal.request('${target.kind}_SUBSCRIBE', {
               'source': target.participant,
               'publication': target.publication,
+              'layer': layer,
               'sdp': sdp,
             }, id: id);
             if (epoch != _epoch) {
@@ -560,9 +773,29 @@ class BrowserMedia extends MeetingMedia {
                   ),
                 )
                 .toDart;
+            if (epoch != _epoch) {
+              owned.close();
+              break;
+            }
+            owned.layer = layer;
+            if (target.kind != 'AUDIO' && target.kind != 'SCREEN_AUDIO') {
+              owned.monitor = _receiveQuality(
+                peer,
+                layer == 'high',
+                ((JSString selected) => signal
+                        .request('${target.kind}_LAYER', {
+                          'transport': id,
+                          'layer': selected.toDart,
+                        })
+                        .then((_) => null)
+                        .toJS)
+                    .toJS,
+              );
+            }
             _subscribers[entry.key] = owned;
-          } catch (_) {
+          } catch (failure) {
             peer?.close();
+            if (epoch != _epoch) break;
             _feeds.remove(entry.key);
             if (epoch == _epoch && signal.connected) {
               try {
@@ -571,19 +804,41 @@ class BrowserMedia extends MeetingMedia {
                 });
               } catch (_) {}
             }
+            if (failure is! MeetingException ||
+                const {
+                  'MEDIA_BUSY',
+                  'ICE_TIMEOUT',
+                  'REQUEST_TIMEOUT',
+                  'SERVER_BUSY',
+                  'SERVER_ERROR',
+                  'ENGINE_CHANGED',
+                  'SOURCE_UNAVAILABLE',
+                  'MEDIA_CONTROL_FAILED',
+                }.contains(failure.code)) {
+              _retrySubscriptions(epoch);
+            }
             _notice = 'Một luồng media chưa kết nối được. Đang chờ cập nhật để thử lại.';
           }
         }
         notifyListeners();
       }
     } finally {
-      _reconciling = false;
+      if (epoch == _epoch) _reconciling = false;
     }
   }
 
   @override
   Future<void> reset() async {
+    _stopAutoVideo?.callAsFunction();
+    _stopAutoVideo = null;
+    _network = null;
+    _layerPolicy = {};
+    _visible = null;
+    _focus = null;
     _epoch++;
+    _subscriptionRetry?.cancel();
+    _desiredSources = null;
+    _reconciling = false;
     _latest = null;
     for (final peer in [..._publishers.values, ..._subscribers.values]) {
       peer.close();
@@ -617,29 +872,41 @@ class BrowserVideo extends StatefulWidget {
 class _BrowserVideoState extends State<BrowserVideo> {
   web.HTMLVideoElement? element;
   @override
+  void didUpdateWidget(covariant BrowserVideo oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (element != null && oldWidget.feed != widget.feed) _bind(element!);
+  }
+
+  void _bind(web.HTMLVideoElement video) {
+    video.autoplay = true;
+    video.muted = widget.feed.local;
+    video.setAttribute('playsinline', '');
+    video.setAttribute('data-meeting-media', widget.feed.id);
+    video.style.width = '100%';
+    video.style.height = '100%';
+    video.style.objectFit = widget.feed.kind == 'SCREEN' ? 'contain' : 'cover';
+    video.style.pointerEvents = 'none';
+    video.onresize = ((web.Event _) {
+      if (video.videoHeight > 0) {
+        widget.feed.aspectRatio?.value = video.videoWidth / video.videoHeight;
+      }
+    }).toJS;
+    video.srcObject = widget.feed.stream as web.MediaStream;
+    if (!widget.feed.local && BrowserVideo.outputId.isNotEmpty) {
+      video
+          .setSinkId(BrowserVideo.outputId)
+          .toDart
+          .catchError((Object _) => null);
+    }
+    video.play().toDart.catchError((Object _) => null);
+  }
+
+  @override
   Widget build(BuildContext context) => HtmlElementView.fromTagName(
     tagName: 'video',
     onElementCreated: (Object value) {
-      final video = value as web.HTMLVideoElement;
-      element = video;
-      video.autoplay = true;
-      video.muted = widget.feed.local;
-      video.setAttribute('playsinline', '');
-      video.setAttribute('data-meeting-media', widget.feed.id);
-      video.style.width = '100%';
-      video.style.height = '100%';
-      video.style.objectFit = widget.feed.kind == 'SCREEN'
-          ? 'contain'
-          : 'cover';
-      video.style.pointerEvents = 'none';
-      video.srcObject = widget.feed.stream as web.MediaStream;
-      if (!widget.feed.local && BrowserVideo.outputId.isNotEmpty) {
-        video
-            .setSinkId(BrowserVideo.outputId)
-            .toDart
-            .catchError((Object _) => null);
-      }
-      video.play().toDart.catchError((Object _) => null);
+      element = value as web.HTMLVideoElement;
+      _bind(element!);
     },
   );
   @override

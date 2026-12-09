@@ -22,6 +22,29 @@ Phòng họp dùng thẻ thành viên, nhãn trạng thái và thanh công cụ 
 Các phông Instrument Sans, Wix Madefor Display và Source Code Pro được đóng gói
 trong `assets/fonts`, kèm giấy phép OFL.
 
+Nâng cấp web hỗ trợ chia sẻ tệp trực tiếp desktop ↔ web qua WebRTC DataChannel.
+Chọn **Chia sẻ trực tiếp** để người nhận tải từ máy đang chia sẻ, hoặc chủ động
+chọn **Lưu lên server** khi dịch vụ tệp được bật. P2P lọc STUN và từ chối TURN.
+Desktop có thể cấu hình STUN bằng JVM property `meeting.files.stun`; web dùng
+các URL STUN trong cấu hình `web.ice.servers`. Khi NAT chặn kết nối trực tiếp,
+ứng dụng báo lỗi để người gửi chọn cách chia sẻ phù hợp.
+
+Tệp web giới hạn 64 MiB. Upload đọc từng phần từ Blob. Download ghi từng khối
+vào OPFS trong worker và kiểm tra SHA-256 trước khi lưu. Khi gián đoạn, mở lại
+cùng tài khoản, vào cùng phòng và tải đúng tệp để tiếp tục. Tệp tải dở phụ thuộc
+dung lượng và quyền lưu trữ của trình duyệt. Người gửi P2P phải giữ ứng dụng mở.
+
+Sảnh và lịch hẹn được cache trong IndexedDB theo server và tài khoản.
+Cache sảnh có thời hạn 5 phút, lịch hẹn 1 phút. Camera AUTO theo dõi bitrate,
+RTT và mất gói để điều chỉnh bitrate/FPS. Chia sẻ màn hình yêu cầu audio track
+từ trình duyệt. Nguồn chia sẻ hiển thị trực tiếp trong ô chính.
+
+Kiểm thử bổ sung có thể chạy từ thư mục gốc bằng Maven với
+`-Dtest=client.filetransfer.BrowserDirectFilesTest -Dmmr.files.browser=true`.
+Bài kiểm thử dùng Edge headless và WebRTC native để truyền tệp hai chiều,
+kiểm tra SHA-256 và phần tải tiếp. Trong `web_client`, chạy
+`node test/browser/adaptive_check.cjs` để kiểm tra AUTO.
+
 Trong cuộc họp có lưới thành viên kể cả khi tắt camera, chia sẻ màn hình,
 chat, tệp, quản lý thành viên/chờ duyệt, giơ tay, cảm xúc, bảng trắng đồng bộ
 (bút, tẩy, đường thẳng, mũi tên, hình, chữ, ảnh từ tệp trong phòng, hoàn tác,

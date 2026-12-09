@@ -43,8 +43,6 @@ class WindowsDesktopClientTest {
                 assertNotEquals(0, handle);
                 assertEquals(ProcessHandle.current().pid(), WindowsDesktop.processId(handle));
                 assertTrue(WindowsDesktop.excludeFromCapture(handle));
-                assertTrue(WindowsDesktop.clickThrough(handle, true));
-                assertTrue(WindowsDesktop.clickThrough(handle, false));
                 var bounds = WindowsDesktop.sourceBounds(new ScreenVideoInput.Choice("test", handle, true));
                 assertTrue(bounds.isPresent());
                 assertTrue(bounds.orElseThrow().getWidth() >= 300);

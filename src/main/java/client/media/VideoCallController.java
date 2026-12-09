@@ -77,6 +77,8 @@ public final class VideoCallController implements AutoCloseable {
      * MeetingSession validates recipient generation/revision before dispatching a full snapshot.
      */
     public void mediaSources(JsonObject snapshot) {
+        layerPolicy = snapshot.deepCopy();
+        submit(() -> { applyLayerPolicy(); return null; });
         JsonObject active = snapshot.getAsJsonObject("sources"),
                 paused = snapshot.getAsJsonObject("pausedSources");
         acceptSources(
@@ -138,6 +140,51 @@ public final class VideoCallController implements AutoCloseable {
     private final Map<String, VideoFrameMailbox> frames = new ConcurrentHashMap<>();
     private final Map<String, Subscription> subscriptions = new ConcurrentHashMap<>();
     private volatile java.util.Set<String> viewport;
+    private volatile String focusedParticipant;
+    private final Map<String, String> receivedLayers = new ConcurrentHashMap<>();
+    private volatile JsonObject layerPolicy = new JsonObject();
+    private Set<String> sentLayers = Set.of();
+
+    public void visibleParticipants(java.util.Collection<String> participants, String focus) {
+        if (!Objects.equals(focusedParticipant, focus)) {
+            focusedParticipant = focus;
+            receiverLayers.promote(System.nanoTime());
+            receiveEpoch.incrementAndGet();
+            scheduleReceive();
+        }
+        visibleParticipants(participants);
+    }
+
+    private void applyLayerPolicy() {
+        var demands = layerPolicy.getAsJsonObject("demands");
+        if (demands == null) return;
+        if (publisher != null && demands.has("VIDEO")) {
+            var wanted = layers(demands, "VIDEO");
+            if (wanted.contains("high") && !sentLayers.contains("high")) {
+                adaptivePolicy.reset();
+                statsBuffer.clear();
+                appliedQuality = AdaptiveVideoPolicy.Profile.HD;
+                appliedLimitation = NetworkSample.Limitation.UNKNOWN;
+                publisher.quality(appliedQuality, appliedLimitation, statsConfig);
+                Platform.runLater(() -> { if (!closed.get()) quality.set(AdaptiveVideoPolicy.Profile.HD); });
+            }
+            publisher.layers(wanted);
+            sentLayers = wanted;
+        }
+        screen.layers(layers(demands, "SCREEN"));
+    }
+
+    private static Set<String> layers(JsonObject demands, String kind) {
+        var result = new HashSet<String>();
+        if (demands.has(kind)) for (var item : demands.getAsJsonArray(kind)) result.add(item.getAsString());
+        return result;
+    }
+
+    private final ReceiverLayerPolicy receiverLayers = new ReceiverLayerPolicy();
+    private String receiveLayer(String target) {
+        return Objects.equals(target, focusedParticipant)
+                ? receiverLayers.observe(latestStats(), System.nanoTime()) : "low";
+    }
     private final AtomicBoolean viewportQueued = new AtomicBoolean();
 
     public void visibleParticipants(java.util.Collection<String> participants) {
@@ -164,6 +211,7 @@ public final class VideoCallController implements AutoCloseable {
     private final NetworkQualityAnalyzer analyzer = new NetworkQualityAnalyzer();
     private final NetworkStatsCollector statsCollector;
     private final AdaptiveVideoPolicy adaptivePolicy = new AdaptiveVideoPolicy(statsConfig);
+    private final AdaptiveVideoPolicy screenAdaptivePolicy = new AdaptiveVideoPolicy(statsConfig);
     private final AtomicBoolean adapting = new AtomicBoolean(),
             statsUiScheduled = new AtomicBoolean();
 
@@ -175,10 +223,10 @@ public final class VideoCallController implements AutoCloseable {
     private volatile long lastAnalysis = Long.MIN_VALUE,
             lastStatsUi = Long.MIN_VALUE,
             lastApplyFailure = Long.MIN_VALUE;
-    private volatile AdaptiveVideoPolicy.Profile appliedQuality = AdaptiveVideoPolicy.Profile.LOW;
+    private volatile AdaptiveVideoPolicy.Profile appliedQuality = AdaptiveVideoPolicy.Profile.HD;
     private NetworkSample.Limitation appliedLimitation = NetworkSample.Limitation.UNKNOWN;
     private final ReadOnlyObjectWrapper<AdaptiveVideoPolicy.Profile> quality =
-            new ReadOnlyObjectWrapper<>(AdaptiveVideoPolicy.Profile.LOW);
+            new ReadOnlyObjectWrapper<>(AdaptiveVideoPolicy.Profile.HD);
 
     public ReadOnlyObjectProperty<AdaptiveVideoPolicy.Profile> qualityProperty() {
         return quality.getReadOnlyProperty();
@@ -222,6 +270,8 @@ public final class VideoCallController implements AutoCloseable {
         screen.controlConnected(connected);
         if (!connected) {
             pushedSources = null;
+            layerPolicy = new JsonObject();
+            sentLayers = Set.of();
             receiveEpoch.incrementAndGet();
             statsBuffer.reset(statsGeneration.incrementAndGet());
             statsCollector.reset();
@@ -237,11 +287,13 @@ public final class VideoCallController implements AutoCloseable {
                         receiveReset.set(true);
                         scheduleReceive();
                         adaptivePolicy.reset();
-                        appliedQuality = AdaptiveVideoPolicy.Profile.LOW;
+                        screenAdaptivePolicy.reset();
+                        receiverLayers.reset();
+                        appliedQuality = AdaptiveVideoPolicy.Profile.HD;
                         lastAnalysis = lastStatsUi = lastApplyFailure = Long.MIN_VALUE;
                         Platform.runLater(
                                 () -> {
-                                    if (!closed.get()) quality.set(AdaptiveVideoPolicy.Profile.LOW);
+                                    if (!closed.get()) quality.set(AdaptiveVideoPolicy.Profile.HD);
                                 });
                         return null;
                     });
@@ -582,6 +634,7 @@ public final class VideoCallController implements AutoCloseable {
     }
 
     private void publishInput(java.util.function.BooleanSupplier wanted) throws Exception {
+        sentLayers = Set.of();
         boolean publicationAttempted = false;
         boolean reused = false;
         try {
@@ -637,6 +690,7 @@ public final class VideoCallController implements AutoCloseable {
                 requireWanted(wanted);
                 JsonObject body = new JsonObject();
                 body.addProperty("sdp", offer);
+                body.addProperty("simulcast", publisher.simulcast());
                 publicationAttempted = true;
                 JsonObject answer = command("VIDEO_PUBLISH", body);
                 publisherTransport =
@@ -646,6 +700,7 @@ public final class VideoCallController implements AutoCloseable {
             if (closed.get()) throw new SignalException("CONNECTION_CLOSED");
             requireWanted(wanted);
             publisher.quality(appliedQuality, appliedLimitation, statsConfig);
+            applyLayerPolicy();
             activeCamera = true;
             publishedAt = System.nanoTime();
             var acknowledgedRoom = room.get();
@@ -924,6 +979,17 @@ public final class VideoCallController implements AutoCloseable {
             }
         }
         unsubscribe(stopped);
+        for (var item : subscriptions.entrySet()) {
+            String layer = receiveLayer(item.getKey());
+            if (!layer.equals(receivedLayers.get(item.getKey()))) {
+                var body = new JsonObject();
+                body.addProperty("transport", item.getValue().transport());
+                body.addProperty("layer", layer);
+                command("VIDEO_LAYER", body);
+                receivedLayers.put(item.getKey(), layer);
+            }
+        }
+        receivedLayers.keySet().retainAll(subscriptions.keySet());
         if (subscriptions.isEmpty() && sources.isEmpty() && receiveSession != null) {
             receiveSession.close();
             receiveSession = null;
@@ -941,6 +1007,7 @@ public final class VideoCallController implements AutoCloseable {
             try {
                 JsonObject body = new JsonObject();
                 body.addProperty("source", target);
+                body.addProperty("layer", receiveLayer(target));
                 body.addProperty("publication", publication);
                 body.addProperty("sdp", peer.offer());
                 JsonObject answer = command("VIDEO_SUBSCRIBE", body);
@@ -956,6 +1023,7 @@ public final class VideoCallController implements AutoCloseable {
                     continue;
                 }
                 subscriptions.put(target, ready);
+                receivedLayers.put(target, receiveLayer(target));
             } catch (Exception failure) {
                 peer.close();
                 mediaFailure("subscribe", failure);
@@ -1103,13 +1171,21 @@ public final class VideoCallController implements AutoCloseable {
                 || !statsBuffer.add(sample, generation))
             return CompletableFuture.completedFuture(null);
         audio.networkSample(sample);
+
         if (lastAnalysis != Long.MIN_VALUE
                 && sample.atNanos() - lastAnalysis
                         < TimeUnit.MILLISECONDS.toNanos(statsConfig.analysisMs()))
             return CompletableFuture.completedFuture(null);
-        var analysis = analyzer.analyze(statsBuffer.snapshot(), statsConfig);
+        var history = statsBuffer.snapshot();
+        var analysis = analyzer.analyze(history, statsConfig);
+        var screenSettings = ScreenVideoInput.Settings.configured();
+        var screenHistory = java.util.Arrays.stream(history).map(s -> new NetworkSample(s.atNanos(),
+                s.screenUp(), s.screenDown(), s.voiceUp(), s.voiceDown(), s.screenUp(), s.screenDown(),
+                screenSettings.width(), screenSettings.height(), screenSettings.fps())).toArray(NetworkSample[]::new);
+        var screenAnalysis = analyzer.analyze(screenHistory, statsConfig);
         currentStats =
                 new StatsUpdate(generation, NetworkStatsCalculator.display(sample, analysis));
+        screen.receiveQuality(receiverLayers.observe(currentStats.sample(), System.nanoTime()));
         if (lastStatsUi == Long.MIN_VALUE
                 || sample.atNanos() - lastStatsUi
                         >= TimeUnit.MILLISECONDS.toNanos(statsConfig.uiMs())) {
@@ -1128,6 +1204,7 @@ public final class VideoCallController implements AutoCloseable {
                                     || room.get() == null
                                     || System.nanoTime() - sample.atNanos()
                                             > TimeUnit.SECONDS.toNanos(3)) return null;
+                            screen.quality(screenAdaptivePolicy.observe(screenAnalysis), screenAnalysis.limitation(), statsConfig);
                             var next = adaptivePolicy.observe(analysis);
                             var reason = analysis.limitation();
                             if (appliedLimitation == NetworkSample.Limitation.CPU_LIMITED

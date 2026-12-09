@@ -13,6 +13,7 @@ import java.util.Map;
 public class IconButton extends Button {
     private static final Map<String, String> PATHS =
             Map.ofEntries(
+                    Map.entry("grid", "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"),
                     Map.entry("pin", "M8 3h8 M9 3v6l-3 4v2h12v-2l-3-4V3 M12 15v7"),
                     Map.entry(
                             "mic",

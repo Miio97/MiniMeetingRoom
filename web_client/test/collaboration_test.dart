@@ -19,13 +19,18 @@ class InteractionSignal extends SignalingClient {
       return {...body, 'accepted': !conflict, 'revision': conflict ? 3 : 2};
     }
     if (type == 'INTERACTION_SYNC') {
+      if (body['includeBoard'] == false) {
+        return {
+          'hands': ['self'],
+          'wb': {
+            'open': false,
+            'editors': ['self'],
+          },
+        };
+      }
+      expect(body['boardOnly'], true);
       syncCalls++;
       return {
-        'hands': ['self'],
-        'wb': {
-          'open': false,
-          'editors': ['self'],
-        },
         'boardRevision': 1,
         'strokes': [
           {
@@ -63,6 +68,9 @@ void main() {
     'Board sync combines pages and applies drawing permissions and hands',
     () async {
       await app.syncInteractions();
+      expect(signal.syncCalls, 0);
+      expect(app.strokes, isEmpty);
+      await app.setBoardOpen(true);
       expect(app.strokes.map((s) => s['id']), ['stroke-1', 'stroke-2']);
       expect(app.raisedHands, ['self']);
       expect(app.canDraw, isTrue);

@@ -44,6 +44,7 @@ public final class PeerFileClient implements AutoCloseable {
 
     private final Supplier<InetAddress> localAddress;
     private final Signaling signaling;
+    public final RtcFileClient rtc;
     private final FileTransferClient localFiles = new FileTransferClient();
     private final Map<UUID, Offer> offers = new ConcurrentHashMap<>();
     private final Set<SSLSocket> serving = new HashSet<>();
@@ -51,6 +52,60 @@ public final class PeerFileClient implements AutoCloseable {
     private SSLServerSocket listener;
     private PeerTls tls;
     private boolean closed;
+    private record Catalog(long version, java.util.Map<String, com.google.gson.JsonObject> entries) {}
+    private volatile Catalog catalog;
+    private long catalogChanges;
+    public synchronized void fileDelta(com.google.gson.JsonObject delta) {
+        catalogChanges++;
+        if (catalog == null) return;
+        long version = delta.get("version").getAsLong();
+        if (version <= catalog.version()) return;
+        if (delta.get("baseVersion").getAsLong() != catalog.version()) { catalog = null; return; }
+        var entries = new java.util.LinkedHashMap<>(catalog.entries());
+        for (var key : delta.getAsJsonArray("removed")) entries.remove(key.getAsString());
+        for (var value : delta.getAsJsonArray("added")) {
+            var file = value.getAsJsonObject();
+            entries.put(file.get("transport").getAsString() + ":" + file.get("id").getAsLong(), file);
+        }
+        catalog = new Catalog(version, java.util.Map.copyOf(entries));
+    }
+    public synchronized void invalidateFiles() { catalog = null; catalogChanges++; }
+
+    private Catalog readCatalog(Cancellation cancellation) throws IOException {
+        for (int attempt = 0; attempt < 3; attempt++) {
+            long changes;
+            synchronized (this) { if (catalog != null) return catalog; changes = catalogChanges; }
+            var entries = new java.util.LinkedHashMap<String, com.google.gson.JsonObject>();
+            int offset = 0;
+            long version = -1;
+            try {
+                while (true) {
+                    cancellation.check();
+                    var body = new JsonObject();
+                    body.addProperty("offset", offset);
+                    if (version >= 0) body.addProperty("version", version);
+                    var page = signaling.request("FILES_WATCH", body);
+                    version = page.get("version").getAsLong();
+                    for (var value : page.getAsJsonArray("files")) {
+                        var file = value.getAsJsonObject();
+                        entries.put(file.get("transport").getAsString() + ":" + file.get("id").getAsLong(), file);
+                    }
+                    if (!page.get("more").getAsBoolean()) break;
+                    int next = page.get("next").getAsInt();
+                    if (next <= offset) throw invalidSignal();
+                    offset = next;
+                }
+            } catch (common.signaling.SignalException failure) {
+                if ("FILE_VERSION_GAP".equals(failure.code())) continue;
+                throw failure;
+            }
+            synchronized (this) {
+                if (changes == catalogChanges) return catalog = new Catalog(version, java.util.Map.copyOf(entries));
+            }
+        }
+        throw new common.signaling.SignalException("FILE_VERSION_GAP");
+    }
+
     private String serverToken;
     private long serverRoom;
 
@@ -62,6 +117,7 @@ public final class PeerFileClient implements AutoCloseable {
     }
 
     public PeerFileClient(Supplier<InetAddress> localAddress, Signaling signaling) {
+        rtc = new RtcFileClient(signaling);
         this.localAddress = Objects.requireNonNull(localAddress);
         this.signaling = Objects.requireNonNull(signaling);
     }
@@ -145,40 +201,30 @@ public final class PeerFileClient implements AutoCloseable {
     }
 
     public List<FileMetadata> listFiles(long afterId, Cancellation cancellation) throws IOException {
-        if (serverToken != null) return localFiles.listFiles(serverToken, serverRoom, afterId, cancellation);
-        synchronized (this) {
-            ensureOpen();
-        }
+        return listFiles(afterId, cancellation, false);
+    }
+
+    public List<FileMetadata> listFiles(long afterId, Cancellation cancellation, boolean dataChannel) throws IOException {
+        String kind = dataChannel ? "rtc" : serverToken == null ? "tls" : "server";
         var result = new ArrayList<FileMetadata>();
-        long previous = afterId;
-        boolean more;
-        do {
-            cancellation.check();
-            JsonObject body = new JsonObject();
-            body.addProperty("afterId", previous);
-            JsonObject page = signaling.request("P2P_FILE_LIST", body);
-            FileMetadata[] files;
-            try {
-                files = TransferProtocol.GSON.fromJson(page.get("files"), FileMetadata[].class);
-                more = page.has("more") && page.get("more").getAsBoolean();
-            } catch (RuntimeException invalid) {
-                throw invalidSignal();
-            }
-            if (files == null || (more && files.length == 0) || files.length > MAX_ROOM_SHARES - result.size())
-                throw invalidSignal();
-            for (FileMetadata file : files) {
-                FileTransferClient.validateFile(file);
-                if (file.id() <= previous) throw invalidSignal();
-                result.add(file);
-                previous = file.id();
-            }
-        } while (more);
+        for (var entry : readCatalog(cancellation).entries().values()) {
+            if (!kind.equals(entry.get("transport").getAsString())) continue;
+            var file = TransferProtocol.GSON.fromJson(entry, FileMetadata.class);
+            FileTransferClient.validateFile(file);
+            if (file.id() > afterId) result.add(file);
+        }
+        result.sort(java.util.Comparator.comparingLong(FileMetadata::id));
         return List.copyOf(result);
     }
 
     public Path download(FileMetadata file, Path destination, Cancellation cancellation,
             ProgressListener progress) throws IOException {
-        if (serverToken != null) return localFiles.download(serverToken, file, destination, cancellation, progress);
+        return download(file, destination, cancellation, progress, false);
+    }
+
+    public Path download(FileMetadata file, Path destination, Cancellation cancellation, ProgressListener progress,
+            boolean dataChannel) throws IOException {
+        if (!dataChannel && serverToken != null) return localFiles.download(serverToken, file, destination, cancellation, progress);
         FileTransferClient.validateFile(file);
         cancellation.check();
         Path target = destination.toAbsolutePath().normalize();
@@ -201,8 +247,8 @@ public final class PeerFileClient implements AutoCloseable {
                     offset = 0;
                 }
                 var reporter = new Reporter(progress, "Đang tải trực tiếp", file.sizeBytes(), offset);
-                Endpoint peer = endpoint(file.id());
-                receive(peer, output, offset, file.sizeBytes(), cancellation, reporter);
+                if (dataChannel) rtc.receive(file, output, offset, cancellation, reporter);
+                else receive(endpoint(file.id()), output, offset, file.sizeBytes(), cancellation, reporter);
                 cancellation.check();
                 output.force(true);
                 reporter.status("Đang xác minh SHA-256", file.sizeBytes());
@@ -406,6 +452,8 @@ public final class PeerFileClient implements AutoCloseable {
     public synchronized void close() {
         if (closed) return;
         closed = true;
+        catalog = null;
+        rtc.close();
         if (listener != null) closeQuietly(listener);
         downloads.forEach(Cancellation::cancel);
         serving.forEach(PeerFileClient::closeQuietly);

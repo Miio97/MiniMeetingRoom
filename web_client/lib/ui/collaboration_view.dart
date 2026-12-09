@@ -311,6 +311,9 @@ class _WhiteboardState extends State<_Whiteboard> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) app.boardVisible(true);
+    });
     _loadImages();
   }
 
@@ -322,6 +325,7 @@ class _WhiteboardState extends State<_Whiteboard> {
 
   @override
   void dispose() {
+    app.boardVisible(false);
     for (final image in images.values) {
       image.dispose();
     }
@@ -455,12 +459,11 @@ class _WhiteboardState extends State<_Whiteboard> {
     await app.perform(() async {
       final pts = stroke['pts'] as List;
       for (var i = 0; i < pts.length; i += 400) {
-        await app.signal.request('WB_STROKE', {
+        await app.boardAction('WB_STROKE', {
           ...stroke,
           'pts': pts.sublist(i, math.min(i + 400, pts.length)),
         });
       }
-      await app.syncInteractions();
     });
     if (mounted) {
       setState(() {
