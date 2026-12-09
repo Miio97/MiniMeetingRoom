@@ -1,0 +1,220 @@
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:minimeeting_web/core/api_client.dart';
+import 'package:minimeeting_web/state/app_controller.dart';
+import 'package:minimeeting_web/ui/meeting_app.dart';
+
+class _PreviewApi extends ApiClient {
+  _PreviewApi() : super(Uri.parse('https://meeting.test'));
+  @override
+  Future<JsonMap> request(
+    String path, {
+    JsonMap? body,
+    String? requestId,
+  }) async {
+    if (path == 'rooms' && body?['action'] == 'LOOKUP_ROOM') {
+      return {
+        'preview': {'name': 'Design sync · Nhóm sản phẩm'},
+      };
+    }
+    throw StateError('Unexpected API request during UI review: $path');
+  }
+}
+
+void main() {
+  testWidgets(
+    'Review reference screens and navigate meeting panels at desktop and mobile widths',
+    (tester) async {
+      for (final font in [
+        ('Instrument Sans', 'InstrumentSans'),
+        ('Wix Madefor Display', 'WixMadeforDisplay'),
+        ('Source Code Pro', 'SourceCodePro'),
+        ('Noto Sans', 'NotoSans'),
+      ]) {
+        await (FontLoader(
+          font.$1,
+        )..addFont(rootBundle.load('assets/fonts/${font.$2}.ttf'))).load();
+      }
+      await (FontLoader(
+        'MaterialIcons',
+      )..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
+      final app = AppController(_PreviewApi());
+      final key = GlobalKey();
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      Future<void> render(String name, Size size) async {
+        tester.view.physicalSize = size;
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: key,
+            child: MeetingApp(controller: app),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: name);
+        final boundary =
+            key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+        await tester.runAsync(() async {
+          final image = await boundary.toImage(pixelRatio: 1);
+          final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+          final directory = Directory('build/ui-review')
+            ..createSync(recursive: true);
+          await File('${directory.path}/$name.png')
+              .writeAsBytes(bytes!.buffer.asUint8List());
+          image.dispose();
+        });
+      }
+
+      await render('auth-desktop', const Size(1440, 900));
+      await render('auth-reference-size', const Size(960, 600));
+      await tester.tap(find.text('Đăng ký').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Nhập lại mật khẩu'), findsOneWidget);
+      await render('register-desktop', const Size(960, 600));
+      await tester.tap(find.text('Đăng nhập').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Quên mật khẩu?'));
+      await tester.pumpAndSettle();
+      await render('password-reset-desktop', const Size(960, 600));
+      await tester.tap(find.text('Về đăng nhập'));
+      await tester.pumpAndSettle();
+      await render('auth-mobile', const Size(390, 844));
+      app.user = {
+        'id': 11,
+        'username': 'minhanh',
+        'displayName': 'Minh Anh',
+        'email': 'minhanh@example.test',
+      };
+      app.signal.connected = true;
+      app.catalog = [
+        {
+          'name': 'Design sync · Nhóm sản phẩm',
+          'code': 'MMR-20481920',
+          'people': 4,
+          'capacity': 10,
+          'locked': false,
+          'status': 'OPEN',
+        },
+      ];
+      await render('lobby-desktop', const Size(1440, 900));
+      await render('lobby-reference-size', const Size(1100, 700));
+      // Both lobby cards align; fields remain on a single row like JavaFX.
+      final createTitle = tester.getTopLeft(find.text('Tạo phòng mới'));
+      final joinTitle = tester.getTopLeft(find.text('Tham gia phòng'));
+      expect(joinTitle.dy, lessThan(createTitle.dy));
+      final fields = find.byType(TextField);
+      expect(
+        tester.getTopLeft(fields.at(0)).dy,
+        tester.getTopLeft(fields.at(1)).dy,
+      );
+      await tester.tap(find.byTooltip('Thu gọn thanh điều hướng'));
+      await tester.pumpAndSettle();
+      await render('lobby-collapsed', const Size(1100, 700));
+      await tester.tap(find.byTooltip('Mở thanh điều hướng'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Tạo phòng').first);
+      await tester.pumpAndSettle();
+      await render('create-room-desktop', const Size(1100, 700));
+      await tester.tap(find.text('Hủy'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).at(0), 'MMR-20481920');
+      await tester.enterText(find.byType(TextField).at(1), '1234');
+      await tester.tap(find.widgetWithText(FilledButton, 'Tham gia').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Bạn đã sẵn sàng?'), findsOneWidget);
+      await render('prejoin-desktop', const Size(1280, 800));
+      await render('prejoin-mobile', const Size(390, 844));
+      await tester.tap(find.text('Quay lại sảnh'));
+      await tester.pumpAndSettle();
+      await render('lobby-desktop', const Size(1440, 900));
+      await tester.tap(find.text('Lịch sử').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Lịch sử cuộc họp'), findsOneWidget);
+      await render('history-desktop', const Size(1440, 900));
+      await tester.tap(find.text('Cài đặt').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Camera trên máy của bạn'), findsOneWidget);
+      await render('settings-desktop', const Size(1440, 900));
+      await tester.tap(find.text('Tài khoản'));
+      await tester.pumpAndSettle();
+      expect(find.text('Lưu thay đổi'), findsOneWidget);
+      await render('account-desktop', const Size(1100, 700));
+      await tester.tap(find.text('Sảnh chính').first);
+      await tester.pumpAndSettle();
+      await render('lobby-mobile', const Size(390, 844));
+      app.self = 'self';
+      app.room = {
+        'roomId': 'room',
+        'name': 'Design sync · Nhóm sản phẩm',
+        'joinCode': 'MMR-20481920',
+        'hostParticipantId': 'self',
+        'locked': false,
+        'participants': [
+          {'participantId': 'self', 'displayName': 'Minh Anh', 'role': 'HOST'},
+          {'participantId': 'p2', 'displayName': 'Hoàng Nam', 'role': 'MEMBER'},
+          {'participantId': 'p3', 'displayName': 'Thu Linh', 'role': 'MEMBER'},
+          {'participantId': 'p4', 'displayName': 'Ngọc Mai', 'role': 'MEMBER'},
+        ],
+      };
+      await render('meeting-desktop', const Size(1440, 900));
+      await render('meeting-reference-size', const Size(1280, 800));
+      expect(find.byTooltip('Đóng bảng bên'), findsNothing);
+      await tester.tap(find.byTooltip('Trong cuộc họp'));
+      await tester.pumpAndSettle();
+      await render('participants-desktop', const Size(1280, 800));
+      await tester.tap(find.text('Chat'));
+      await tester.pumpAndSettle();
+      await render('chat-desktop', const Size(1280, 800));
+      await tester.tap(find.text('Tệp').first);
+      await tester.pumpAndSettle();
+      await render('files-desktop', const Size(1280, 800));
+      await tester.tap(find.byTooltip('Đóng bảng bên'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Bảng trắng'));
+      await tester.pumpAndSettle();
+      await render('whiteboard-desktop', const Size(1440, 900));
+      await tester.tap(find.byTooltip('Tài liệu'));
+      await tester.pumpAndSettle();
+      expect(find.text('Lưu cho mọi người'), findsOneWidget);
+      await tester.enterText(
+        find.byType(TextField).last,
+        'Thống nhất giao diện mới và các bước tiếp theo.',
+      );
+      await tester.tap(find.byTooltip('Tài liệu'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Tài liệu'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Thống nhất giao diện mới và các bước tiếp theo.'),
+        findsOneWidget,
+      );
+      await render('document-mobile', const Size(390, 844));
+      await tester.tap(find.byTooltip('Bảng trắng'));
+      await tester.pumpAndSettle();
+      await render('whiteboard-mobile', const Size(390, 844));
+      app.darkMode = true;
+      await render('whiteboard-dark', const Size(1440, 900));
+      await tester.tap(find.byTooltip('Bảng trắng'));
+      await tester.pumpAndSettle();
+      await render('meeting-dark', const Size(1440, 900));
+      await render('meeting-mobile', const Size(390, 844));
+      app.room = null;
+      app.lastMeeting = {
+        'name': 'Design sync · Nhóm sản phẩm',
+        'duration': 1542,
+        'people': 4,
+      };
+      app.darkMode = false;
+      await render('ended-desktop', const Size(1100, 700));
+      await render('ended-mobile', const Size(390, 844));
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+    },
+  );
+}

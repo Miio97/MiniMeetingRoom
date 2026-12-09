@@ -637,6 +637,8 @@ public final class MeetingSession implements AutoCloseable {
 
     private record PeerFilesWatch(String roomId, Runnable changed) {}
 
+    public boolean serverFiles() { return client != null && client.serverFiles(); }
+
     public Runnable watchPeerFiles(String roomId, Runnable changed) {
         var watch = new PeerFilesWatch(roomId, changed);
         peerFilesWatches.add(watch);
@@ -667,6 +669,8 @@ public final class MeetingSession implements AutoCloseable {
                         }
                     },
                     (type, body) -> peerFileCommand(transport, roomId, type, body));
+            if (transport.serverFiles() && snapshot.collaborationRoom() != null)
+                peerFiles.useServerFiles(token, snapshot.collaborationRoom().id());
             peerFilesTransport = transport;
             peerFilesRoom = roomId;
             return peerFiles;

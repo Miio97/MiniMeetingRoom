@@ -1,0 +1,39 @@
+# MiniMeeting Flutter Web
+
+Web client dùng chung Java backend, MySQL và Go/Pion SFU với JavaFX.
+Xem [hướng dẫn đầy đủ](../WEB_CLIENT.md) để cấu hình HTTPS/WSS, chứng chỉ, CORS/Origin,
+truyền tệp, STUN/TURN và kiểm thử.
+
+```powershell
+flutter pub get
+flutter run -d web-server --web-hostname localhost --web-port 8080 --dart-define=API_BASE_URL=https://localhost:9443
+```
+
+Backend phải chạy bằng `../scripts/start-web-meeting-server.ps1` và trình duyệt phải tin cậy
+chứng chỉ local. Camera/micro mặc định tắt. Các giới hạn và phần nghiệm thu thực tế được
+liệt kê trong tài liệu ở thư mục gốc.
+
+Giao diện theo bộ mẫu Stitch Mini Meeting Room: nền sáng/tối, tím `#6350D8`,
+sidebar, sảnh, xem trước camera/micro, phòng chờ duyệt và màn hình kết thúc.
+Các phông Instrument Sans, Wix Madefor Display và Source Code Pro được đóng gói
+trong `assets/fonts`, kèm giấy phép OFL.
+
+Trong cuộc họp có lưới thành viên kể cả khi tắt camera, chia sẻ màn hình,
+chat, tệp, quản lý thành viên/chờ duyệt, giơ tay, cảm xúc, bảng trắng đồng bộ
+(bút, tẩy, đường thẳng, mũi tên, hình, chữ, ảnh từ tệp trong phòng, hoàn tác,
+quyền vẽ, xuất PNG) và tài liệu chung có kiểm tra xung đột phiên bản.
+Chọn loa cần trình duyệt
+hỗ trợ `setSinkId`; tên thiết bị đầy đủ cần quyền camera/micro.
+
+Lịch sử tối đa 100 phiên đã rời được lưu riêng theo tài khoản trên trình duyệt,
+không đồng bộ sang thiết bị khác. Giao diện sáng/tối cũng được ghi nhớ cục bộ.
+
+```powershell
+flutter analyze --no-pub
+flutter test --no-pub
+flutter build web --release --no-pub
+```
+
+Kiểm thử `ui_review_test.dart` xuất ảnh các màn hình desktop/mobile vào
+`build/ui-review/`. Các kiểm thử tự động dùng dữ liệu giả; kiểm chứng camera,
+loa và cuộc họp nhiều thiết bị cần backend HTTPS/WSS đang chạy.

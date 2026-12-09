@@ -98,6 +98,11 @@ public final class SignalingClient implements AutoCloseable {
         return serverMaxParticipants;
     }
 
+    public boolean serverFiles() {
+        return welcome != null && welcome.body().has("serverFiles")
+                && welcome.body().get("serverFiles").getAsBoolean();
+    }
+
     public InetAddress localAddress() throws SignalException {
         SSLSocket current = socket;
         if (state != State.CONNECTED || current == null || current.isClosed())

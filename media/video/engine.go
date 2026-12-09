@@ -14,6 +14,7 @@ import (
 	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"regexp"
@@ -87,6 +88,7 @@ type mediaLease struct {
 type engine struct {
 	mu             sync.Mutex
 	api            *webrtc.API
+	iceServers     []webrtc.ICEServer
 	secret         [32]byte
 	instance       string
 	peers          map[string]*mediaPeer
@@ -130,6 +132,18 @@ func newEngine(secret string) (*engine, error) {
 	settings.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
 	settings.SetIncludeLoopbackCandidate(true)
 	settings.SetICETimeouts(5*time.Second, 8*time.Second, time.Second)
+	if publicIP := os.Getenv("MMR_MEDIA_PUBLIC_IP"); publicIP != "" {
+		if net.ParseIP(publicIP) == nil {
+			return nil, errors.New("MEDIA_PUBLIC_IP_INVALID")
+		}
+		settings.SetNAT1To1IPs([]string{publicIP}, webrtc.ICECandidateTypeHost)
+	}
+	var iceServers []webrtc.ICEServer
+	if raw := os.Getenv("MMR_MEDIA_ICE_SERVERS"); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &iceServers); err != nil {
+			return nil, errors.New("MEDIA_ICE_SERVERS_INVALID")
+		}
+	}
 
 	portMin, _ := strconv.Atoi(os.Getenv("MMR_MEDIA_PORT_MIN"))
 	portMax, _ := strconv.Atoi(os.Getenv("MMR_MEDIA_PORT_MAX"))
@@ -185,6 +199,7 @@ func newEngine(secret string) (*engine, error) {
 	return &engine{
 
 		api:            webrtc.NewAPI(webrtc.WithMediaEngine(media), webrtc.WithInterceptorRegistry(registry), webrtc.WithSettingEngine(settings)),
+		iceServers:     iceServers,
 		secret:         sha256.Sum256([]byte(secret)),
 		instance:       hex.EncodeToString(instanceBytes),
 		peers:          map[string]*mediaPeer{},
@@ -498,7 +513,7 @@ func (e *engine) negotiate(w http.ResponseWriter, request controlRequest) {
 	}
 	reclaimed = nil
 	defer func() { e.mu.Lock(); delete(e.pending, request.Transport); e.mu.Unlock() }()
-	pc, err := e.api.NewPeerConnection(webrtc.Configuration{BundlePolicy: webrtc.BundlePolicyMaxBundle})
+	pc, err := e.api.NewPeerConnection(webrtc.Configuration{BundlePolicy: webrtc.BundlePolicyMaxBundle, ICEServers: e.iceServers})
 	if err != nil {
 		reply(w, 503, map[string]any{"code": "PEER_FAILED"})
 		return

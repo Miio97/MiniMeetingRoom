@@ -815,6 +815,17 @@ public final class RoomService implements AutoCloseable {
         }
     }
 
+    /** Shared server-file metadata changed; both JavaFX and WSS clients refresh their file list. */
+    public void filesChanged(long roomDatabaseId) {
+        synchronized (lock) {
+            for (LiveRoom room : rooms.values()) {
+                if (room.stored.id() == roomDatabaseId)
+                    broadcast(room, "P2P_FILES_CHANGED", Map.of());
+            }
+        }
+        drainEvents();
+    }
+
     private void pruneWaiting(LiveRoom room) {
         Instant now = clock.instant();
         if (room.waiting
@@ -1535,7 +1546,8 @@ public final class RoomService implements AutoCloseable {
         drainEvents();
     }
 
-    private void transferHost(String connectionId, String successorId) throws SQLException {
+    /** Transfer within the actor's room after authoritative host and target-session checks. */
+    public void transferHost(String connectionId, String successorId) throws SQLException {
         final Member self, target;
         final LiveRoom room;
         synchronized (lock) {

@@ -350,6 +350,12 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                     response = JSON.toJsonTree(rooms.setLocked(connection.id(), bool(body, "locked", false), since)).getAsJsonObject();
                     type = "ROOM_SNAPSHOT";
                 }
+                case "TRANSFER_HOST" -> {
+                    rooms.assertMember(connection.id(), request.roomId());
+                    rooms.transferHost(connection.id(), text(body, "targetParticipantId", 96));
+                    response.add("room", JSON.toJsonTree(rooms.getRoom(connection.id(), request.roomId())));
+                    type = "ROOM_SNAPSHOT";
+                }
                 case "STOP_PUBLISH" -> {
                     rooms.assertMember(connection.id(), request.roomId());
                     response = JSON.toJsonTree(rooms.stopPublish(connection.id(),
@@ -391,6 +397,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                         "ADMISSION_STATUS",
                         "LEAVE_ROOM",
                         "SET_LOCKED",
+                        "TRANSFER_HOST",
                         "KICK")
                 .contains(request.type())) catalog.invalidate();
         return connection.message(type, request.requestId(), request.roomId(), null, response);

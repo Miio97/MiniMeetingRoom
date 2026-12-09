@@ -37,6 +37,7 @@ public final class FileTransferServer implements AutoCloseable {
     private static final Logger LOG = Logger.getLogger(FileTransferServer.class.getName());
     private final SSLServerSocket listener;
     private final FileTransferService service;
+    private final boolean ownsStorage;
     private final FileMetadataRepository repository;
     private final TransferStorage storage;
     private final TransferConfig config;
@@ -66,6 +67,12 @@ public final class FileTransferServer implements AutoCloseable {
             FileMetadataRepository repository,
             TransferStorage storage)
             throws IOException {
+        this(tls, config, repository, storage, null);
+    }
+
+    public FileTransferServer(SSLContext tls, TransferConfig config,
+            FileMetadataRepository repository, TransferStorage storage, FileTransferService sharedService)
+            throws IOException {
         this.config = config;
         this.storage = storage;
         this.repository = repository;
@@ -77,7 +84,8 @@ public final class FileTransferServer implements AutoCloseable {
         if (connectionsPerMinute < 20 || connectionsPerMinute > 100000)
             throw new IllegalArgumentException("Invalid connection admission limit");
         retention = new FileRetentionService(repository, storage);
-        service = new FileTransferService(repository, storage, config);
+        service = sharedService == null ? new FileTransferService(repository, storage, config) : sharedService;
+        ownsStorage = sharedService == null;
         transfers =
                 new ThreadPoolExecutor(
                         config.maxConcurrent(),
@@ -335,8 +343,8 @@ public final class FileTransferServer implements AutoCloseable {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
-            if (stopped) storage.close();
-            else {
+            if (stopped && ownsStorage) releaseStorage();
+            else if (!stopped && ownsStorage) {
                 // Never unlock the shared storage while an old worker can still commit.
                 LOG.warning("Shutdown pending: keeping storage locked until all workers stop");
                 Thread.ofPlatform()
@@ -351,15 +359,20 @@ public final class FileTransferServer implements AutoCloseable {
                                                         1, TimeUnit.SECONDS)) {
                                             /* wait off caller thread */
                                         }
-                                        storage.close();
+                                        releaseStorage();
                                     } catch (InterruptedException e) {
                                         Thread.currentThread().interrupt();
-                                    } catch (IOException e) {
-                                        LOG.warning("STORAGE_ERROR during deferred close");
                                     }
                                 });
             }
         }
+    }
+
+    private void releaseStorage() {
+        service.closeStorageWhenIdle(() -> {
+            try { storage.close(); }
+            catch (IOException failure) { LOG.warning("STORAGE_ERROR during close"); }
+        });
     }
 
     private static final class RateWindow {

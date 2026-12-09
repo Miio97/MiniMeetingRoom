@@ -1,0 +1,297 @@
+# MiniMeeting — Flutter Web và backend dùng chung
+
+## Kiến trúc và kế hoạch triển khai
+
+Khảo sát source hiện tại xác nhận Java 21/JavaFX, auth TCP/TLS, signaling TCP/TLS độc lập,
+MySQL, Go/Pion SFU với VP8/Opus và SDP hoàn chỉnh, không dùng trickle ICE.
+`MeetingHandler`, `RoomService`, `VideoCoordinator`, `AuthService` và `FileTransferService`
+là nguồn nghiệp vụ chung. Không cần migration mới cho web; các bảng và migration mà bản
+desktop hiện tại cần vẫn phải có sẵn. Server không tự tạo/sửa schema.
+
+1. Kiểm chứng Chromium ↔ Pion ↔ các lớp media native JavaFX bằng nguồn tổng hợp.
+2. Thêm HTTPS cho auth/OTP và API phòng; dùng nguyên session token và service hiện tại.
+3. Thêm WSS vào cùng vòng đời connection của signaling; dựng Flutter account/lobby/meeting.
+4. Tích hợp media, chat, danh sách thành viên, duyệt vào phòng và điều khiển host.
+5. Dùng chung file service, phục hồi kết nối, kiểm thử responsive và tài liệu vận hành.
+
+```text
+Flutter Web ── HTTPS :9443 ── WebApiServer ── AuthService / RoomService ── MySQL
+            ├─ WSS :9444 ─── WebSignalServer ── SignalingServer / MeetingHandler
+            └─ WebRTC UDP ───────────────────── Go/Pion SFU (VP8 / Opus)
+
+JavaFX ── TCP/TLS :8443/:8444 ── các service/connection nói trên
+       └─ TCP/TLS :9001 ──────── FileTransferService / storage dùng chung với HTTPS
+```
+
+`web.enabled=false` là mặc định. Khi không bật web, hành vi chia sẻ tệp trực tiếp của
+desktop được giữ lại. Khi bật web cùng `file.transfer.enabled=true`, server thông báo
+`serverFiles=true` trong `SERVER_WELCOME`; JavaFX được build từ source mới chuyển sang
+file service TCP/TLS 9001. Flutter gọi cùng service bằng HTTPS. Hai transport dùng chung
+storage, giới hạn truyền đồng thời, xác thực, quyền thành viên, SHA-256 và cơ chế resume.
+Trình duyệt không thể kết nối trực tiếp tới TLS socket P2P của desktop cũ. Cần nâng cấp
+JavaFX client để chia sẻ tệp hai chiều với web.
+
+## Chạy local
+
+Yêu cầu JDK 21+, Maven (script tự tìm bản NetBeans), Flutter/Dart và Go toolchain của
+project. Bản đã kiểm tra dùng Flutter 3.50.2/Dart 3.14.2; `pubspec.lock` được lưu cùng source.
+Giữ nguyên cấu hình DB/SMTP/auth TLS đang hoạt động. Không chép mẫu đè lên file riêng.
+
+Từ thư mục `MiniMeetingRoom`:
+
+```powershell
+# Tạo chứng chỉ RIÊNG cho web: config/web-dev.p12 và config/web-dev.cer.
+# Script giữ nguyên file đã tồn tại, không đổi chứng chỉ JavaFX.
+./scripts/init-web-tls.ps1
+
+# Chỉ cho máy phát triển: chủ động tin cậy public certificate vừa tạo.
+# Lệnh này thay đổi certificate store của tài khoản Windows hiện tại.
+Import-Certificate -FilePath ./config/web-dev.cer -CertStoreLocation Cert:\CurrentUser\Root
+
+# Build Flutter và chạy toàn bộ server, không chạy migration tự động.
+./scripts/start-web-meeting-server.ps1
+
+# Những lần sau có thể dùng bản web đã build:
+./scripts/start-web-meeting-server.ps1 -SkipWebBuild
+```
+
+Mở `https://localhost:9443`. Chờ `MMR_WEB_READY` và `MMR_MEETING_SERVER_READY` trong log.
+Server auth/signaling cũ cũng phải sẵn sàng; không chạy hai server trên cùng các cổng.
+Script web yêu cầu auth keystore hiện tại và Go binary/toolchain hiện có; nếu chưa có,
+làm theo phần khởi tạo desktop trong README trước. Chỉ sử dụng mật khẩu chứng chỉ mặc
+định cho local. Với chứng chỉ web tự quản lý, đặt `MMR_WEB_KEYSTORE` và
+`MMR_WEB_KEYSTORE_PASSWORD`; script không thay đổi hai giá trị đã được đặt.
+
+Để phát triển Flutter riêng, chạy backend như trên rồi mở terminal khác:
+
+```powershell
+cd web_client
+flutter pub get
+flutter run -d web-server --web-hostname localhost --web-port 8080 --dart-define=API_BASE_URL=https://localhost:9443
+```
+
+Mở URL do Flutter in ra. `http://localhost:8080` là origin local được cho phép mặc định.
+Camera/micro cần secure context; loopback localhost được trình duyệt xử lý đặc biệt.
+Điện thoại qua IP LAN cần HTTPS hợp lệ cho hostname/IP thực tế, không dùng localhost
+của máy tính. Mọi máy kết nối phải truy cập được cả HTTPS, WSS và media UDP.
+
+## Chạy trong mạng LAN và đổi cổng
+
+Sau khi đã build, có thể bật/tắt ở chế độ nền từ thư mục `MiniMeetingRoom`:
+
+```powershell
+# Mặc định điều khiển cả backend và JavaFX.
+powershell -ExecutionPolicy Bypass -File .\scripts\meeting.ps1 -Action Start
+powershell -ExecutionPolicy Bypass -File .\scripts\meeting.ps1 -Action Status
+powershell -ExecutionPolicy Bypass -File .\scripts\meeting.ps1 -Action Stop
+powershell -ExecutionPolicy Bypass -File .\scripts\meeting.ps1 -Action Restart
+
+# Thêm -Role Server hoặc -Role Client để chỉ điều khiển một phần.
+powershell -ExecutionPolicy Bypass -File .\scripts\meeting.ps1 -Action Restart -Role Client
+```
+
+Lệnh Start giữ nguyên tiến trình đang chạy. Log của mỗi lần bật được in ra và lưu trong
+`target/meeting-*`. Thêm `-Build` khi Restart để build lại Java trước khi bật; script không
+build lại Flutter. Stop/Restart kết thúc tiến trình Java thuộc bản jar của project này,
+đồng thời dừng SFU con của backend; có thể làm gián đoạn cuộc họp hoặc truyền tệp đang diễn
+ra. Script không dừng MySQL hoặc ứng dụng Java của project khác. Nếu mở JavaFX trên máy
+khác, dùng `-Role Client` trên máy đó; không bật thêm backend dùng cùng database.
+
+File `config/lan.properties` dùng chung cho script server và JavaFX client. Mẫu nằm ở
+`scripts/lan.properties.example`; script chỉ sao chép mẫu khi file riêng chưa tồn tại.
+Đổi `lan.host` thành IP LAN của máy chạy backend, `lan.bind` thành IP đó hoặc `0.0.0.0`.
+IP hiện tại của máy này là `192.168.1.26`; nếu DHCP đổi IP, cập nhật hai giá trị rồi tạo
+chứng chỉ cho IP mới. Script giữ lại chứng chỉ của IP cũ.
+
+| Khóa trong `config/lan.properties` | Cổng mặc định | Mục đích |
+| --- | --- | --- |
+| `web.port` | TCP 9443 | Flutter Web, HTTPS API và tệp web |
+| `web.ws.port` | TCP 9444 | WSS signaling/chat/sự kiện |
+| `auth.port` | TCP 8443 | Tài khoản JavaFX qua TLS |
+| `signaling.port` | TCP 8444 | Signaling JavaFX qua TLS |
+| `file.transfer.port` | TCP 9001 | Tệp JavaFX qua TLS |
+| `media.port.min` / `media.port.max` | UDP 50000–50100 | Âm thanh/video WebRTC |
+| `media.control.port` | TCP 8767, chỉ loopback | Java điều khiển Pion nội bộ |
+
+Từ thư mục `MiniMeetingRoom`, dùng hai terminal riêng:
+
+```powershell
+# Tạo/kiểm tra chứng chỉ LAN; không cài chứng chỉ vào trust store.
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-lan.ps1 -Role Certificate
+
+# Dừng phiên backend cũ trước để tránh trùng cổng. Dùng bản Java và Flutter đã build.
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-lan.ps1 -Role Server -SkipBuild
+
+# Terminal khác: mở JavaFX dùng cùng IP/cổng và public certificate.
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-lan.ps1 -Role Client -SkipBuild
+```
+
+Bỏ `-SkipBuild` để build lại Java. Nếu chưa có bản Flutter hoặc vừa sửa web, chạy
+`flutter build web --release --no-web-resources-cdn` trong `web_client` trước khi mở server.
+Script LAN giữ nguyên cấu hình database/SMTP riêng và chỉ đặt cấu hình mạng/TLS cho tiến
+trình được chạy. Sửa cổng xong cần khởi động lại server/client; URL web và WSS được lấy
+từ cùng file, không cần sửa source Flutter cho cấu hình cùng origin.
+
+Script kiểm tra cổng TCP trước khi khởi động Java. Nếu báo `media.control.port` đang bị
+chiếm, cần dừng backend/SFU MiniMeeting cũ; đổi IP bind của web không giải phóng cổng
+điều khiển Pion trên loopback. Không chạy hai backend trên cùng database chỉ để tránh
+xung đột cổng. Có thể tìm PID bằng `netstat -ano | findstr :8767`, rồi kiểm tra đúng
+tiến trình trước khi dừng; không dừng ứng dụng khác đang dùng cổng đó.
+
+Mở `https://192.168.1.26:9443` trên thiết bị cùng LAN sau khi server đã chạy bằng script LAN.
+Chứng chỉ `config/lan-192-168-1-26.cer` có SAN cho IP này, `localhost` và `127.0.0.1`.
+Đây là chứng chỉ tự ký: chủ máy cần chủ động cài public certificate vào kho tin cậy trên
+từng thiết bị dùng trình duyệt. Trên Windows có thể mở file `.cer`, chọn **Install Certificate →
+Current User → Trusted Root Certification Authorities** và kiểm tra fingerprint trước khi
+xác nhận. Cài xong mở lại trình duyệt và cho phép camera/micro. Với điện thoại, việc cài và
+bật tin cậy phụ thuộc hệ điều hành/trình duyệt; cần kiểm tra thực tế trên thiết bị.
+
+Chỉ gửi `.cer` và `lan.properties` cho máy JavaFX khác. File `.p12` và
+`*.private.properties` chứa khóa riêng/mật khẩu, chỉ giữ trên server; các file trong
+`config/` được bỏ qua bởi Git. Chứng chỉ mới không thay chứng chỉ của phiên server đang chạy.
+Script không thay trust store hoặc firewall. Cho phép TCP 8443/8444/9001/9443/9444 và UDP
+50000–50100 trong firewall của máy server cho mạng LAN riêng (điều chỉnh theo cổng đã sửa).
+Không mở cổng điều khiển Pion 8767 hoặc database ra máy khách. Kiểm tra Wi-Fi không bật
+client isolation nếu hai thiết bị cùng mạng vẫn không kết nối được.
+
+Đã kiểm tra tạo chứng chỉ, SAN/hiệu lực và chạy lại script tạo chứng chỉ không ghi đè file.
+Kết nối LAN bằng chứng chỉ mới còn cần kiểm tra sau khi đổi phiên chạy, tin cậy trên máy
+khách và cho phép cổng qua firewall.
+
+## Hợp đồng API và tổ chức Flutter
+
+| Endpoint | Hành vi |
+| --- | --- |
+| `GET /api/v1/health` | Trạng thái transport; không chứng nhận DB/SMTP hay media end-to-end. |
+| `GET /api/v1/config` | URL WSS, version và khả năng truyền tệp của web. |
+| `POST /api/v1/auth` | JSON `AuthRequest` hiện có: LOGIN, REGISTER, VERIFY_REGISTRATION, RESEND_REGISTRATION_OTP, REQUEST_PASSWORD_RESET, RESET_PASSWORD, UPDATE_PROFILE, CHANGE_PASSWORD, xác minh email và đổi mật khẩu tài khoản. |
+| `GET /api/v1/rooms` | Danh sách phòng mà tài khoản có quyền xem. |
+| `POST /api/v1/rooms` | CREATE_ROOM mặc định (`name`, `pin`, `capacity`, `locked`) hoặc LOOKUP_ROOM (`action`, `joinCode`, `pin`). Tạo phòng nhận `Idempotency-Key`. |
+| `POST /api/v1/room-control` | `RoomRequest` hiện có, dùng `roomId` số DB và `ticket=selfParticipantId`: quản lý duyệt, cài đặt và chuyển host. |
+| `GET /api/v1/ice` | ICE servers cấu hình trên server, chỉ trả cho phiên hợp lệ. |
+| `POST /api/v1/transfers` | `application/vnd.minimeeting.transfer`, khung nhị phân MMRF v1 hiện có. FILE_LIST, UPLOAD_INIT/CHUNK/COMPLETE, DOWNLOAD_REQUEST, TRANSFER_STATUS/CANCEL. |
+| `WSS /signaling` | Mỗi text message là JSON `SignalMessage` v1, giữ nguyên envelope, request ID, epoch, generation và body của TCP signaling. |
+
+Lệnh `TRANSFER_HOST` bổ sung cho cả TCP và WSS nhận `targetParticipantId`, gọi trực tiếp
+`RoomService.transferHost` hiện có. Phân quyền và event chuyển host vẫn thuộc room service;
+JavaFX cũ tiếp tục dùng luồng chuyển host đang có.
+
+Auth trả nguyên `AuthResponse`: kiểm tra `success`/`code` kể cả HTTP 200. Các API bảo vệ
+nhận `Authorization: Bearer <session-token>`; token trong body không được ưu tiên hơn header.
+Không đặt token/PIN/SDP vào URL hoặc log. Web giữ token trong RAM; reload trang yêu cầu đăng nhập
+lại. Không triển khai JWT hoặc kho tài khoản khác. OTP, hết hạn, giới hạn thử và thu hồi phiên
+vẫn do service hiện có quản lý. JSON API tối đa 16 KiB và độ sâu 32; WSS giữ giới hạn frame,
+hàng đợi, request, xác thực định kỳ và backpressure của signaling. Origin WSS được kiểm tra
+trước upgrade; CORS HTTPS cho phép đúng origin đã cấu hình, không dùng wildcard.
+
+Flutter chia thành `core/` (HTTP/lỗi), `signaling/`, `state/`, `media/`, `files/`,
+`platform/` và `ui/`. WebRTC dùng bindings chuẩn `package:web` ở adapter web riêng;
+`MeetingMedia` và `MediaFeed` là boundary cho adapter mobile/desktop sau này.
+`gatherOffer` chờ ICE gathering hoàn tất trước khi gửi SDP. Mỗi AUDIO/VIDEO/SCREEN có
+PeerConnection riêng theo giao thức SFU. Camera/micro mặc định tắt. Mất signaling sẽ
+dừng capture, thử RESUME_ROOM trong tối đa 2 phút, đồng bộ lại room/chat/files/media;
+người dùng chủ động bật lại camera/micro sau khi phục hồi. Trường hợp phiên hết hạn,
+bị thay thế thiết bị hoặc hết thời gian giữ phòng được trả về sảnh/đăng nhập.
+
+## Cấu hình Internet
+
+Các khóa mới có thể đặt trong file server riêng hoặc biến môi trường tương ứng:
+
+| Khóa | Biến môi trường | Mặc định |
+| --- | --- | --- |
+| `web.enabled` | `MMR_WEB_ENABLED` | `false` |
+| `web.bind` | `MMR_WEB_BIND` | `127.0.0.1` |
+| `web.port` | `MMR_WEB_PORT` | `9443` HTTPS + static Flutter |
+| `web.ws.port` | `MMR_WEB_WS_PORT` | `9444` WSS |
+| `web.origins` | `MMR_WEB_ORIGINS` | `https://localhost:9443,http://localhost:8080` |
+| `web.signaling.url` | `MMR_WEB_SIGNALING_URL` | `wss://localhost:9444/signaling` |
+| `web.static.root` | `MMR_WEB_STATIC_ROOT` | `web_client/build/web` |
+| `web.keystore` | `MMR_WEB_KEYSTORE` | Rỗng: dùng auth TLS hiện tại cho HTTPS/WSS |
+| `web.keystore.password` | `MMR_WEB_KEYSTORE_PASSWORD` | Mật khẩu local của script; phải thay ở môi trường thật |
+| `web.ice.servers` | `MMR_WEB_ICE_SERVERS` | JSON array `[]` |
+
+Ví dụ origin triển khai là `https://meet.example.com`; đặt `web.origins` đúng origin,
+`web.signaling.url=wss://meet.example.com/signaling`. Dùng chứng chỉ được trình duyệt tin cậy.
+Có thể reverse proxy cổng 443 tới HTTPS 9443 và WSS 9444 (upstream TLS với cấu hình trust
+đúng); chuyển `/signaling` với HTTP Upgrade/Connection và timeout dài hơn heartbeat.
+Đặt `API_BASE_URL` khi web/API khác origin; đặt `SIGNALING_URL` nếu cần override lúc build.
+Không để URL localhost trong bản build dùng cho người khác.
+
+```powershell
+# Giá trị minh họa; không ghi thông tin xác thực thật vào Git.
+$env:MMR_WEB_ORIGINS = 'https://meet.example.com'
+$env:MMR_WEB_SIGNALING_URL = 'wss://meet.example.com/signaling'
+$env:MMR_WEB_ICE_SERVERS = '[{"urls":["stun:stun.example.com:3478"]},{"urls":["turn:turn.example.com:3478?transport=udp","turns:turn.example.com:5349?transport=tcp"],"username":"temporary-user","credential":"temporary-credential"}]'
+```
+
+`/ice` là chỗ cấu hình ICE của trình duyệt. Khi dùng TURN, cấp credential hạn chế thời gian
+và xoay theo vận hành của TURN; bản này chưa có dịch vụ tự cấp TURN REST credential.
+Biến `MMR_MEDIA_PUBLIC_IP` khai báo địa chỉ public SFU khi có NAT 1:1.
+`MMR_MEDIA_PORT_MIN`/`MMR_MEDIA_PORT_MAX` giới hạn dải UDP; phải mở/forward cùng dải trên firewall/NAT.
+`MMR_MEDIA_ICE_SERVERS` là JSON array cấu hình ICE riêng của Pion nếu SFU cần STUN/TURN;
+không nhầm với ICE của trình duyệt. Control HTTP của Pion vẫn chỉ bind loopback và giữ
+secret server-only. WSS/HTTPS không thay cho đường media UDP; cần kiểm thử qua mạng di động
+và mạng hạn chế UDP. SFU hiện chỉ bật ICE UDP/IPv4.
+
+## Kiểm thử và giới hạn nghiệm thu
+
+```powershell
+# Unit/widget test và phân tích/build Flutter:
+cd web_client
+flutter test
+flutter analyze
+flutter build web --release --no-web-resources-cdn
+cd ..
+
+# Backend: dùng mvn hoặc Maven đi kèm NetBeans:
+mvn '-Dtest=server.web.*Test,server.signalingapi.*Test,client.meeting.RoomDeltaTest,client.auth.LobbyCacheTest' test
+
+# Kiểm chứng media thật, cần trình duyệt, Flutter, Java native dependencies và SFU build được:
+./scripts/test-web-interop.ps1
+```
+
+`WebApiServerTest` dùng chứng chỉ và session giả lập riêng: HTTPS, CORS, Bearer precedence,
+giới hạn JSON, lỗi database không lộ chi tiết. `WebTransportTest` chạy cả TCP/TLS và WSS
+thật: xác thực bắt buộc, event chung, thu hồi phiên đóng cả hai, từ chối origin/URL sai.
+`WebRoomInteropTest` dùng room/chat service và JDBC thật với H2: tạo phòng qua HTTPS,
+WSS host + JavaFX TCP/TLS guest, chat hai chiều, từ chối thao tác host từ guest, khóa phòng,
+duyệt thành viên, RESUME_ROOM qua WSS mới và chuyển host sang JavaFX trước khi đóng phòng.
+Flutter test kiểm tra framing MMRF, lỗi/tệp hỏng, HTTP error/session header và bố cục
+390×844/1440×900. `WebFileInteropTest` kiểm chứng HTTPS → JavaFX và chiều ngược lại,
+SHA-256 và quyền thành viên bằng JDBC repository/storage thật với database H2 tách biệt.
+`BrowserMediaInteropTest` chạy Pion production và nguồn VP8/PCM tổng hợp cùng các lớp native
+media JavaFX. Script build một entry point Flutter release riêng; mở URL
+`MMR_WEB_INTEROP_OPEN` và nhấn **Kiểm chứng media** trong 3 phút. Bài test chỉ pass khi
+trình duyệt nhận VP8/Opus từ JavaFX và JavaFX decode được cả hình lẫn thoại từ trình duyệt.
+Không mở thiết bị hay dùng DB thật.
+
+Kết quả ngày 09/12/2026: HTTPS/WSS và các test hồi quy đã qua; Flutter unit/widget test,
+analyzer và release build đã qua; bố cục 390×844 và 1440×900 đã qua widget test, trang đăng
+nhập cũng đã được xem trực tiếp ở 390 px. File interop hai chiều 70.000 byte qua H2 đã qua,
+kèm kiểm tra tài khoản ngoài phòng bị từ chối. Media interop qua Flutter release đã qua:
+JavaFX nhận 55 frame video và 11.040 frame âm thanh; trình duyệt nhận hình VP8 và RTP Opus
+từ JavaFX. Flutter Chrome test runner trên máy này bị kẹt ở bước bootstrap iframe trong
+cả chế độ DDC và Wasm; vì vậy script dùng ứng dụng Flutter release để kiểm chứng trực tiếp.
+
+Bộ Java đầy đủ chạy 64 test: 59 qua, 4 bỏ qua theo điều kiện, 1 lỗi vị trí popup trong
+`MeetingDeviceMenusTest.popoversSitAboveTheirButtonsAndAdvancedSettingsCloseThem`.
+Lỗi này cũng tái hiện trên bản HEAD chưa sửa, được archive riêng dưới `target/baseline-ui-20261209`;
+không phải khác biệt do phần web. Các test web và interop phòng/tệp đều qua. Test media
+trực tiếp là lượt chạy riêng và đã qua như nêu trên.
+
+Nghiệm thu tích hợp với backend đang vận hành:
+
+- Hai tài khoản web/JavaFX vào cùng phòng; xác nhận hình và thoại cả hai chiều.
+- Một tài khoản dùng được trên hai loại client; quyền thay thế thiết bị vẫn theo chính sách hiện tại.
+- Chat hai chiều, tải tệp web → desktop và desktop → web, checksum khớp; thử ngắt upload rồi retry.
+- Host khóa/mở phòng, bật duyệt, duyệt/từ chối, tắt mic/camera, kick, chuyển host và đóng phòng.
+- Ngắt WSS dưới 2 phút rồi nối lại: room/host được giữ, thiết bị tắt; thử hết grace/thu hồi phiên.
+- Kiểm tra SMTP/OTP với email thử nghiệm, Chrome/Edge, Safari và điện thoại HTTPS thực tế.
+
+Giới hạn: web buffer tệp trong RAM và giới hạn 64 MiB; upload lỗi có thể retry/resume khi
+vẫn giữ trang và nguồn trong RAM, download retry bắt đầu lại. V1 chia sẻ hình màn hình,
+chưa gửi âm thanh hệ thống từ web. Tối đa 6 camera từ xa cùng lúc theo giới hạn SFU;
+micro của các thành viên vẫn được nhận riêng. Không đảm bảo chia sẻ màn hình trên mọi
+trình duyệt điện thoại; UI hiển thị lỗi hỗ trợ/quyền. Autoplay có thể cần nút Bật âm thanh.
+Chưa có thông báo đẩy, cuộc gọi nền mobile hay app cài đặt. Kiểm thử synthetic không thay
+cho nghiệm thu thiết bị thật, SMTP, database và các mạng Internet thực tế.

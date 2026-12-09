@@ -1,0 +1,31 @@
+param([switch]$SkipWebBuild)
+. (Join-Path $PSScriptRoot 'common.ps1')
+$previousWebEnabled = $env:MMR_WEB_ENABLED
+$previousWebKeystore = $env:MMR_WEB_KEYSTORE
+$previousWebPassword = $env:MMR_WEB_KEYSTORE_PASSWORD
+Push-Location -LiteralPath $projectRoot
+try {
+    if (-not $SkipWebBuild) {
+        Push-Location -LiteralPath (Join-Path $projectRoot 'web_client')
+        try {
+            & flutter pub get
+            if ($LASTEXITCODE -ne 0) { throw 'Flutter dependencies failed.' }
+            & flutter build web --release --no-web-resources-cdn
+            if ($LASTEXITCODE -ne 0) { throw 'Flutter Web build failed.' }
+        } finally { Pop-Location }
+    }
+    if (-not $env:MMR_WEB_KEYSTORE) {
+        & (Join-Path $PSScriptRoot 'init-web-tls.ps1')
+    }
+    $env:MMR_WEB_ENABLED = 'true'
+    if (-not $env:MMR_WEB_KEYSTORE) { $env:MMR_WEB_KEYSTORE = 'config/web-dev.p12' }
+    if (-not $env:MMR_WEB_KEYSTORE_PASSWORD) { $env:MMR_WEB_KEYSTORE_PASSWORD = 'changeit-web-local-only' }
+    $maven = Resolve-Maven
+    & $maven -B '-Dexec.mainClass=server.Main' compile exec:java
+    if ($LASTEXITCODE -ne 0) { throw 'Web meeting server failed; no database migration was applied.' }
+} finally {
+    $env:MMR_WEB_ENABLED = $previousWebEnabled
+    $env:MMR_WEB_KEYSTORE = $previousWebKeystore
+    $env:MMR_WEB_KEYSTORE_PASSWORD = $previousWebPassword
+    Pop-Location
+}

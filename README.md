@@ -1,5 +1,8 @@
 # Mini Meeting Room
 
+Flutter Web dùng chung backend: xem [kiến trúc, cách chạy HTTPS/WSS và kiểm thử](WEB_CLIENT.md).
+Chạy `./scripts/start-web-meeting-server.ps1` để bật web; mặc định các script desktop vẫn dùng cấu hình hiện có.
+
 Ứng dụng họp trực tuyến cho Windows, gồm Java/JavaFX client, Java server,
 signaling TCP/TLS, Go/Pion SFU và MySQL. Hai điểm chạy chính là `client.Main`
 và `server.Main`.

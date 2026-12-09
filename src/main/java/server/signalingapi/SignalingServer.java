@@ -34,6 +34,32 @@ import javax.net.ssl.SSLSocket;
 
 /** Independent long-lived TLS server; authentication workers remain short-lived. */
 public final class SignalingServer implements AutoCloseable {
+    /** A transport carries the same validated control envelope and lifecycle on TLS and WSS. */
+    public interface Transport extends AutoCloseable {
+        default void begin() throws IOException {}
+        SignalMessage read(int maximum) throws IOException;
+        void write(byte[] encoded) throws IOException;
+        String remoteAddress();
+        @Override void close() throws IOException;
+    }
+
+    private static final class TlsTransport implements Transport {
+        private final SSLSocket socket;
+        private DataInputStream input;
+        private DataOutputStream output;
+        TlsTransport(SSLSocket socket) { this.socket = socket; }
+        public void begin() throws IOException {
+            socket.setSoTimeout(10000);
+            socket.startHandshake();
+            socket.setSoTimeout(20000);
+            input = new DataInputStream(socket.getInputStream());
+            output = new DataOutputStream(socket.getOutputStream());
+        }
+        public SignalMessage read(int maximum) throws IOException { return SignalWire.read(input, maximum); }
+        public void write(byte[] encoded) throws IOException { SignalWire.writeEncoded(output, encoded); }
+        public String remoteAddress() { return socket.getInetAddress().getHostAddress(); }
+        public void close() throws IOException { socket.close(); }
+    }
     public interface Handler {
         SignalMessage handle(Connection connection, SignalMessage request) throws Exception;
 
@@ -250,20 +276,27 @@ public final class SignalingServer implements AutoCloseable {
         while (!closed.get()) {
             try {
                 SSLSocket socket = (SSLSocket) listener.accept();
-                Connection connection;
-                synchronized (lifecycle) {
-                    if (closed.get() || !admission.tryAcquire()) {
-                        socket.close();
-                        continue;
-                    }
-                    connection = new Connection(socket, sequence.incrementAndGet());
-                    clients.put(connection.id, connection);
-                }
-                Thread.ofVirtual().name("meeting-reader").start(connection::readLoop);
+                try { attach(new TlsTransport(socket)); }
+                catch (IOException rejected) { socket.close(); }
             } catch (IOException failure) {
                 break;
             }
         }
+    }
+
+    /** Register WSS peers in the same admission, revocation, event and recovery machinery. */
+    public Connection attach(Transport transport) throws IOException {
+        Connection connection;
+        synchronized (lifecycle) {
+            if (closed.get() || !admission.tryAcquire()) {
+                transport.close();
+                throw new IOException("SERVER_BUSY");
+            }
+            connection = new Connection(transport, sequence.incrementAndGet());
+            clients.put(connection.id, connection);
+        }
+        Thread.ofVirtual().name("meeting-reader").start(connection::readLoop);
+        return connection;
     }
 
     private void validateSessions() {
@@ -320,7 +353,7 @@ public final class SignalingServer implements AutoCloseable {
     }
 
     public final class Connection {
-        private final SSLSocket socket;
+        private final Transport transport;
         private final String id = UUID.randomUUID().toString();
         private final long generation;
         private final long created = System.nanoTime();
@@ -383,7 +416,11 @@ public final class SignalingServer implements AutoCloseable {
         private volatile String disconnectReason = "MAT_KET_NOI";
 
         Connection(SSLSocket socket, long generation) {
-            this.socket = socket;
+            this(new TlsTransport(socket), generation);
+        }
+
+        Connection(Transport transport, long generation) {
+            this.transport = transport;
             this.generation = generation;
         }
 
@@ -396,7 +433,7 @@ public final class SignalingServer implements AutoCloseable {
         }
 
         String remoteAddress() {
-            return socket.getInetAddress().getHostAddress();
+            return transport.remoteAddress();
         }
 
         public SessionPrincipal principal() throws SignalException {
@@ -416,19 +453,18 @@ public final class SignalingServer implements AutoCloseable {
 
         private void readLoop() {
             try {
-                socket.setSoTimeout(10000);
-                socket.startHandshake();
-                socket.setSoTimeout(20000);
-                DataInputStream input = new DataInputStream(socket.getInputStream());
-                DataOutputStream output = new DataOutputStream(socket.getOutputStream());
-                Thread.ofVirtual().name("meeting-writer").start(() -> writeLoop(output));
+                transport.begin();
+                Thread.ofVirtual().name("meeting-writer").start(this::writeLoop);
                 JsonObject body = new JsonObject();
                 body.addProperty("maxFrameBytes", options.maxFrameBytes());
                 body.addProperty("protocolVersion", 1);
                 body.addProperty("maxParticipants", options.maxParticipants());
+                body.addProperty("serverFiles", Boolean.parseBoolean(
+                        server.config.ServerConfig.get("web.enabled", "false"))
+                        && Boolean.parseBoolean(server.config.ServerConfig.get("file.transfer.enabled", "true")));
                 send(message("SERVER_WELCOME", null, null, null, body));
                 while (!closed.get()) {
-                    SignalMessage request = SignalWire.read(input, options.maxFrameBytes());
+                    SignalMessage request = transport.read(options.maxFrameBytes());
                     if (request.requestId() == null
                             || !epoch.equals(request.serverEpoch())
                             || !id.equals(request.connectionId())
@@ -740,7 +776,7 @@ public final class SignalingServer implements AutoCloseable {
             }
         }
 
-        private void writeLoop(DataOutputStream output) {
+        private void writeLoop() {
             try {
                 while (!closed.get()) {
                     byte[] bytes = outbound.poll(1, TimeUnit.SECONDS);
@@ -749,7 +785,7 @@ public final class SignalingServer implements AutoCloseable {
                             if (closed.get()) return;
                             queuedBytes -= bytes.length;
                         }
-                        SignalWire.writeEncoded(output, bytes);
+                        transport.write(bytes);
                     }
                 }
             } catch (Exception failure) {
@@ -790,7 +826,7 @@ public final class SignalingServer implements AutoCloseable {
                 queuedBytes = 0;
             }
             try {
-                socket.close();
+                transport.close();
             } catch (IOException ignored) {
             }
             if (inFlight.get() == 0) disconnect();

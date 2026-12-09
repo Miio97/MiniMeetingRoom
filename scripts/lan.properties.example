@@ -1,0 +1,13 @@
+# Copy to config/lan.properties. Shared non-secret network settings for both roles.
+lan.host=192.168.1.26
+lan.bind=192.168.1.26
+auth.port=8443
+signaling.port=8444
+file.transfer.port=9001
+web.port=9443
+web.ws.port=9444
+# Internal Java -> Pion control only; never expose this port to clients.
+media.control.port=8767
+# UDP range for WebRTC audio/video on the LAN.
+media.port.min=50000
+media.port.max=50100
