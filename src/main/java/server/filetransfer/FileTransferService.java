@@ -35,6 +35,14 @@ public final class FileTransferService {
     private final TransferConfig config;
     private final Map<Long, Integer> userCounts = new ConcurrentHashMap<>();
     private final Semaphore slots;
+    private final Object lifecycle = new Object();
+    private final java.util.concurrent.Phaser operations = new java.util.concurrent.Phaser(1);
+    private boolean closing;
+    private volatile java.util.function.LongConsumer changed = ignored -> {};
+
+    public void onChanged(java.util.function.LongConsumer listener) {
+        changed = java.util.Objects.requireNonNull(listener);
+    }
 
     public FileTransferService(
             FileMetadataRepository repository, TransferStorage storage, TransferConfig config) {
@@ -45,6 +53,32 @@ public final class FileTransferService {
     }
 
     public void handle(
+            Frame request, DataInputStream input, DataOutputStream output, Runnable activity)
+            throws IOException, SQLException {
+        synchronized (lifecycle) {
+            if (closing) throw failure("STORAGE_CLOSED", "Dịch vụ tệp đang dừng.");
+            operations.register();
+        }
+        try { handleActive(request, input, output, activity); }
+        finally { operations.arriveAndDeregister(); }
+    }
+
+    /** Hold the process storage lock until requests on every shared transport have finished. */
+    public void closeStorageWhenIdle(Runnable release) {
+        int phase;
+        synchronized (lifecycle) {
+            if (closing) return;
+            closing = true;
+            phase = operations.arriveAndDeregister();
+        }
+        if (operations.isTerminated()) release.run();
+        else Thread.ofVirtual().name("shared-file-storage-close").start(() -> {
+            operations.awaitAdvance(phase);
+            release.run();
+        });
+    }
+
+    private void handleActive(
             Frame request, DataInputStream input, DataOutputStream output, Runnable activity)
             throws IOException, SQLException {
         String token = string(request.header(), "token", 256);
@@ -283,6 +317,7 @@ public final class FileTransferService {
                             generation,
                             token);
             storage.completed(session);
+            changed.accept(room);
             send(output, Type.UPLOAD_COMPLETE, request, metadata);
             event(
                     "UPLOAD_COMPLETED durationMs=" + (System.nanoTime() - started) / 1_000_000,
@@ -392,6 +427,15 @@ public final class FileTransferService {
 
     /** Recover a committed file whose acknowledgement/manifest cleanup was interrupted. */
     public void reconcile() throws SQLException, IOException {
+        synchronized (lifecycle) {
+            if (closing) return;
+            operations.register();
+        }
+        try { reconcileActive(); }
+        finally { operations.arriveAndDeregister(); }
+    }
+
+    private void reconcileActive() throws SQLException, IOException {
         for (var session : storage.pendingSessions()) {
             if (!session.lock().tryLock()) continue;
             try {

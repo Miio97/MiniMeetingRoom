@@ -1,0 +1,376 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/rendering.dart';
+
+import '../core/api_client.dart';
+import '../media/meeting_media.dart';
+import '../platform/platform.dart';
+import '../signaling/signaling_client.dart';
+import '../state/app_controller.dart';
+
+part 'auth_view.dart';
+part 'workspace_view.dart';
+part 'meeting_view.dart';
+part 'collaboration_view.dart';
+
+const _background = Color(0xfff7f8fc);
+const _surface = Color(0xffffffff);
+const _accent = Color(0xff6c5ce7);
+const _teal = Color(0xff008575);
+const _tileSurface = Color(0xff28243d);
+Color _muted(BuildContext context) =>
+    Theme.of(context).colorScheme.onSurfaceVariant;
+Color _line(BuildContext context) =>
+    Theme.of(context).colorScheme.outlineVariant;
+Color _elevated(BuildContext context) =>
+    Theme.of(context).brightness == Brightness.dark
+    ? const Color(0xff21252f)
+    : const Color(0xfff4f5f9);
+Color _avatarColor(String name) {
+  var hash = 0;
+  for (final unit in name.codeUnits) {
+    hash = (31 * hash + unit).toSigned(32);
+  }
+  const colors = [
+    Color(0xff6c5ce7),
+    Color(0xff268a80),
+    Color(0xff9b587d),
+    Color(0xff517da6),
+    Color(0xff957346),
+    Color(0xff568567),
+  ];
+  return colors[hash % colors.length];
+}
+
+Widget _fieldLabel(String label, Widget child) => Column(
+  crossAxisAlignment: CrossAxisAlignment.stretch,
+  mainAxisSize: MainAxisSize.min,
+  children: [
+    Text(
+      label,
+      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+    ),
+    const SizedBox(height: 8),
+    child,
+  ],
+);
+Widget _themeSelector(AppController app) => Builder(
+  builder: (context) => Container(
+    padding: const EdgeInsets.all(4),
+    decoration: BoxDecoration(
+      color: _elevated(context),
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Row(
+      children: [
+        for (final choice in [(false, 'Sáng'), (true, 'Tối')])
+          TextButton.icon(
+            onPressed: () {
+              if (app.darkMode != choice.$1) app.toggleTheme();
+            },
+            style: TextButton.styleFrom(
+              backgroundColor: app.darkMode == choice.$1
+                  ? _accent
+                  : Colors.transparent,
+              foregroundColor: app.darkMode == choice.$1
+                  ? Colors.white
+                  : _muted(context),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(9),
+              ),
+            ),
+            icon: Icon(
+              choice.$1 ? Icons.dark_mode_outlined : Icons.light_mode_outlined,
+              size: 15,
+            ),
+            label: Text(choice.$2),
+          ),
+      ],
+    ),
+  ),
+);
+String _initials(String name) => name.trim().isEmpty
+    ? '?'
+    : name
+          .trim()
+          .split(RegExp(r'\s+'))
+          .take(2)
+          .map((s) => s.characters.first)
+          .join()
+          .toUpperCase();
+String _duration(int seconds) => [
+  seconds ~/ 3600,
+  seconds ~/ 60 % 60,
+  seconds % 60,
+].map((v) => v.toString().padLeft(2, '0')).join(':');
+String _date(String? value) {
+  final d = DateTime.tryParse(value ?? '')?.toLocal();
+  if (d == null) return '—';
+  String pad(int n) => '$n'.padLeft(2, '0');
+  return '${pad(d.day)}/${pad(d.month)}/${d.year}, ${pad(d.hour)}:${pad(d.minute)}';
+}
+
+class MeetingApp extends StatelessWidget {
+  final AppController controller;
+  const MeetingApp({super.key, required this.controller});
+  ThemeData _theme(bool dark) {
+    final scheme =
+        ColorScheme.fromSeed(
+          seedColor: _accent,
+          brightness: dark ? Brightness.dark : Brightness.light,
+          primary: _accent,
+          surface: dark ? const Color(0xff181b23) : _surface,
+        ).copyWith(
+          onSurface: dark ? const Color(0xfff3f4f6) : const Color(0xff1f2430),
+          onSurfaceVariant: dark
+              ? const Color(0xff9aa0ae)
+              : const Color(0xff5b6475),
+          outlineVariant: dark
+              ? const Color(0xff2c313d)
+              : const Color(0xffd5d9e2),
+          primaryContainer: dark
+              ? const Color(0xff342d55)
+              : const Color(0xffeeebff),
+          onPrimaryContainer: dark
+              ? const Color(0xffc5baff)
+              : const Color(0xff5940bf),
+          surfaceContainerHighest: dark
+              ? const Color(0xff21252f)
+              : const Color(0xfff4f5f9),
+        );
+    return ThemeData(
+      useMaterial3: true,
+      colorScheme: scheme,
+      scaffoldBackgroundColor: dark ? const Color(0xff0f1117) : _background,
+      fontFamily: 'Noto Sans',
+      fontFamilyFallback: const ['Noto Sans'],
+      textTheme: const TextTheme(
+        bodyMedium: TextStyle(fontSize: 13, letterSpacing: 0),
+        bodyLarge: TextStyle(fontSize: 13, letterSpacing: 0),
+        bodySmall: TextStyle(fontSize: 12, letterSpacing: 0),
+        labelLarge: TextStyle(
+          fontSize: 13,
+          letterSpacing: 0,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      appBarTheme: AppBarTheme(
+        backgroundColor: scheme.surface,
+        scrolledUnderElevation: 0,
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        isDense: true,
+        filled: true,
+        fillColor: scheme.surface,
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 14,
+          vertical: 11,
+        ),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide(color: scheme.outlineVariant),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide(color: scheme.outlineVariant),
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(48, 42),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+          textStyle: const TextStyle(
+            fontFamily: 'Noto Sans',
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+          ),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(48, 42),
+          backgroundColor: scheme.surfaceContainerHighest,
+          foregroundColor: scheme.onSurface,
+          side: BorderSide(color: scheme.outlineVariant),
+          textStyle: const TextStyle(
+            fontFamily: 'Noto Sans',
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+          ),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+        ),
+      ),
+      cardTheme: CardThemeData(
+        margin: EdgeInsets.zero,
+        elevation: 0,
+        color: scheme.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: scheme.outlineVariant),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: scheme.surface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ),
+      dividerTheme: DividerThemeData(
+        color: scheme.outlineVariant,
+        thickness: 1,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: controller,
+    builder: (context, _) => MaterialApp(
+      title: 'Mini Meeting Room',
+      debugShowCheckedModeBanner: false,
+      theme: _theme(false),
+      darkTheme: _theme(true),
+      themeMode: controller.darkMode ? ThemeMode.dark : ThemeMode.light,
+      home: _Home(app: controller),
+    ),
+  );
+}
+
+class _Home extends StatelessWidget {
+  final AppController app;
+  const _Home({required this.app});
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: SafeArea(
+      child: Column(
+        children: [
+          if (app.busy || app.recovering)
+            const LinearProgressIndicator(minHeight: 2),
+          if (app.error != null)
+            _Notice(app.error!, error: true, onClose: app.clearError),
+          if (app.info != null) _Notice(app.info!),
+          Expanded(
+            child: app.user == null
+                ? _auth(context)
+                : app.waiting
+                ? _waiting()
+                : app.room != null
+                ? _Meeting(app: app)
+                : app.lastMeeting != null
+                ? _Ended(app: app)
+                : _Workspace(app: app),
+          ),
+        ],
+      ),
+    ),
+  );
+  Widget _auth(BuildContext context) => _AuthView(app: app);
+  Widget _waiting() => Center(
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: SizedBox(
+        width: 460,
+        child: Card(
+          child: Padding(
+            padding: const EdgeInsets.all(32),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.hourglass_top_rounded,
+                  size: 48,
+                  color: _accent,
+                ),
+                const SizedBox(height: 24),
+                const Text(
+                  'Đang chờ chủ phòng duyệt',
+                  style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Yêu cầu đã được gửi. Bạn sẽ tự động vào phòng khi được chấp nhận.',
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 24),
+                const LinearProgressIndicator(),
+                const SizedBox(height: 24),
+                OutlinedButton(
+                  onPressed: app.busy || !app.signal.connected
+                      ? null
+                      : () => app.perform(() => app.leave()),
+                  child: const Text('Hủy yêu cầu'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _Brand extends StatelessWidget {
+  const _Brand();
+  @override
+  Widget build(BuildContext context) => const Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      DecoratedBox(
+        decoration: BoxDecoration(
+          color: _accent,
+          borderRadius: BorderRadius.all(Radius.circular(10)),
+        ),
+        child: Padding(
+          padding: EdgeInsets.all(8),
+          child: Icon(Icons.videocam_rounded, color: Colors.white, size: 24),
+        ),
+      ),
+      SizedBox(width: 10),
+      Flexible(
+        child: Text(
+          'Mini Meeting',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+        ),
+      ),
+    ],
+  );
+}
+
+class _Notice extends StatelessWidget {
+  final String text;
+  final bool error;
+  final VoidCallback? onClose;
+  const _Notice(this.text, {this.error = false, this.onClose});
+  @override
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    color: error
+        ? Theme.of(context).colorScheme.errorContainer
+        : Theme.of(context).colorScheme.secondaryContainer,
+    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+    child: Row(
+      children: [
+        Icon(error ? Icons.error_outline : Icons.info_outline, size: 20),
+        const SizedBox(width: 12),
+        Expanded(child: Text(text)),
+        if (onClose != null)
+          IconButton(
+            tooltip: 'Đóng thông báo',
+            onPressed: onClose,
+            icon: const Icon(Icons.close),
+          ),
+      ],
+    ),
+  );
+}

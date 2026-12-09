@@ -21,6 +21,10 @@ node_modules/
 *.test
 *.out
 
+# Flutter generated state
+.dart_tool/
+.flutter-plugins-dependencies
+
 # Personal IDE and operating-system files
 .idea/
 .vscode/

@@ -136,7 +136,9 @@ public final class MeetingServerMain {
                                                     ServerConfig.get("auth.bind", "127.0.0.1"),
                                                     ServerConfig.getInt("auth.port", 8443)),
                                             new ApplicationService(auth, authRooms)::handle,
-                                            rooms)) {
+                                            rooms);
+                            var web = server.web.WebGateway.create(tls, auth::handle, rooms,
+                                    signaling, legacyFiles, transferConfig)) {
                         roomRepository.setReopenGuard(contentCleanup);
                         authRooms.setReopenGuard(contentCleanup);
                         meetingHandler.cleanupStatus(contentCleanup::isPending);
@@ -150,6 +152,7 @@ public final class MeetingServerMain {
                         Thread shutdown =
                                 new Thread(
                                         () -> {
+                                            if (web != null) web.close();
                                             try {
                                                 signaling.close();
                                             } finally {
@@ -174,6 +177,7 @@ public final class MeetingServerMain {
                         try {
                             authServer.start();
                             signaling.start();
+                            if (web != null) web.start();
                             System.out.println("MMR_MEETING_SERVER_READY");
                             signaling.awaitTermination();
                         } finally {

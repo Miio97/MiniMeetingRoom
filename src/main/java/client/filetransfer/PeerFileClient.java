@@ -51,6 +51,15 @@ public final class PeerFileClient implements AutoCloseable {
     private SSLServerSocket listener;
     private PeerTls tls;
     private boolean closed;
+    private String serverToken;
+    private long serverRoom;
+
+    /** Enabled only when the server advertises a shared browser/desktop file transport. */
+    public synchronized void useServerFiles(String token, long roomId) {
+        if (listener != null || !offers.isEmpty()) throw new IllegalStateException("FILES_ALREADY_STARTED");
+        serverToken = Objects.requireNonNull(token);
+        serverRoom = roomId;
+    }
 
     public PeerFileClient(Supplier<InetAddress> localAddress, Signaling signaling) {
         this.localAddress = Objects.requireNonNull(localAddress);
@@ -64,11 +73,16 @@ public final class PeerFileClient implements AutoCloseable {
 
     public FileMetadata upload(Upload upload, Cancellation cancellation, ProgressListener progress)
             throws IOException {
+        if (serverToken != null) return localFiles.upload(serverToken, upload, cancellation, progress);
         return share(upload, cancellation, progress, false);
     }
 
     public FileMetadata uploadOwned(Upload upload, Cancellation cancellation, ProgressListener progress)
             throws IOException {
+        if (serverToken != null) {
+            try { return localFiles.upload(serverToken, upload, cancellation, progress); }
+            finally { deleteOwned(upload.source()); }
+        }
         try {
             return share(upload, cancellation, progress, true);
         } catch (IOException | RuntimeException failure) {
@@ -131,6 +145,7 @@ public final class PeerFileClient implements AutoCloseable {
     }
 
     public List<FileMetadata> listFiles(long afterId, Cancellation cancellation) throws IOException {
+        if (serverToken != null) return localFiles.listFiles(serverToken, serverRoom, afterId, cancellation);
         synchronized (this) {
             ensureOpen();
         }
@@ -163,6 +178,7 @@ public final class PeerFileClient implements AutoCloseable {
 
     public Path download(FileMetadata file, Path destination, Cancellation cancellation,
             ProgressListener progress) throws IOException {
+        if (serverToken != null) return localFiles.download(serverToken, file, destination, cancellation, progress);
         FileTransferClient.validateFile(file);
         cancellation.check();
         Path target = destination.toAbsolutePath().normalize();
@@ -279,6 +295,7 @@ public final class PeerFileClient implements AutoCloseable {
     }
 
     public FileMetadata cancelUpload(UUID shareId) throws IOException {
+        if (serverToken != null) return localFiles.cancelUpload(serverToken, shareId);
         Offer offer = offers.remove(shareId);
         if (offer != null) offer.withdraw();
         JsonObject body = new JsonObject();

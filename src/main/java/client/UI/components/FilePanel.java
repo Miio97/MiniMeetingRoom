@@ -173,7 +173,8 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
         FileChooser chooser = new FileChooser();
         chooser.setTitle("Chọn tệp để chia sẻ trong phòng");
         File source = chooser.showOpenDialog(manager.stage());
-        if (source == null || !confirmShare(manager.stage(), source.getName()) || disposed) return;
+        if (source == null || disposed) return;
+        if (!session.serverFiles() && !confirmShare(manager.stage(), source.getName())) return;
         TransferRow row = new TransferRow(source.getName());
         row.source = source.toPath();
         row.uploadId = UUID.randomUUID();
