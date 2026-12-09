@@ -84,7 +84,7 @@ class _AuthViewState extends State<_AuthView> {
       'username' =>
         mode == 'register'
             ? 'Không có khoảng trắng; phân biệt hoa/thường'
-            : 'Nhập đúng chữ hoa/thường',
+            : 'Tên đăng nhập của bạn',
       'displayName' => 'Ví dụ: Minh Anh',
       'email' => 'ban@example.com',
       'confirmPassword' => 'Xác nhận mật khẩu',
@@ -93,12 +93,24 @@ class _AuthViewState extends State<_AuthView> {
       _ => 'Mã OTP 6 số',
     };
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.only(bottom: 16),
       child: _fieldLabel(
         label,
         TextField(
           controller: fields[key],
           obscureText: secret && !showPassword,
+          autofillHints: key == 'username'
+              ? const [AutofillHints.username]
+              : key == 'password'
+              ? [
+                  mode == 'register'
+                      ? AutofillHints.newPassword
+                      : AutofillHints.password,
+                ]
+              : key == 'email'
+              ? const [AutofillHints.email]
+              : null,
+          textInputAction: secret ? TextInputAction.done : TextInputAction.next,
           autocorrect: !secret,
           enableSuggestions: !secret,
           keyboardType: key == 'email'
@@ -132,162 +144,217 @@ class _AuthViewState extends State<_AuthView> {
     builder: (context, constraints) {
       final wide = constraints.maxWidth >= 900;
       final app = widget.app;
-      final form = Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (mode != 'login' && mode != 'register') ...[
-            Text(
-              title,
-              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 16),
-          ],
-          if (['login', 'register'].contains(mode))
-            field('username', 'Tên đăng nhập'),
-          if (mode == 'register') field('displayName', 'Tên hiển thị'),
-          if (mode != 'login') field('email', 'Email'),
-          if (['verify', 'resetConfirm'].contains(mode))
-            field('otp', 'Mã OTP 6 số'),
-          if (['login', 'register', 'resetConfirm'].contains(mode))
-            field(
-              'password',
-              mode == 'resetConfirm' ? 'Mật khẩu mới' : 'Mật khẩu',
-              secret: true,
-            ),
-          if (mode == 'register')
-            field('confirmPassword', 'Nhập lại mật khẩu', secret: true),
-          const SizedBox(height: 6),
-          FilledButton(
-            onPressed: app.busy ? null : submit,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  mode == 'login'
-                      ? 'Đăng nhập'
-                      : mode == 'register'
-                      ? 'Tạo tài khoản'
-                      : mode == 'reset'
-                      ? 'Gửi mã OTP'
-                      : 'Tiếp tục',
-                ),
-                if (mode == 'login') ...[
-                  const SizedBox(width: 10),
-                  const Icon(Icons.arrow_forward, size: 16),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(height: 10),
-          if (mode == 'verify')
-            TextButton(
-              onPressed: app.busy
-                  ? null
-                  : () => app.perform(() async {
-                      await app.account('RESEND_REGISTRATION_OTP', {
-                        'email': fields['email']!.text,
-                        'registrationChallenge': challenge,
-                      });
-                      app.info = 'Đã yêu cầu gửi lại mã OTP.';
-                    }),
-              child: const Text('Gửi lại mã OTP'),
-            ),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: OutlinedButton(
-              onPressed: app.busy
-                  ? null
-                  : () => setState(
-                      () => mode = mode == 'login' ? 'reset' : 'login',
-                    ),
-              child: Text(mode == 'login' ? 'Quên mật khẩu?' : 'Về đăng nhập'),
-            ),
-          ),
-        ],
-      );
-      final right = Padding(
-        padding: EdgeInsets.fromLTRB(wide ? 40 : 24, 28, wide ? 40 : 24, 24),
+      final login = mode == 'login';
+      final form = AutofillGroup(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            if (!wide) ...[const _Brand(), const SizedBox(height: 24)],
-            const Row(
-              children: [
-                Flexible(
-                  child: Text(
-                    'Chào mừng bạn',
-                    style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700),
-                  ),
-                ),
-                SizedBox(width: 10),
-                Icon(Icons.waving_hand_rounded, size: 24),
-              ],
-            ),
-            const SizedBox(height: 18),
             Text(
-              'Một cuộc trò chuyện hay bắt đầu từ đây.',
-              style: TextStyle(color: _muted(context)),
-            ),
-            const SizedBox(height: 18),
-            Container(
-              padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surface,
-                borderRadius: BorderRadius.circular(12),
+              login ? 'Chào mừng bạn' : title,
+              style: const TextStyle(
+                fontSize: 32,
+                height: 1.3,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -1,
               ),
-              child: Row(
-                children: [
-                  for (final tab in [
-                    ('login', 'Đăng nhập'),
-                    ('register', 'Đăng ký'),
-                  ])
-                    Expanded(
-                      child: TextButton(
-                        onPressed: app.busy
-                            ? null
-                            : () => setState(() => mode = tab.$1),
-                        style: TextButton.styleFrom(
-                          backgroundColor: mode == tab.$1
-                              ? _elevated(context)
-                              : Colors.transparent,
-                          foregroundColor: mode == tab.$1
-                              ? Theme.of(context).colorScheme.onSurface
-                              : _muted(context),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              login
+                  ? 'Đăng nhập để gặp gỡ, chia sẻ và cùng nhau làm nên điều hay.'
+                  : mode == 'register'
+                  ? 'Tạo không gian kết nối của riêng bạn. Chỉ mất một phút.'
+                  : 'Kết nối lại với không gian làm việc của bạn.',
+              style: TextStyle(color: _muted(context), height: 1.7),
+            ),
+            const SizedBox(height: 28),
+            if (['login', 'register'].contains(mode)) ...[
+              Container(
+                padding: const EdgeInsets.all(5),
+                decoration: BoxDecoration(
+                  color: _elevated(context),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    for (final tab in [
+                      ('login', 'Đăng nhập'),
+                      ('register', 'Đăng ký'),
+                    ])
+                      Expanded(
+                        child: TextButton(
+                          onPressed: app.busy
+                              ? null
+                              : () => setState(() => mode = tab.$1),
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 15),
+                            backgroundColor: mode == tab.$1
+                                ? Theme.of(context).colorScheme.surface
+                                : Colors.transparent,
+                            foregroundColor: mode == tab.$1
+                                ? Theme.of(context).colorScheme.onSurface
+                                : _muted(context),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                          ),
+                          child: Text(
+                            tab.$2,
+                            style: const TextStyle(fontWeight: FontWeight.w700),
                           ),
                         ),
-                        child: Text(
-                          tab.$2,
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
                       ),
-                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 28),
+              field('username', 'Tên đăng nhập'),
+            ],
+            if (mode == 'register') field('displayName', 'Tên hiển thị'),
+            if (mode != 'login') field('email', 'Email'),
+            if (['verify', 'resetConfirm'].contains(mode))
+              field('otp', 'Mã OTP 6 số'),
+            if (['login', 'register', 'resetConfirm'].contains(mode))
+              field(
+                'password',
+                mode == 'resetConfirm' ? 'Mật khẩu mới' : 'Mật khẩu',
+                secret: true,
+              ),
+            if (mode == 'register')
+              field('confirmPassword', 'Nhập lại mật khẩu', secret: true),
+            if (login)
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: app.busy
+                      ? null
+                      : () => setState(() => mode = 'reset'),
+                  child: const Text('Quên mật khẩu?'),
+                ),
+              ),
+            const SizedBox(height: 14),
+            FilledButton(
+              onPressed: app.busy ? null : submit,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    login
+                        ? 'Đăng nhập'
+                        : mode == 'register'
+                        ? 'Tạo tài khoản'
+                        : mode == 'reset'
+                        ? 'Gửi mã OTP'
+                        : 'Tiếp tục',
+                  ),
+                  const SizedBox(width: 12),
+                  const Icon(Icons.arrow_forward_rounded, size: 18),
                 ],
               ),
             ),
-            const SizedBox(height: 18),
-            Expanded(child: SingleChildScrollView(child: form)),
-            const SizedBox(height: 18),
+            if (mode == 'verify')
+              TextButton(
+                onPressed: app.busy
+                    ? null
+                    : () => app.perform(() async {
+                        await app.account('RESEND_REGISTRATION_OTP', {
+                          'email': fields['email']!.text,
+                          'registrationChallenge': challenge,
+                        });
+                        app.info = 'Đã yêu cầu gửi lại mã OTP.';
+                      }),
+                child: const Text('Gửi lại mã OTP'),
+              ),
+            if (!login) ...[
+              const SizedBox(height: 12),
+              TextButton(
+                onPressed: app.busy
+                    ? null
+                    : () => setState(() => mode = 'login'),
+                child: const Text('Về đăng nhập'),
+              ),
+            ],
+            const SizedBox(height: 28),
             Row(
+              mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Expanded(
+                Icon(
+                  Icons.lock_outline_rounded,
+                  size: 15,
+                  color: _muted(context),
+                ),
+                const SizedBox(width: 8),
+                Flexible(
                   child: Text(
-                    'Kết nối bằng tài khoản của bạn',
+                    'Không gian riêng. Kết nối an tâm.',
                     style: TextStyle(fontSize: 12, color: _muted(context)),
                   ),
                 ),
-                OutlinedButton.icon(
-                  onPressed: app.toggleTheme,
-                  icon: Icon(
-                    app.darkMode
-                        ? Icons.light_mode_outlined
-                        : Icons.dark_mode_outlined,
-                    size: 15,
-                  ),
-                  label: Text(app.darkMode ? 'Sáng' : 'Tối'),
-                ),
               ],
+            ),
+          ],
+        ),
+      );
+      final right = ColoredBox(
+        color: Theme.of(context).colorScheme.surface,
+        child: Column(
+          children: [
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                wide ? 36 : 22,
+                22,
+                wide ? 36 : 22,
+                8,
+              ),
+              child: Row(
+                children: [
+                  if (!wide) const _Brand(),
+                  const Spacer(),
+                  IconButton.outlined(
+                    tooltip: app.darkMode ? 'Giao diện sáng' : 'Giao diện tối',
+                    onPressed: app.toggleTheme,
+                    icon: Icon(
+                      app.darkMode
+                          ? Icons.light_mode_outlined
+                          : Icons.dark_mode_outlined,
+                      size: 19,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, bounds) => SingleChildScrollView(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: wide ? 48 : 24,
+                    vertical: 30,
+                  ),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: math.max(0, bounds.maxHeight - 60),
+                    ),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 400),
+                        child: form,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(22),
+              child: Text(
+                'MINIMEETING  /  CÙNG NHAU, DÙ Ở ĐÂU',
+                style: TextStyle(
+                  fontSize: 10,
+                  letterSpacing: 1.5,
+                  color: _muted(context),
+                ),
+              ),
             ),
           ],
         ),
@@ -295,8 +362,8 @@ class _AuthViewState extends State<_AuthView> {
       return wide
           ? Row(
               children: [
-                const SizedBox(width: 430, child: _Welcome()),
-                Expanded(child: right),
+                const Expanded(flex: 51, child: _Welcome()),
+                Expanded(flex: 49, child: right),
               ],
             )
           : right;
@@ -307,83 +374,234 @@ class _AuthViewState extends State<_AuthView> {
 class _Welcome extends StatelessWidget {
   const _Welcome();
   @override
-  Widget build(BuildContext context) => Container(
-    decoration: const BoxDecoration(
-      gradient: LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [Color(0xff5142ad), Color(0xff25345d), Color(0xff143e48)],
-      ),
+  Widget build(BuildContext context) => ColoredBox(
+    color: _ink,
+    child: LayoutBuilder(
+      builder: (context, bounds) {
+        final padding = bounds.maxWidth > 600 ? 60.0 : 36.0;
+        return SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: bounds.maxHeight),
+            child: Padding(
+              padding: EdgeInsets.all(padding),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const _Brand(light: true),
+                  SizedBox(height: bounds.maxHeight > 750 ? 70 : 32),
+                  const Text(
+                    'ÍT KHOẢNG CÁCH. THÊM KẾT NỐI.',
+                    style: TextStyle(
+                      color: _lime,
+                      fontSize: 10,
+                      letterSpacing: 2,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  Text(
+                    'Không gian nhỏ.',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: bounds.maxWidth > 600 ? 50 : 38,
+                      letterSpacing: -2,
+                      height: 1.25,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  Text(
+                    'Ý tưởng lớn.',
+                    style: TextStyle(
+                      color: _lime,
+                      fontSize: bounds.maxWidth > 600 ? 50 : 38,
+                      letterSpacing: -2,
+                      height: 1.3,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  const Text(
+                    'Một nơi để gặp nhau, khơi mở ý tưởng\nvà đưa cả nhóm tiến về phía trước.',
+                    style: TextStyle(
+                      color: Color(0xffb9c9c0),
+                      fontSize: 14,
+                      height: 1.8,
+                    ),
+                  ),
+                  const SizedBox(height: 34),
+                  Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 500),
+                      child: const _MeetingIllustration(),
+                    ),
+                  ),
+                  const SizedBox(height: 32),
+                  const Wrap(
+                    spacing: 24,
+                    runSpacing: 12,
+                    children: [
+                      _WelcomeFeature(
+                        Icons.videocam_outlined,
+                        'Gặp gỡ trực tuyến',
+                      ),
+                      _WelcomeFeature(Icons.gesture_rounded, 'Tự do cộng tác'),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     ),
-    padding: const EdgeInsets.fromLTRB(40, 48, 40, 40),
-    child: const Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Icon(Icons.videocam_outlined, color: Color(0xffe2e5ee), size: 24),
-            SizedBox(width: 12),
-            Text(
-              'mini meeting',
-              style: TextStyle(
-                color: Color(0xfff3f4f6),
-                fontSize: 23,
-                fontWeight: FontWeight.bold,
-              ),
+  );
+}
+
+class _WelcomeFeature extends StatelessWidget {
+  final IconData icon;
+  final String text;
+  const _WelcomeFeature(this.icon, this.text);
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Icon(icon, size: 17, color: _lime),
+      const SizedBox(width: 8),
+      Text(
+        text,
+        style: const TextStyle(color: Color(0xffcfdbd1), fontSize: 11),
+      ),
+    ],
+  );
+}
+
+/// A decorative illustration, excluded from the meeting controls.
+class _MeetingIllustration extends StatelessWidget {
+  const _MeetingIllustration();
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: AspectRatio(
+      aspectRatio: 1.65,
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: const Color(0xff2a4137),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: const Color(0xff4a6050)),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x25000000),
+              blurRadius: 28,
+              offset: Offset(0, 18),
             ),
           ],
         ),
-        Spacer(),
-        Text(
-          'Không gian nhỏ.\nÝ tưởng lớn.',
-          style: TextStyle(
-            color: Color(0xfff3f4f6),
-            fontSize: 40,
-            height: 1.35,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        SizedBox(height: 24),
-        Text(
-          'Họp nhóm nhỏ, kết nối thật nhanh',
-          style: TextStyle(color: Color(0xffd2d5eb), fontSize: 14),
-        ),
-        SizedBox(height: 24),
-        Row(
+        child: Column(
           children: [
-            Icon(Icons.people_outline, color: Color(0xffe2e5ee)),
-            SizedBox(width: 12),
-            Flexible(
-              child: Text(
-                'Cùng nhau, ở bất cứ đâu',
-                style: TextStyle(color: Color(0xffd2d5eb), fontSize: 14),
+            Row(
+              children: [
+                for (var i = 0; i < 3; i++)
+                  Container(
+                    width: 5,
+                    height: 5,
+                    margin: const EdgeInsets.only(right: 5),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: .3),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                const Spacer(),
+                const Icon(
+                  Icons.videocam_outlined,
+                  size: 14,
+                  color: Color(0xffb8cfb7),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Expanded(
+              child: Row(
+                children: [
+                  for (final tile in [
+                    (Color(0xffd9e7bb), Color(0xff6a8555)),
+                    (Color(0xffe5c7ad), Color(0xff916953)),
+                    (Color(0xffb8d4cf), Color(0xff4f7c76)),
+                  ]) ...[
+                    if (tile.$1 != const Color(0xffd9e7bb))
+                      const SizedBox(width: 8),
+                    Expanded(
+                      child: LayoutBuilder(
+                        builder: (context, c) => Container(
+                          clipBehavior: Clip.antiAlias,
+                          decoration: BoxDecoration(
+                            color: tile.$1,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              Positioned(
+                                right: -18,
+                                top: -18,
+                                child: Container(
+                                  width: 70,
+                                  height: 70,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: tile.$2.withValues(alpha: .12),
+                                  ),
+                                ),
+                              ),
+                              Icon(
+                                Icons.person_rounded,
+                                size: math.min(c.maxWidth, c.maxHeight) * .85,
+                                color: tile.$2,
+                              ),
+                              const Positioned(
+                                bottom: 8,
+                                right: 8,
+                                child: Icon(
+                                  Icons.mic_off_rounded,
+                                  size: 12,
+                                  color: _ink,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
               ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                for (final icon in [
+                  Icons.mic_none_rounded,
+                  Icons.videocam_outlined,
+                  Icons.screen_share_outlined,
+                  Icons.call_end_rounded,
+                ])
+                  Container(
+                    width: 29,
+                    height: 26,
+                    margin: const EdgeInsets.symmetric(horizontal: 4),
+                    decoration: BoxDecoration(
+                      color: icon == Icons.call_end_rounded
+                          ? const Color(0xffd37a64)
+                          : const Color(0xff40594a),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(icon, size: 13, color: Colors.white),
+                  ),
+              ],
             ),
           ],
         ),
-        SizedBox(height: 24),
-        Row(
-          children: [
-            Icon(Icons.share_outlined, color: Color(0xffe2e5ee)),
-            SizedBox(width: 12),
-            Flexible(
-              child: Text(
-                'Chia sẻ ý tưởng dễ dàng',
-                style: TextStyle(color: Color(0xffd2d5eb), fontSize: 14),
-              ),
-            ),
-          ],
-        ),
-        Spacer(),
-        Text(
-          'MINI MEETING ROOM',
-          style: TextStyle(
-            color: Color(0xffb8b9db),
-            fontSize: 12,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-      ],
+      ),
     ),
   );
 }

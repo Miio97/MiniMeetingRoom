@@ -17,26 +17,28 @@ part 'workspace_view.dart';
 part 'meeting_view.dart';
 part 'collaboration_view.dart';
 
-const _background = Color(0xfff7f8fc);
+const _background = Color(0xfff6f7f3);
 const _surface = Color(0xffffffff);
-const _accent = Color(0xff6c5ce7);
-const _teal = Color(0xff008575);
-const _tileSurface = Color(0xff28243d);
+const _accent = Color(0xff16735b);
+const _teal = Color(0xff16735b);
+const _ink = Color(0xff182e29);
+const _lime = Color(0xffd6ed96);
+const _tileSurface = Color(0xff203831);
 Color _muted(BuildContext context) =>
     Theme.of(context).colorScheme.onSurfaceVariant;
 Color _line(BuildContext context) =>
     Theme.of(context).colorScheme.outlineVariant;
 Color _elevated(BuildContext context) =>
     Theme.of(context).brightness == Brightness.dark
-    ? const Color(0xff21252f)
-    : const Color(0xfff4f5f9);
+    ? const Color(0xff22352f)
+    : const Color(0xfff0f3ed);
 Color _avatarColor(String name) {
   var hash = 0;
   for (final unit in name.codeUnits) {
     hash = (31 * hash + unit).toSigned(32);
   }
   const colors = [
-    Color(0xff6c5ce7),
+    Color(0xff448b70),
     Color(0xff268a80),
     Color(0xff9b587d),
     Color(0xff517da6),
@@ -122,35 +124,34 @@ class MeetingApp extends StatelessWidget {
         ColorScheme.fromSeed(
           seedColor: _accent,
           brightness: dark ? Brightness.dark : Brightness.light,
-          primary: _accent,
-          surface: dark ? const Color(0xff181b23) : _surface,
+          primary: dark ? const Color(0xffa4dcb5) : _accent,
+          surface: dark ? const Color(0xff192a24) : _surface,
         ).copyWith(
-          onSurface: dark ? const Color(0xfff3f4f6) : const Color(0xff1f2430),
+          onSurface: dark ? const Color(0xffedf3ee) : _ink,
           onSurfaceVariant: dark
-              ? const Color(0xff9aa0ae)
-              : const Color(0xff5b6475),
+              ? const Color(0xffacbcb3)
+              : const Color(0xff6c7972),
           outlineVariant: dark
-              ? const Color(0xff2c313d)
-              : const Color(0xffd5d9e2),
+              ? const Color(0xff35473e)
+              : const Color(0xffe0e6dd),
           primaryContainer: dark
-              ? const Color(0xff342d55)
-              : const Color(0xffeeebff),
-          onPrimaryContainer: dark
-              ? const Color(0xffc5baff)
-              : const Color(0xff5940bf),
+              ? const Color(0xff284c3c)
+              : const Color(0xffe7f0e4),
+          onPrimaryContainer: dark ? _lime : const Color(0xff215c43),
           surfaceContainerHighest: dark
-              ? const Color(0xff21252f)
-              : const Color(0xfff4f5f9),
+              ? const Color(0xff22352f)
+              : const Color(0xfff0f3ed),
+          onPrimary: dark ? _ink : Colors.white,
         );
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
-      scaffoldBackgroundColor: dark ? const Color(0xff0f1117) : _background,
+      scaffoldBackgroundColor: dark ? const Color(0xff101f1a) : _background,
       fontFamily: 'Noto Sans',
       fontFamilyFallback: const ['Noto Sans'],
       textTheme: const TextTheme(
-        bodyMedium: TextStyle(fontSize: 13, letterSpacing: 0),
-        bodyLarge: TextStyle(fontSize: 13, letterSpacing: 0),
+        bodyMedium: TextStyle(fontSize: 14, height: 1.55, letterSpacing: 0),
+        bodyLarge: TextStyle(fontSize: 14, height: 1.55, letterSpacing: 0),
         bodySmall: TextStyle(fontSize: 12, letterSpacing: 0),
         labelLarge: TextStyle(
           fontSize: 13,
@@ -165,10 +166,10 @@ class MeetingApp extends StatelessWidget {
       inputDecorationTheme: InputDecorationTheme(
         isDense: true,
         filled: true,
-        fillColor: scheme.surface,
+        fillColor: dark ? const Color(0xff15271f) : const Color(0xfffafbf8),
         contentPadding: const EdgeInsets.symmetric(
           horizontal: 14,
-          vertical: 11,
+          vertical: 16,
         ),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(10),
@@ -178,11 +179,16 @@ class MeetingApp extends StatelessWidget {
           borderRadius: BorderRadius.circular(10),
           borderSide: BorderSide(color: scheme.outlineVariant),
         ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide(color: dark ? _lime : _accent, width: 2),
+        ),
+        hintStyle: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          minimumSize: const Size(48, 42),
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+          minimumSize: const Size(48, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 15),
           textStyle: const TextStyle(
             fontFamily: 'Noto Sans',
             fontSize: 13,
@@ -195,8 +201,8 @@ class MeetingApp extends StatelessWidget {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          minimumSize: const Size(48, 42),
-          backgroundColor: scheme.surfaceContainerHighest,
+          minimumSize: const Size(48, 46),
+          backgroundColor: Colors.transparent,
           foregroundColor: scheme.onSurface,
           side: BorderSide(color: scheme.outlineVariant),
           textStyle: const TextStyle(
@@ -221,7 +227,7 @@ class MeetingApp extends StatelessWidget {
       dialogTheme: DialogThemeData(
         backgroundColor: scheme.surface,
         surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       ),
       dividerTheme: DividerThemeData(
         color: scheme.outlineVariant,
@@ -319,28 +325,35 @@ class _Home extends StatelessWidget {
 }
 
 class _Brand extends StatelessWidget {
-  const _Brand();
+  final bool light;
+  const _Brand({this.light = false});
   @override
-  Widget build(BuildContext context) => const Row(
+  Widget build(BuildContext context) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      DecoratedBox(
+      const DecoratedBox(
         decoration: BoxDecoration(
-          color: _accent,
-          borderRadius: BorderRadius.all(Radius.circular(10)),
+          color: _lime,
+          borderRadius: BorderRadius.all(Radius.circular(12)),
         ),
         child: Padding(
           padding: EdgeInsets.all(8),
-          child: Icon(Icons.videocam_rounded, color: Colors.white, size: 24),
+          child: Icon(Icons.videocam_rounded, color: _ink, size: 24),
         ),
       ),
-      SizedBox(width: 10),
+      const SizedBox(width: 10),
       Flexible(
         child: Text(
-          'Mini Meeting',
+          'minimeeting',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+          style: TextStyle(
+            fontFamily: 'Instrument Sans',
+            fontSize: 23,
+            letterSpacing: -.8,
+            color: light ? Colors.white : null,
+            fontWeight: FontWeight.w700,
+          ),
         ),
       ),
     ],
