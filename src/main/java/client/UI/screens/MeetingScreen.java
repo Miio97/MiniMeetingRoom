@@ -68,6 +68,11 @@ public final class MeetingScreen extends BorderPane {
     private VideoLayoutKey activeLayoutKey;
     private List<common.meeting.ParticipantView> stageOrder = List.of();
     private final StackPane canvas = new StackPane();
+    private final StackPane gameLayer = new StackPane();
+    private final Button gameButton = Ui.button("Mini game", "meeting-game", this::toggleGame);
+    private MiniGamePane gamePane;
+    private int watchingGame;
+    private boolean gamePending;
     private final StackPane videoContent = new StackPane();
     private static final int PAGE_SIZE = 6;
     private int page;
@@ -158,6 +163,7 @@ public final class MeetingScreen extends BorderPane {
                 }
             };
     private final RoomInteraction.Listener interactionListener = new RoomInteraction.Listener() {
+        @Override public void gameChanged() { Platform.runLater(MeetingScreen.this::updateGame); }
         @Override public void hands(Set<String> ids) { Platform.runLater(() -> applyHands(ids)); }
         @Override public void reaction(String participantId, String kind) {
             Platform.runLater(() -> {
@@ -193,6 +199,7 @@ public final class MeetingScreen extends BorderPane {
             roomError.setText("Đã kết nối lại. Bạn có thể bật lại camera và mic.");
         }
         reconnecting = waiting;
+        if (videoRoom) updateGame();
     }
 
     private List<RoomParticipant> participantSnapshot = List.of();
@@ -269,6 +276,7 @@ public final class MeetingScreen extends BorderPane {
             (observable, before, after) -> {
                 if (disposed || after == null) return;
                 displayedRoom = after;
+                updateGame();
                 applyParticipants(after.collaborationRoom());
                 updateLock();
                 renderNativeParticipants();
@@ -369,6 +377,11 @@ public final class MeetingScreen extends BorderPane {
                         duration,
                         statusLine);
         top.getStyleClass().add("meeting-top");
+        if (videoRoom) {
+            gameButton.setId("meeting-game");
+            gameButton.setMinWidth(Region.USE_PREF_SIZE);
+            top.getChildren().add(3, gameButton);
+        }
         setTop(top);
         updateLock();
         participantPanel =
@@ -403,6 +416,12 @@ public final class MeetingScreen extends BorderPane {
         HBox.setHgrow(canvas, Priority.ALWAYS);
         canvas.setPadding(new Insets(16));
         StackPane videoArea = new StackPane(canvas);
+        if (videoRoom) {
+            gameLayer.setPadding(new Insets(16));
+            gameLayer.setMinSize(0, 0);
+            gameLayer.managedProperty().bind(gameLayer.visibleProperty());
+            videoArea.getChildren().add(gameLayer);
+        }
         videoArea.setMinSize(0, 0);
         HBox.setHgrow(videoArea, Priority.ALWAYS);
         HBox body = new HBox(videoArea, panel);
@@ -693,7 +712,7 @@ public final class MeetingScreen extends BorderPane {
     }
 
     private void renderVideos() {
-        bottom.activity(whiteboardOpen ? "Bảng trắng" : documentOpen ? "Tài liệu" : "Trong cuộc họp");
+        bottom.activity(watchingGame != 0 ? "Mini game" : whiteboardOpen ? "Bảng trắng" : documentOpen ? "Tài liệu" : "Trong cuộc họp");
         participantCount.setText(people.size() + "/" + manager.room().capacity() + " người");
         if (pinnedIndex >= people.size()) pinnedIndex = -1;
         String screenOwner =
@@ -1211,8 +1230,78 @@ public final class MeetingScreen extends BorderPane {
         menu.show(reactionButton, Side.TOP, 0, -8);
     }
 
+    private void toggleGame() {
+        if (disposed || !videoRoom) return;
+        var game = mediaSession.interaction().game();
+        if (!game.open()) {
+            gameCommand("GAME_OPEN", new com.google.gson.JsonObject());
+            return;
+        }
+        watchingGame = watchingGame == 0 ? game.session() : 0;
+        if (watchingGame != 0 && (whiteboardOpen || documentOpen)) {
+            whiteboardOpen = documentOpen = false;
+            boardButton.active(false);
+            documentButton.active(false);
+            renderVideos();
+        }
+        updateGame();
+    }
+
+    private void gameCommand(String action, com.google.gson.JsonObject body) {
+        if (disposed || gamePending || reconnecting) return;
+        gamePending = true;
+        updateGame();
+        mediaSession.gameCommand(action, body).whenComplete((v, failure) -> Platform.runLater(() -> {
+            if (disposed) return;
+            gamePending = false;
+            if (failure != null) {
+                var cause = client.media.CameraErrors.unwrap(failure);
+                roomError.setText(cause instanceof common.signaling.SignalException error
+                        ? switch (error.code()) {
+                            case "GAME_PLAYERS" -> "Kiểm tra tên và chọn ít nhất hai người còn trong phòng.";
+                            case "GAME_RUNNING" -> "Ván hiện tại vẫn đang diễn ra.";
+                            case "GAME_CHANGED" -> "Ván chơi đã thay đổi. Vui lòng kiểm tra lại.";
+                            default -> SceneManager.connectionError(cause);
+                        } : SceneManager.connectionError(cause));
+            } else if ("GAME_OPEN".equals(action) && mediaSession.interaction().game().open()) {
+                toggleGame();
+            }
+            updateGame();
+        }));
+    }
+
+    private void updateGame() {
+        if (disposed || !videoRoom || displayedRoom == null) return;
+        var game = mediaSession.interaction().game();
+        if (watchingGame != game.session()) watchingGame = 0;
+        boolean watching = watchingGame != 0;
+        gameButton.setVisible(mediaSession.isHost() || game.open());
+        gameButton.setManaged(gameButton.isVisible());
+        gameButton.setDisable(!game.open() && (gamePending || reconnecting));
+        gameButton.setText(watching ? "←  Về cuộc họp" : "Mini game");
+        if (!game.open()) gameButton.getStyleClass().remove("primary");
+        else if (!gameButton.getStyleClass().contains("primary")) gameButton.getStyleClass().add("primary");
+        gameLayer.setVisible(watching);
+        canvas.setVisible(!watching);
+        if (!watching && gamePane != null) {
+            gamePane.close();
+            gamePane = null;
+            gameLayer.getChildren().clear();
+        }
+        if (watching) {
+            if (gamePane == null) {
+                gamePane = new MiniGamePane(mediaSession.interaction()::gameNow, this::gameCommand);
+                gameLayer.getChildren().add(gamePane);
+            }
+            gamePane.update(game, displayedRoom.participants(), mediaSession.isHost());
+            gamePane.setDisable(gamePending || reconnecting);
+        }
+        bottom.activity(watching ? "Mini game" : whiteboardOpen ? "Bảng trắng" : documentOpen ? "Tài liệu" : "Trong cuộc họp");
+    }
+
     private void toggleBoard() {
         if (disposed || !videoRoom) return;
+        if (watchingGame != 0) toggleGame();
         whiteboardOpen = !whiteboardOpen;
         if (whiteboardOpen) { documentOpen = false; documentButton.active(false); }
         if (whiteboardOpen && whiteboard == null) whiteboard = new WhiteboardPane(mediaSession, this::toggleBoard, new BoardImages(manager));
@@ -1223,6 +1312,7 @@ public final class MeetingScreen extends BorderPane {
 
     private void toggleDocument() {
         if (disposed || !videoRoom) return;
+        if (watchingGame != 0) toggleGame();
         documentOpen = !documentOpen;
         if (documentOpen) {
             whiteboardOpen = false;
@@ -1301,6 +1391,7 @@ public final class MeetingScreen extends BorderPane {
             mediaSession.interaction().removeListener(interactionListener);
             if (whiteboard != null) whiteboard.close();
             if (documentPane != null) documentPane.close();
+            if (gamePane != null) gamePane.close();
             Sounds.output(() -> null);
             // Navigation removes bindings only; SceneManager/MeetingSession own the active media.
             mediaSession.stateProperty().removeListener(connectionListener);

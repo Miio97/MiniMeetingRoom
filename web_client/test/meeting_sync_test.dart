@@ -481,6 +481,154 @@ void main() {
     expect(app.strokes, isEmpty);
   });
 
+  JsonMap game(int revision, {int session = 1, String? kind, int age = 0}) {
+    final now = DateTime.now().millisecondsSinceEpoch + 40000;
+    return {
+      'revision': revision,
+      'session': session,
+      'serverTime': now,
+      'kind': kind,
+      'startsAt': now - age,
+      'seconds': 5,
+      'winner': 1,
+      'players': <JsonMap>[
+        if (kind != null) ...[
+          {'participantId': 'self', 'name': 'Lan'},
+          {'participantId': 'guest', 'name': 'An'},
+        ],
+      ],
+    };
+  }
+
+  testWidgets(
+    'Only the viewing member switches to the game, with no media requests',
+    (tester) async {
+      await app.joinRoom('code', 'pin');
+      app.room!['hostParticipantId'] = 'guest';
+      await tester.pumpWidget(MeetingApp(controller: app));
+      expect(find.text('Mini game'), findsNothing);
+      final count = signal.calls.length;
+      signal.push('GAME_CHANGED', game(1));
+      await tester.pump();
+      expect(find.text('Mini game'), findsOneWidget);
+      expect(find.textContaining('đang chuẩn bị'), findsNothing);
+      await tester.tap(find.text('Mini game'));
+      await tester.pump();
+      expect(find.textContaining('đang chuẩn bị'), findsOneWidget);
+      expect(find.text('Bắt đầu'), findsNothing);
+      for (final entry in ['WHEEL', 'DUCKS', 'ROULETTE'].indexed) {
+        signal.push(
+          'GAME_CHANGED',
+          game(2 + entry.$1, kind: entry.$2, age: 3200),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.textContaining('Chiến thắng'), findsNothing);
+        await tester.pump(const Duration(seconds: 2));
+        expect(find.textContaining('#2  An'), findsOneWidget);
+        expect(find.text('Ván mới'), findsNothing);
+      }
+      await tester.tap(find.text('Về cuộc họp'));
+      await tester.pump();
+      expect(find.textContaining('Chiến thắng'), findsNothing);
+      signal.push('GAME_CHANGED', game(5, session: 0));
+      signal.push('GAME_CHANGED', game(2, kind: 'DUCKS'));
+      await tester.pump();
+      expect(find.text('Mini game'), findsNothing);
+      expect(signal.calls.length, count);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'Late join gets the result via sync and a reopened game requires another click',
+    (tester) async {
+      signal.replies['INTERACTION_SYNC'] = (_) => {
+        'hands': <String>[],
+        'wb': {'open': true},
+        'game': game(2, kind: 'ROULETTE', age: 6200),
+      };
+      await app.joinRoom('code', 'pin');
+      app.room!['hostParticipantId'] = 'guest';
+      await tester.pumpWidget(MeetingApp(controller: app));
+      await tester.tap(find.text('Mini game'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('#2  An'), findsOneWidget);
+      signal.push('GAME_CHANGED', game(3, session: 0));
+      await tester.pump();
+      expect(find.textContaining('Chiến thắng'), findsNothing);
+      signal.push('GAME_CHANGED', game(4, session: 4));
+      await tester.pump();
+      expect(find.text('Mini game'), findsOneWidget);
+      expect(find.textContaining('đang chuẩn bị'), findsNothing);
+      await tester.tap(find.text('Mini game'));
+      await tester.pump();
+      await app.logout();
+      await tester.pump();
+      expect(app.game, isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'Host selects members, names and duration without editing the meeting roster',
+    (tester) async {
+      await app.joinRoom('code', 'pin');
+      app.room!['participants'] = [
+        person('self'),
+        person('guest'),
+        person('other'),
+      ];
+      final opening = Completer<JsonMap>();
+      signal.replies['GAME_OPEN'] = (_) => opening.future;
+      signal.replies['GAME_START'] = (_) => game(2, kind: 'WHEEL', age: 6000);
+      signal.replies['GAME_CLOSE'] = (_) => game(3, session: 0);
+      await tester.pumpWidget(MeetingApp(controller: app));
+      await tester.tap(find.text('Mini game'));
+      await tester.pump();
+      expect(
+        app.busy,
+        isFalse,
+        reason: 'Game commands must not disable the call controls',
+      );
+      await tester.tap(find.text('Mini game'));
+      expect(signal.sent('GAME_OPEN'), hasLength(1));
+      opening.complete(game(1));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Bỏ chọn'));
+      await tester.pump();
+      expect(find.textContaining('ít nhất 2'), findsOneWidget);
+      await tester.tap(find.text('Chọn tất cả'));
+      await tester.pump();
+      await tester.enterText(
+        find.byKey(const ValueKey('game-name-guest')),
+        'An',
+      );
+      await tester.enterText(find.byKey(const ValueKey('game-seconds')), '61');
+      await tester.pump();
+      expect(find.textContaining('1 đến 60'), findsOneWidget);
+      await tester.enterText(find.byKey(const ValueKey('game-seconds')), '9');
+      await tester.pump();
+      await tester.ensureVisible(find.text('Bắt đầu'));
+      await tester.tap(find.text('Bắt đầu'));
+      await tester.pumpAndSettle();
+      final body = signal.sent('GAME_START').single;
+      expect(body['revision'], 1);
+      expect(body['seconds'], 9);
+      expect((body['players'] as List)[1]['name'], 'An');
+      expect(app.participants[1]['displayName'], 'guest');
+      expect(find.textContaining('#2  An'), findsOneWidget);
+      await tester.tap(find.text('Ván mới'));
+      await tester.pumpAndSettle();
+      expect(find.text('Thiết lập ván chơi'), findsOneWidget);
+      await tester.tap(find.text('Đóng cho cả phòng'));
+      await tester.pumpAndSettle();
+      expect(app.gameSession, 0);
+      expect(find.text('Về cuộc họp'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets(
     'Compact rails center real participants and layout selector stays in footer',
     (tester) async {

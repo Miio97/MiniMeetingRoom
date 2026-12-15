@@ -579,10 +579,24 @@ public final class MeetingSession implements AutoCloseable {
         return interact("REACTION_SEND", body).thenApply(r -> (Void) null);
     }
 
+    public CompletableFuture<Void> gameCommand(String action, JsonObject body) {
+        var transport = client;
+        var participant = self;
+        body.addProperty("revision", interaction.game().revision());
+        return interact(action, body).thenAccept(reply -> {
+            if (client == transport && Objects.equals(participant, self)) interaction.updateGame(reply, null);
+        });
+    }
+
     private void syncInteraction() {
+        var transport = client;
+        var participant = self;
+        long sent = System.currentTimeMillis();
         var body = new JsonObject();
         body.addProperty("includeBoard", false);
         interact("INTERACTION_SYNC", body).thenAccept(reply -> {
+            if (client != transport || !Objects.equals(participant, self)) return;
+            if (reply.has("game")) interaction.updateGame(reply.getAsJsonObject("game"), sent);
             reply.add("strokes", new com.google.gson.JsonArray());
             interaction.applySnapshot(reply);
         }).thenCompose(ignored -> interact("DOC_GET", new JsonObject()))
@@ -1732,6 +1746,7 @@ public final class MeetingSession implements AutoCloseable {
             return;
         }
         if (message.type().startsWith("HAND_")
+                || message.type().equals("GAME_CHANGED")
                 || message.type().startsWith("REACTION")
                 || message.type().startsWith("WB_")
                 || message.type().startsWith("DOC_")) {

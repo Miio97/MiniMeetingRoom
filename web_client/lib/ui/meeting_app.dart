@@ -16,6 +16,8 @@ part 'auth_view.dart';
 part 'workspace_view.dart';
 part 'schedule_view.dart';
 part 'meeting_view.dart';
+part 'mini_game.dart';
+part 'game_art.dart';
 part 'collaboration_view.dart';
 
 const _background = Color(0xfff6f7f3);

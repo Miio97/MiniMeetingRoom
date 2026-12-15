@@ -60,6 +60,45 @@ class AppController extends ChangeNotifier {
   StreamSubscription<JsonMap>? _events;
   JsonMap? config, user, room, admission;
   JsonMap? meetingStage;
+  JsonMap? game;
+  bool gamePending = false;
+  int? _gameClockOffset;
+  int get gameSession => game?['session'] as int? ?? 0;
+  int get gameNow =>
+      DateTime.now().millisecondsSinceEpoch + (_gameClockOffset ?? 0);
+
+  void _applyGame(JsonMap data, {int? sent}) {
+    if ((data['revision'] as int) < (game?['revision'] as int? ?? 0)) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (sent != null || _gameClockOffset == null) {
+      _gameClockOffset =
+          (data['serverTime'] as int) - ((sent ?? now) + now) ~/ 2;
+    }
+    game = data;
+  }
+
+  Future<void> gameCommand(String type, [JsonMap config = const {}]) async {
+    if (gamePending || recovering || !host) return;
+    final epoch = _roomEpoch;
+    gamePending = true;
+    error = null;
+    _notify();
+    try {
+      final reply = await signal.request(type, {
+        ...config,
+        'revision': game?['revision'] ?? 0,
+      });
+      if (_current(epoch)) _applyGame(reply);
+    } catch (failure) {
+      if (_current(epoch)) error = describe(failure);
+    } finally {
+      if (_current(epoch)) {
+        gamePending = false;
+        _notify();
+      }
+    }
+  }
+
   String meetingLayout = readPreference('meetingLayout') ?? 'left';
   String? self, pendingRoom;
   List<JsonMap> catalog = [], messages = [], roomFiles = [];
@@ -210,6 +249,7 @@ class AppController extends ChangeNotifier {
   bool _current(int epoch) => !disposed && room != null && epoch == _roomEpoch;
 
   Future<void> syncInteractions() async {
+    final sent = DateTime.now().millisecondsSinceEpoch;
     final epoch = _roomEpoch,
         hands = _handUpdates,
         permissions = _permissionUpdates;
@@ -217,6 +257,7 @@ class AppController extends ChangeNotifier {
       'includeBoard': false,
     });
     if (!_current(epoch)) return;
+    if (data['game'] case final JsonMap state) _applyGame(state, sent: sent);
     if (_handUpdates == hands) {
       raisedHands = (data['hands'] as List).cast<String>();
     }
@@ -789,6 +830,7 @@ class AppController extends ChangeNotifier {
   }
 
   void _resetRoomSync() {
+    gamePending = false;
     _fileVersion = -1;
     _fileChanges++;
     _fileMetadata = {};
@@ -1161,6 +1203,8 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _clearRoom() async {
+    game = null;
+    _gameClockOffset = null;
     boardOpen = false;
     _resetRoomSync();
     _admissionTimer?.cancel();
@@ -1239,6 +1283,11 @@ class AppController extends ChangeNotifier {
     if (room == null) return;
     if (type == 'MEETING_STAGE') {
       _stageUpdate(body);
+      return;
+    }
+    if (type == 'GAME_CHANGED') {
+      _applyGame(body);
+      _notify();
       return;
     }
     if (type == 'HAND_CHANGED') {
@@ -1383,6 +1432,10 @@ class AppController extends ChangeNotifier {
             'SESSION_INVALID':
                 'Phiên đăng nhập đã hết hiệu lực. Vui lòng đăng nhập lại.',
             'HOST_REQUIRED': 'Thao tác này cần quyền chủ phòng.',
+            'GAME_CHANGED': 'Ván chơi đã thay đổi. Vui lòng kiểm tra lại.',
+            'GAME_RUNNING': 'Ván hiện tại vẫn đang diễn ra.',
+            'GAME_PLAYERS':
+                'Kiểm tra tên và chọn ít nhất hai người còn trong phòng.',
             'ADMISSION_REJECTED': 'Chủ phòng đã từ chối yêu cầu.',
             'RATE_LIMIT': 'Bạn thao tác quá nhanh. Vui lòng thử lại sau.',
             'PIN_RATE_LIMIT':
