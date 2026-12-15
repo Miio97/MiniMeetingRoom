@@ -216,6 +216,33 @@ void main() {
       await render('meeting-dark', const Size(1440, 900));
       await render('meeting-mobile', const Size(390, 844));
       await render('meeting-small-mobile', const Size(375, 812));
+      app.clearError();
+      app.darkMode = false;
+      app.game = {'revision': 1, 'session': 1, 'players': <JsonMap>[]};
+      await render('game-invite', const Size(1280, 800));
+      await tap(find.text('Mini game'));
+      await tester.pumpAndSettle();
+      await render('game-setup', const Size(1280, 800));
+      await render('game-compact', const Size(375, 812));
+      for (final item in ['WHEEL', 'DUCKS', 'ROULETTE'].indexed) {
+        app.game = {
+          'revision': item.$1 + 2,
+          'session': 1,
+          'kind': item.$2,
+          'players': [
+            for (final m in app.participants)
+              <String, dynamic>{
+                'name': m['displayName'],
+                'participantId': m['participantId'],
+              },
+          ],
+          'winner': 2,
+          'seconds': 5,
+          'startsAt': 0,
+        };
+        await render('game-${item.$2}', const Size(1100, 700));
+      }
+      app.game = null;
       app.room = null;
       app.lastMeeting = {
         'name': 'Design sync · Nhóm sản phẩm',

@@ -1,6 +1,7 @@
 package client.meeting;
 
 import com.google.gson.*;
+import common.meeting.MiniGame;
 
 import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -43,6 +44,7 @@ public final class RoomInteraction {
         default void permissions(boolean open, Set<String> editors) {}
         default void redraw() {}
         default void document(JsonObject document) {}
+        default void gameChanged() {}
     }
 
     private final List<Listener> listeners = new CopyOnWriteArrayList<>();
@@ -51,6 +53,24 @@ public final class RoomInteraction {
     private volatile boolean wbOpen = true;
     private volatile Set<String> wbEditors = Set.of();
     private JsonObject document;
+    private volatile MiniGame game = MiniGame.idle(0, false);
+    private Long gameClockOffset;
+
+    public MiniGame game() { return game; }
+
+    public synchronized long gameNow() {
+        return System.currentTimeMillis() + (gameClockOffset == null ? 0 : gameClockOffset);
+    }
+
+    public synchronized void updateGame(JsonObject body, Long sent) {
+        var next = new Gson().fromJson(body, MiniGame.class);
+        if (next.revision() < game.revision()) return;
+        long now = System.currentTimeMillis();
+        if (sent != null || gameClockOffset == null)
+            gameClockOffset = body.get("serverTime").getAsLong() - (sent == null ? now : (sent + now) / 2);
+        game = next;
+        listeners.forEach(Listener::gameChanged);
+    }
     private long boardRevision = -1;
 
     public synchronized JsonObject document() { return document == null ? null : document.deepCopy(); }
@@ -129,6 +149,8 @@ public final class RoomInteraction {
             boardRevision = -1;
             strokes.clear();
             document = null;
+            game = MiniGame.idle(0, false);
+            gameClockOffset = null;
         }
         hands = Set.of();
         wbOpen = true;
@@ -192,6 +214,7 @@ public final class RoomInteraction {
                 boardRevision = revision;
             }
             switch (type) {
+                case "GAME_CHANGED" -> updateGame(b, null);
                 case "HAND_CHANGED" -> setHands(b.getAsJsonArray("raised"));
                 case "REACTION" -> listeners.forEach(l ->
                         l.reaction(b.get("participantId").getAsString(), b.get("kind").getAsString()));

@@ -48,8 +48,10 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
     private final Runnable removePeerFileConnectionListener;
     private static final java.util.Set<String> INTERACTIONS = java.util.Set.of(
             "STAGE_WATCH", "SPEECH_STATE", "HAND_SET", "HAND_LOWER", "REACTION_SEND",
+            "GAME_OPEN", "GAME_START", "GAME_CLOSE",
             "WB_STROKE", "WB_UNDO", "WB_ERASE", "WB_CLEAR", "WB_PERMISSION", "WB_TEXT_UPDATE", "DOC_GET", "DOC_SAVE", "INTERACTION_SYNC");
     private final MeetingStage stage = new MeetingStage();
+    private final MiniGames games = new MiniGames();
     private final FileCatalog fileCatalog = new FileCatalog();
     private final java.util.Map<String, java.util.List<common.filetransfer.FileMetadata>> storedFileMetadata = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.Map<String, Object> fileLoads = new java.util.concurrent.ConcurrentHashMap<>();
@@ -132,7 +134,10 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
         this.dispatcher = dispatcher;
         this.catalog = new server.meeting.RoomCatalog(this.connections);
         this.removeChatListener = rooms.onLiveRoomClosed(chat::removeRoom);
-        this.removeInteractionListener = rooms.onLiveRoomClosed(interactions::removeRoom);
+        this.removeInteractionListener = rooms.onLiveRoomClosed(room -> {
+            interactions.removeRoom(room);
+            games.remove(room);
+        });
         this.removePeerFileRoomListener = rooms.onLiveRoomClosed(room -> { peerFiles.removeRoom(room); rtcFiles.removeRoom(room); stage.remove(room); stageViews.remove(room); fileCatalog.remove(room); storedFileMetadata.remove(room); fileLoads.remove(room); });
         this.removePeerFileConnectionListener = rooms.onLiveConnectionRemoved(this::removePeerFiles);
         rooms.onFileMetadataChanged(room -> {
@@ -762,6 +767,12 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                         if (level == null) out = JSON.toJsonTree(view).getAsJsonObject();
                         else out.addProperty("ok", true);
                     }
+                    case "GAME_OPEN", "GAME_START", "GAME_CLOSE" -> {
+                        if (!host) throw new SignalException("HOST_REQUIRED");
+                        games.change(rooms.getRoom(connection.id(), roomId), request.type(), body, System.currentTimeMillis());
+                        out = games.snapshot(roomId);
+                        push(roomId, connection.id(), "GAME_CHANGED", out);
+                    }
                     case "HAND_SET" -> {
                         interactions.hand(roomId, me, bool(body, "raised", false));
                         push(roomId, null, "HAND_CHANGED", handsBody(connection, roomId));
@@ -846,6 +857,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                                 bool(body, "includeBoard", true));
                         if (!boardOnly) {
                             out.add("hands", handsBody(connection, roomId).get("raised"));
+                            out.add("game", games.snapshot(roomId));
                             out.add("wb", interactions.permissions(roomId));
                         }
                     }
@@ -858,7 +870,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
         });
     }
 
-    private static String text(JsonObject body, String field, int maximum) throws SignalException {
+    static String text(JsonObject body, String field, int maximum) throws SignalException {
         var value = body.get(field);
         if (value == null
                 || !value.isJsonPrimitive()
@@ -868,7 +880,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
         return value.getAsString();
     }
 
-    private static int integer(JsonObject body, String field) throws SignalException {
+    static int integer(JsonObject body, String field) throws SignalException {
         var value = body.get(field);
         if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber())
             throw new SignalException("INVALID_REQUEST");

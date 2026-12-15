@@ -64,6 +64,15 @@ class WebRoomInteropTest {
                 desktop.connect(token(2));
                 var guest = desktop.request("JOIN_ROOM", roomId, obj("joinCode", code, "pin", "1234")).get(8, TimeUnit.SECONDS);
                 String guestId = guest.body().getAsJsonObject("join").get("selfParticipantId").getAsString();
+                var gameDenied = assertThrows(ExecutionException.class,
+                        () -> desktop.request("GAME_OPEN", roomId, obj("revision", 0)).get(8, TimeUnit.SECONDS));
+                assertEquals("HOST_REQUIRED", ((SignalException) gameDenied.getCause()).code());
+                var lobby = host.request("GAME_OPEN", roomId, obj("revision", 0));
+                assertEquals(lobby, nextGame(desktopEvents));
+                var game = host.request("GAME_START", roomId, obj("revision", 1, "kind", "DUCKS", "seconds", 5,
+                        "players", List.of(obj("participantId", self, "name", "An"), obj("participantId", guestId, "name", "Bình"))));
+                assertEquals(game, nextGame(desktopEvents));
+                assertEquals(2, game.getAsJsonArray("players").size());
                 assertEquals(2, host.request("GET_ROOM", roomId, obj()).getAsJsonObject("room").getAsJsonArray("participants").size());
                 var stroke = obj("id", "board-pen", "color", "#001122", "width", 3,
                         "pts", List.of(.2, .3), "returnChange", true);
@@ -126,6 +135,15 @@ class WebRoomInteropTest {
                         "sinceRevision", before)).getAsJsonObject("delta").get("host").getAsString());
                 assertEquals(guestId, desktop.request("GET_ROOM", roomId, obj()).get(8, TimeUnit.SECONDS)
                         .body().getAsJsonObject("room").get("hostParticipantId").getAsString());
+                assertEquals("HOST_REQUIRED", assertThrows(SignalException.class,
+                        () -> host.request("GAME_CLOSE", roomId, obj("revision", 2))).code());
+                desktop.request("GAME_CLOSE", roomId, obj("revision", 2)).get(8, TimeUnit.SECONDS);
+                assertEquals(0, host.nextEvent("GAME_CHANGED").get("session").getAsInt());
+                desktop.request("GAME_OPEN", roomId, obj("revision", 3)).get(8, TimeUnit.SECONDS);
+                assertEquals(4, host.nextEvent("GAME_CHANGED").get("session").getAsInt());
+                var replay = desktop.request("GAME_START", roomId, obj("revision", 4, "kind", "WHEEL", "seconds", 1,
+                        "players", game.get("players"))).get(8, TimeUnit.SECONDS).body();
+                assertEquals(replay, host.nextEvent("GAME_CHANGED"));
                 desktop.request("TRANSFER_HOST", roomId, obj("targetParticipantId", self)).get(8, TimeUnit.SECONDS);
                 var denied = assertThrows(ExecutionException.class,
                         () -> desktop.request("SET_LOCKED", roomId, obj("locked", true)).get(8, TimeUnit.SECONDS));
@@ -152,6 +170,9 @@ class WebRoomInteropTest {
                 host.socket.abort();
                 try (var recovered = new Browser(http, wss.getPort(), token(1))) {
                     var resumed = recovered.request("RESUME_ROOM", roomId, obj("participantId", self));
+                    var restored = recovered.request("INTERACTION_SYNC", roomId, obj("includeBoard", false)).getAsJsonObject("game");
+                    for (var field : List.of("revision", "session", "players", "winner", "startsAt", "kind"))
+                        assertEquals(replay.get(field), restored.get(field));
                     assertEquals(self, resumed.getAsJsonObject("join").getAsJsonObject("room").get("hostParticipantId").getAsString());
                     recovered.request("LEAVE_ROOM", roomId, obj("successorParticipantId", guestId, "closeRoom", false));
                     var snapshot = desktop.request("GET_ROOM", roomId, obj()).get(8, TimeUnit.SECONDS).body().getAsJsonObject("room");
@@ -173,7 +194,21 @@ class WebRoomInteropTest {
                 guestFlow.lookup(preview.joinCode(), "1234").get(8, TimeUnit.SECONDS);
                 var guestRoom = guestFlow.join(false, false).get(8, TimeUnit.SECONDS);
                 assertEquals(2, guestRoom.participants().size());
+                var outcome = new CompletableFuture<common.meeting.MiniGame>();
+                guestFlow.interaction().addListener(new client.meeting.RoomInteraction.Listener() {
+                    @Override public void gameChanged() {
+                        var game = guestFlow.interaction().game();
+                        if (game.kind() != null) outcome.complete(game);
+                    }
+                });
+                ownerFlow.gameCommand("GAME_OPEN", obj()).get(8, TimeUnit.SECONDS);
+                ownerFlow.gameCommand("GAME_START", obj("kind", "ROULETTE", "seconds", 5,
+                        "players", List.of(obj("participantId", ownerFlow.selfParticipantId(), "name", "Chủ phòng"),
+                                obj("participantId", guestFlow.selfParticipantId(), "name", "Khách")))).get(8, TimeUnit.SECONDS);
+                assertEquals(ownerFlow.interaction().game(), outcome.get(8, TimeUnit.SECONDS));
                 guestFlow.leave().get(8, TimeUnit.SECONDS);
+                assertEquals(2, ownerFlow.interaction().game().players().size());
+                assertFalse(guestFlow.interaction().game().open());
                 ownerFlow.leave(null, true).get(8, TimeUnit.SECONDS);
                 var reopened = ownerFlow.reopen(Long.toString(joined.collaborationRoom().id())).get(8, TimeUnit.SECONDS);
                 assertEquals(preview.joinCode(), reopened.joinCode());
@@ -183,6 +218,12 @@ class WebRoomInteropTest {
         } finally {
             try (var connection = connections.getConnection(); var sql = connection.createStatement()) { sql.execute("DROP ALL OBJECTS"); }
         }
+    }
+    private static JsonObject nextGame(LinkedBlockingQueue<SignalMessage> events) throws Exception {
+        SignalMessage event;
+        do { event = events.poll(5, TimeUnit.SECONDS); assertNotNull(event); }
+        while (!event.type().equals("GAME_CHANGED"));
+        return event.body();
     }
     private static final class Browser implements AutoCloseable {
         final WebTransportTest.Messages messages = new WebTransportTest.Messages();

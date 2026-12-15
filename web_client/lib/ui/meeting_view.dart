@@ -9,6 +9,23 @@ class _Meeting extends StatefulWidget {
 
 class _MeetingState extends State<_Meeting> {
   int panel = 0;
+  int watchingGame = 0;
+  bool get inGame => watchingGame != 0 && watchingGame == app.gameSession;
+
+  Future<void> _toggleGame() async {
+    if (app.gameSession == 0) {
+      await app.gameCommand('GAME_OPEN');
+      if (!mounted || app.gameSession == 0) return;
+    }
+    setState(() {
+      watchingGame = inGame ? 0 : app.gameSession;
+      if (inGame) {
+        showPanel = false;
+        whiteboard = document = false;
+      }
+    });
+  }
+
   bool showPanel = false, whiteboard = false, document = false, controls = true;
   final chat = TextEditingController();
   final chatScroll = ScrollController();
@@ -76,6 +93,7 @@ class _MeetingState extends State<_Meeting> {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, c) {
       final narrow = c.maxWidth < 900;
+      final hasGame = app.host || app.gameSession != 0;
       final elapsed = app.joinedAt == null
           ? 0
           : DateTime.now().difference(app.joinedAt!).inSeconds;
@@ -106,7 +124,10 @@ class _MeetingState extends State<_Meeting> {
                 const SizedBox(width: 12),
                 ConstrainedBox(
                   constraints: BoxConstraints(
-                    maxWidth: math.max(80, c.maxWidth - (narrow ? 160 : 390)),
+                    maxWidth: math.max(
+                      30,
+                      c.maxWidth - (narrow ? 160 : 390) - (hasGame ? 132 : 0),
+                    ),
                   ),
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
@@ -145,6 +166,38 @@ class _MeetingState extends State<_Meeting> {
                   },
                   icon: const Icon(Icons.copy_outlined, size: 20),
                 ),
+                if (hasGame) ...[
+                  if (narrow) const Spacer(),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 132),
+                    child: FilledButton.tonalIcon(
+                      key: const ValueKey('meeting-game'),
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(0, 40),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        backgroundColor: app.gameSession != 0 ? _lime : null,
+                        foregroundColor: app.gameSession != 0 ? _ink : null,
+                      ),
+                      onPressed:
+                          app.gameSession == 0 &&
+                              (app.gamePending ||
+                                  app.recovering ||
+                                  !app.signal.connected)
+                          ? null
+                          : _toggleGame,
+                      icon: Icon(
+                        inGame
+                            ? Icons.arrow_back
+                            : Icons.sports_esports_outlined,
+                        size: 19,
+                      ),
+                      label: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(inGame ? 'Về cuộc họp' : 'Mini game'),
+                      ),
+                    ),
+                  ),
+                ],
                 if (!narrow) ...[
                   const Spacer(),
                   Text(
@@ -207,7 +260,12 @@ class _MeetingState extends State<_Meeting> {
                       : Row(
                           children: [
                             Expanded(
-                              child: whiteboard
+                              child: inGame
+                                  ? _MiniGame(
+                                      app: app,
+                                      key: ValueKey(app.game!['revision']),
+                                    )
+                                  : whiteboard
                                   ? _Whiteboard(app: app)
                                   : document
                                   ? _DocumentEditor(
@@ -752,6 +810,7 @@ class _MeetingState extends State<_Meeting> {
           Icons.draw_outlined,
           () => setState(() {
             whiteboard = !whiteboard;
+            watchingGame = 0;
             document = false;
             if (width < 900) showPanel = false;
           }),
@@ -763,6 +822,7 @@ class _MeetingState extends State<_Meeting> {
           Icons.description_outlined,
           () => setState(() {
             document = !document;
+            watchingGame = 0;
             whiteboard = false;
             if (width < 900) showPanel = false;
           }),
