@@ -1,5 +1,7 @@
 package client.UI.dialogs;
 
+import client.UI.components.ToastLayer;
+
 import client.UI.ThemeManager;
 import client.UI.components.*;
 import client.media.VideoCallController;
@@ -19,7 +21,6 @@ import java.util.function.BiFunction;
 public final class CameraSettingsDialog extends Dialog<Void> {
     private final VBox management = new VBox(12);
     private final CheckBox locked = new CheckBox(), approval = new CheckBox();
-    private final Label managementError = Ui.label("", "error-text");
     private RoomResponse confirmed;
     private boolean host, updating, hidden;
 
@@ -56,8 +57,6 @@ public final class CameraSettingsDialog extends Dialog<Void> {
         approval.setId("room-approval");
         approval.setAccessibleText("Duyệt thành viên trước khi vào");
         management.setId("room-settings-section");
-        managementError.visibleProperty().bind(managementError.textProperty().isNotEmpty());
-        managementError.managedProperty().bind(managementError.visibleProperty());
         var hostBadge = Ui.label("Host", "settings-host-badge");
         var managementTitle = Ui.row(12, Ui.label("Quản lý phòng", "settings-section-title"), Ui.spacer(), hostBadge);
         var options = Ui.column(12,
@@ -65,7 +64,7 @@ public final class CameraSettingsDialog extends Dialog<Void> {
                 new Separator(),
                 settingRow("Duyệt thành viên trước khi vào", "Yêu cầu Host chấp nhận từ tab Chờ duyệt", approval));
         options.getStyleClass().add("settings-room-options");
-        management.getChildren().addAll(managementTitle, options, managementError, new Separator());
+        management.getChildren().addAll(managementTitle, options, new Separator());
         locked.setOnAction(e -> changeSettings(locked.isSelected(), null, change));
         approval.setOnAction(e -> changeSettings(null, approval.isSelected(), change));
         roomState(state, host);
@@ -143,14 +142,13 @@ public final class CameraSettingsDialog extends Dialog<Void> {
         }
         updating = true;
         management.setDisable(true);
-        managementError.setText("");
         change.apply(lock, requireApproval).whenComplete((state, failure) -> Platform.runLater(() -> {
             if (hidden) return;
             updating = false;
             if (failure == null && state != null && state.success() && state.room() != null) roomState(state, host);
             else {
                 roomState(confirmed, host);
-                managementError.setText(failure != null ? client.UI.SceneManager.connectionError(failure)
+                ToastLayer.on(getDialogPane()).error(failure != null ? client.UI.SceneManager.connectionError(failure)
                         : state != null ? state.message() : "Không lưu được cài đặt phòng.");
             }
         }));

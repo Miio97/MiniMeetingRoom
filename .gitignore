@@ -37,6 +37,7 @@ Thumbs.db
 Desktop.ini
 
 # Local dependencies, configuration, logs and runtime data
+.runtime/
 /.m2/
 /nbproject/private/
 /nbactions-private.xml

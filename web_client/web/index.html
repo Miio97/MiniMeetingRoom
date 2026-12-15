@@ -14,7 +14,9 @@
     This is a placeholder for base href that will be replaced by the value of
     the `--base-href` argument provided to `flutter build`.
   -->
-  <base href="$FLUTTER_BASE_HREF">
+  <!-- Only servers that refresh the build ID on deployment should opt into
+       immutable asset URLs. Earlier servers serve this base with revalidation. -->
+  <base href="$FLUTTER_BASE_HREF" data-versioned>
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
@@ -79,6 +81,7 @@
     * https://docs.flutter.dev/platform-integration/web/initialization
   -->
   <script src="meeting_io.js"></script>
+
   <script src="flutter_bootstrap.js" async onerror="document.getElementById('startup-message').textContent='Không tải được ứng dụng. Vui lòng tải lại trang.'"></script>
 </body>
 </html>

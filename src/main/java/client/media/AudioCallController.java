@@ -415,7 +415,7 @@ public final class AudioCallController implements AutoCloseable {
             }
             wanted();
             active = true;
-            // Pre-join opens capture only after the user's click, and creates no publication.
+            // Pre-join prepares the selected device. Capture starts once publication is accepted.
             if (entered) {
                 attempted = true;
                 publish();

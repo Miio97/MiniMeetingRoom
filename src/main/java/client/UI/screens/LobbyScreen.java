@@ -1,5 +1,7 @@
 package client.UI.screens;
 
+import client.UI.components.ToastLayer;
+
 import client.UI.SceneManager;
 import client.UI.VietnamTime;
 import client.UI.components.*;
@@ -191,13 +193,15 @@ public final class LobbyScreen extends BorderPane {
         pinField.setMinWidth(0);
         HBox.setHgrow(codeField, Priority.ALWAYS);
         HBox.setHgrow(pinField, Priority.ALWAYS);
+        Label codeError = fieldError(codeField, code);
+        Label pinError = fieldError(pinField, pin);
         HBox inputs = Ui.row(12, codeField, pinField);
         inputs.setAlignment(Pos.TOP_LEFT);
         Label error = Ui.label("", "error-text");
         error.setWrapText(true);
         error.setId("join-room-error");
-        error.setManaged(false);
-        error.setVisible(false);
+        error.visibleProperty().bind(error.textProperty().isNotEmpty());
+        error.managedProperty().bind(error.visibleProperty());
         Button cancelAdmission = Ui.button("Hủy yêu cầu", "secondary", () -> stopWaiting.run());
         cancelAdmission.setId("cancel-room-admission");
         cancelAdmission.setVisible(false);
@@ -207,15 +211,9 @@ public final class LobbyScreen extends BorderPane {
                         "Tham gia",
                         "primary",
                         () -> {
-                            error.setManaged(true);
-                            error.setVisible(true);
-                            String validation = RoomValidation.codeError(code.getText());
-                            if (validation == null)
-                                validation = RoomValidation.pinError(pin.getText());
-                            if (validation != null) {
-                                error.setText(validation);
-                                return;
-                            }
+                            codeError.setText(RoomValidation.codeError(code.getText()));
+                            pinError.setText(pin.getText().isEmpty() ? "Nhập PIN." : RoomValidation.pinError(pin.getText()));
+                            if (codeError.isVisible() || pinError.isVisible()) return;
                             String identifier = code.getText(), roomPin = pin.getText();
                             if (!manager.usesSignalingRooms()) {
                                 joining = true;
@@ -235,7 +233,8 @@ public final class LobbyScreen extends BorderPane {
                                             if (!disposed) {
                                                 joining = false;
                                                 setDisable(false);
-                                                error.setText(SceneManager.connectionError(cause));
+                                                error.setText("");
+                                                ToastLayer.on(this).error(SceneManager.connectionError(cause));
                                             }
                                         });
                                 return;
@@ -281,7 +280,8 @@ public final class LobbyScreen extends BorderPane {
                                     cause -> {
                                         if (!disposed && joining) {
                                             stopWaiting.run();
-                                            error.setText(SceneManager.connectionError(cause));
+                                            error.setText("");
+                                            ToastLayer.on(this).error(SceneManager.connectionError(cause));
                                         }
                                     });
                         });
@@ -463,7 +463,8 @@ public final class LobbyScreen extends BorderPane {
                     if (!append && catalogUpdates != updatesAtStart) return;
                     if (!response.success()) {
                         catalogError = true;
-                        roomStatus.setText(response.message());
+                        roomStatus.setText("");
+                        ToastLayer.on(this).error(response.message());
                         return;
                     }
                     List<RoomInfo> recent = new ArrayList<>();
@@ -487,7 +488,8 @@ public final class LobbyScreen extends BorderPane {
                         moreRooms.setDisable(false);
                         if (!append && catalogUpdates != updatesAtStart) return;
                         catalogError = true;
-                        roomStatus.setText(SceneManager.connectionError(cause));
+                        roomStatus.setText("");
+                        ToastLayer.on(this).error(SceneManager.connectionError(cause));
                     }
                 });
     }
@@ -617,7 +619,8 @@ public final class LobbyScreen extends BorderPane {
                     if (disposed) return;
                     reopening = false;
                     setDisable(false);
-                    roomStatus.setText(SceneManager.connectionError(cause));
+                    roomStatus.setText("");
+                    ToastLayer.on(this).error(SceneManager.connectionError(cause));
                 });
     }
 
@@ -632,5 +635,16 @@ public final class LobbyScreen extends BorderPane {
         pin.clear();
         pulse.stop();
         roomUpdates.stop();
+    }
+    private static Label fieldError(VBox group, TextField input) {
+        Label detail = Ui.label("", "error-text");
+        detail.setId(input.getId() + "-error");
+        detail.setWrapText(true);
+        detail.setMinWidth(0);
+        detail.visibleProperty().bind(detail.textProperty().isNotEmpty());
+        detail.managedProperty().bind(detail.visibleProperty());
+        input.textProperty().addListener(o -> detail.setText(""));
+        group.getChildren().add(detail);
+        return detail;
     }
 }

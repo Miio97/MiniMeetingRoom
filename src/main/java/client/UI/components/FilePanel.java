@@ -113,7 +113,7 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
                     var direct = session.rtcFiles() ? session.peerFiles(roomIdentity).listFiles(0, eventCancellation, true) : List.<FileMetadata>of();
                     fx(() -> showAvailable(available, direct));
                 } catch (Exception error) {
-                    fx(() -> status.setText("Chưa cập nhật được danh sách: " + message(error)));
+                    fx(() -> ToastLayer.forView(this).error("Chưa cập nhật được danh sách: " + message(error)));
                 }
             }
         } finally {

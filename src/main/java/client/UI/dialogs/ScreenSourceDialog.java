@@ -1,5 +1,7 @@
 package client.UI.dialogs;
 
+import client.UI.components.ToastLayer;
+
 import client.UI.components.*;
 import client.media.*;
 import javafx.application.Platform;
@@ -60,7 +62,7 @@ public final class ScreenSourceDialog extends Dialog<ScreenVideoInput.Choice> {
         javafx.beans.value.ChangeListener<Boolean> audioListener = (o, a, b) -> audio.setSelected(b);
         screen.systemAudioEnabledProperty().addListener(audioListener);
         audio.setOnAction(e -> screen.setSystemAudioEnabled(audio.isSelected()).whenComplete((r, failure) -> Platform.runLater(() -> {
-            if (!disposed[0] && failure != null) error.setText("Không bật được âm thanh của nguồn đã chọn. Hãy thử lại.");
+            if (!disposed[0] && failure != null) ToastLayer.on(pane).error("Không bật được âm thanh của nguồn đã chọn. Hãy thử lại.");
         })));
         var body = new VBox(16, header, new VBox(8, tabs, choices), previewBox, audio, error);
         pane.setContent(body);
@@ -82,12 +84,12 @@ public final class ScreenSourceDialog extends Dialog<ScreenVideoInput.Choice> {
             audio.setText(after.window() ? "Chia sẻ âm thanh ứng dụng này" : "Chia sẻ âm thanh máy tính");
             screen.preview(after).whenComplete((r, failure) -> Platform.runLater(() -> {
                 if (disposed[0] || selection.get() != epoch) return;
-                if (failure != null) error.setText(CameraErrors.screenMessage(failure)); else start.setDisable(false);
+                if (failure != null) ToastLayer.on(pane).error(CameraErrors.screenMessage(failure)); else start.setDisable(false);
             }));
         });
         screen.choices().whenComplete((sources, failure) -> Platform.runLater(() -> {
             if (disposed[0]) return;
-            if (failure != null) error.setText(CameraErrors.screenMessage(failure));
+            if (failure != null) ToastLayer.on(pane).error(CameraErrors.screenMessage(failure));
             else { catalog.addAll(sources); filter.run(); }
         }));
         setResultConverter(button -> button == share ? choices.getValue() : null);

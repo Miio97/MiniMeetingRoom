@@ -1,5 +1,7 @@
 package client.UI.screens;
 
+import client.UI.components.ToastLayer;
+
 import client.UI.SceneManager;
 import client.UI.components.*;
 import client.UI.util.DisplayFormat;
@@ -70,7 +72,8 @@ public final class MeetingEndedScreen extends StackPane {
                                         if (disposed) return;
                                         reopening = false;
                                         setDisable(false);
-                                        error.setText(SceneManager.connectionError(cause));
+                                        error.setText("");
+                                        ToastLayer.on(this).error(SceneManager.connectionError(cause));
                                     });
                         });
         reopen.setId("reopen-room-submit");
@@ -151,7 +154,7 @@ public final class MeetingEndedScreen extends StackPane {
                                         });
                     },
                     cause -> {
-                        if (!disposed) error.setText(SceneManager.connectionError(cause));
+                        if (!disposed) ToastLayer.on(this).error(SceneManager.connectionError(cause));
                     });
         HBox actions = Ui.row(12, Ui.button("Quay lại sảnh", "primary", manager::lobby), reopen);
         actions.setAlignment(Pos.CENTER);

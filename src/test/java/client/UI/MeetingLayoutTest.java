@@ -83,6 +83,26 @@ class MeetingLayoutTest {
         @Override public void close() { panel.close(); tiles.forEach(VideoTile::dispose); board.close(); session.close(); root.setBottom(null); }
     }
 
+    @Test void floatingTileStaysInsideVideoAndAboveFooter() throws Exception {
+        fx(() -> {
+            try (var f = new Fixture()) {
+                var main = f.tiles.getFirst();
+                var small = f.tiles.get(1);
+                f.gallery.getChildren().setAll(new FloatingVideoLayout(
+                        new BalancedVideoGrid(List.of(main)), small));
+                for (int width : List.of(1920, 850, 1440)) {
+                    f.layout(width, 1000);
+                    var video = main.localToScene(main.getLayoutBounds());
+                    var pip = small.localToScene(small.getLayoutBounds());
+                    var footer = main.lookup(".tile-footer");
+                    assertTrue(pip.getWidth() > 0 && video.contains(pip));
+                    assertTrue(pip.getMaxY() < footer.localToScene(footer.getLayoutBounds()).getMinY());
+                    if (width == 1920) support.FxTestSupport.snapshot(f.root, "target/meeting-floating.png");
+                }
+            }
+        });
+    }
+
     @Test void enteringShowsGalleryOnlyAndChatButtonOpensAndClosesPanel() throws Exception {
         var ref = new Fixture[1];
         try {

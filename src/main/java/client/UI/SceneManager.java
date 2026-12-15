@@ -22,7 +22,7 @@ import javafx.beans.property.ReadOnlyBooleanProperty;
 import javafx.beans.property.ReadOnlyBooleanWrapper;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
-import javafx.scene.control.Alert;
+import client.UI.components.ToastLayer;
 import javafx.stage.Stage;
 import javafx.util.Duration;
 
@@ -424,14 +424,7 @@ public final class SceneManager {
         Platform.runLater(
                 () -> {
                     if (closing) return;
-                    Alert alert = new Alert(Alert.AlertType.ERROR);
-                    alert.initOwner(stage);
-                    alert.setTitle("Phiên trên thiết bị");
-                    alert.setHeaderText("Không thể cập nhật phiên đã lưu.");
-                    alert.setContentText(
-                            "Kiểm tra quyền đọc/ghi tệp phiên trên thiết bị rồi thử lại.");
-                    Ui.style(alert);
-                    alert.show();
+                    notices().error("Không thể cập nhật phiên đã lưu. Kiểm tra quyền đọc/ghi tệp phiên trên thiết bị rồi thử lại.");
                 });
     }
 
@@ -951,15 +944,8 @@ public final class SceneManager {
     }
 
     private void logoutError(String message) {
-        Alert alert = new Alert(Alert.AlertType.ERROR);
-        alert.initOwner(stage);
-        alert.setTitle("Chưa thể đăng xuất");
-        alert.setHeaderText("Phiên đăng nhập vẫn được giữ lại.");
-        alert.setContentText(
-                (message == null ? "Không thể thu hồi phiên trên máy chủ." : message)
-                        + "\nVui lòng thử đăng xuất lại.");
-        Ui.style(alert);
-        alert.showAndWait();
+        notices().error((message == null ? "Không thể thu hồi phiên trên máy chủ." : message)
+                + " Phiên đăng nhập vẫn được giữ lại. Vui lòng thử đăng xuất lại.");
     }
 
     private void clearSession() {
@@ -1504,14 +1490,12 @@ public final class SceneManager {
                 });
     }
 
+    public ToastLayer notices() {
+        return ToastLayer.on((javafx.scene.layout.Pane) stage.getScene().getRoot());
+    }
+
     private void roomError(String message) {
-        Alert alert = new Alert(Alert.AlertType.ERROR);
-        alert.initOwner(stage);
-        alert.setTitle("Yêu cầu phòng chưa hoàn tất");
-        alert.setHeaderText("Không thể xử lý phòng");
-        alert.setContentText(message);
-        Ui.style(alert);
-        alert.showAndWait();
+        notices().error(message);
     }
 
     private void show(Parent root, int width, int height, boolean resize, Runnable onDispose) {

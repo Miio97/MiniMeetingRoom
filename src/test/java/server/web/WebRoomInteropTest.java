@@ -73,6 +73,17 @@ class WebRoomInteropTest {
                         "players", List.of(obj("participantId", self, "name", "An"), obj("participantId", guestId, "name", "Bình"))));
                 assertEquals(game, nextGame(desktopEvents));
                 assertEquals(2, game.getAsJsonArray("players").size());
+                // Web host grants a desktop recorder; server carries metadata only.
+                desktop.request("RECORDING_REQUEST", roomId, obj()).get(8, TimeUnit.SECONDS);
+                assertThrows(Exception.class, () -> desktop.request("RECORDING_START", roomId, obj()).get(8, TimeUnit.SECONDS));
+                var grant = host.request("RECORDING_PERMISSION", roomId, obj("targetParticipantId", guestId, "allowed", true));
+                assertEquals(guestId, grant.getAsJsonArray("allowed").get(0).getAsString());
+                desktop.request("RECORDING_START", roomId, obj()).get(8, TimeUnit.SECONDS);
+                var recordingView = host.request("INTERACTION_SYNC", roomId, obj("includeBoard", false));
+                assertEquals(guestId, recordingView.getAsJsonObject("recording").getAsJsonArray("active").get(0).getAsString());
+                var revoke = host.request("RECORDING_PERMISSION", roomId, obj("targetParticipantId", guestId, "allowed", false));
+                assertTrue(revoke.getAsJsonArray("active").isEmpty());
+                assertThrows(Exception.class, () -> desktop.request("RECORDING_START", roomId, obj()).get(8, TimeUnit.SECONDS));
                 assertEquals(2, host.request("GET_ROOM", roomId, obj()).getAsJsonObject("room").getAsJsonArray("participants").size());
                 var stroke = obj("id", "board-pen", "color", "#001122", "width", 3,
                         "pts", List.of(.2, .3), "returnChange", true);
