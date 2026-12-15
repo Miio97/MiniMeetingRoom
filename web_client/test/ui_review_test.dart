@@ -26,6 +26,58 @@ class _PreviewApi extends ApiClient {
   }
 }
 
+class _PreviewController extends AppController {
+  _PreviewController() : super(_PreviewApi());
+  final penStrokes = <List>[];
+  final busyDuringStroke = <bool>[];
+  final textEdits = <JsonMap>[];
+  final erased = <String>[];
+  @override
+  Future<void> boardAction(String action, [JsonMap body = const {}]) async {
+    if (body['kind'] == 'PEN') penStrokes.add(body['pts'] as List);
+    if (action == 'WB_ERASE') erased.add(body['id'] as String);
+    if (action == 'WB_STROKE') busyDuringStroke.add(busy);
+    if (body['kind'] == 'TEXT' || action == 'WB_TEXT_UPDATE') {
+      textEdits.add(body);
+    }
+  }
+
+  // This offline fixture has no signaling transport.
+  @override
+  void boardVisible(bool visible) {
+    boardOpen = visible;
+  }
+
+  @override
+  Future<JsonMap> readSchedule({String? day}) async {
+    final now = DateTime.now().toUtc();
+    final start = now.add(const Duration(minutes: 30));
+    final date = start
+        .add(const Duration(hours: 7))
+        .toIso8601String()
+        .substring(0, 10);
+    return {
+      'date': date,
+      'earliestDate': date,
+      'slots': [start.toIso8601String()],
+      'meetings': [
+        {
+          'title': 'Họp kế hoạch sản phẩm',
+          'joinCode': 'MMR-ABCD2345EFGH6789',
+          'startsAt': start.toIso8601String(),
+          'endsAt': start.add(const Duration(hours: 1)).toIso8601String(),
+        },
+        {
+          'title': 'Trao đổi với nhóm thiết kế',
+          'joinCode': 'MMR-EFGH2345ABCD6789',
+          'startsAt': start.add(const Duration(hours: 2)).toIso8601String(),
+          'endsAt': start.add(const Duration(hours: 3)).toIso8601String(),
+        },
+      ],
+    };
+  }
+}
+
 void main() {
   testWidgets(
     'Review reference screens and navigate meeting panels at desktop and mobile widths',
@@ -35,6 +87,7 @@ void main() {
         ('Wix Madefor Display', 'WixMadeforDisplay'),
         ('Source Code Pro', 'SourceCodePro'),
         ('Noto Sans', 'NotoSans'),
+        ('Lora', 'Lora-Italic'),
       ]) {
         await (FontLoader(
           font.$1,
@@ -43,7 +96,7 @@ void main() {
       await (FontLoader(
         'MaterialIcons',
       )..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
-      final app = AppController(_PreviewApi());
+      final app = _PreviewController();
       final key = GlobalKey();
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
@@ -78,11 +131,26 @@ void main() {
 
       await render('auth-desktop', const Size(1440, 900));
       await render('auth-wide', const Size(1920, 1080));
+      const laptop = Size(1366, 768);
+      final password = find.byKey(const ValueKey('password'));
+      await tap(password);
+      await render('auth-covered', laptop);
+      expect(tester.widget<TextField>(password).obscureText, isTrue);
+      await tap(find.byTooltip('Hiện mật khẩu'));
+      await render('auth-peek', laptop);
+      expect(tester.widget<TextField>(password).obscureText, isFalse);
+      await tap(find.byTooltip('Ẩn mật khẩu'));
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tap(find.byTooltip('Giao diện tối'));
+      await render('auth-dark', laptop);
+      await tap(find.byTooltip('Giao diện sáng'));
+      await tester.pumpAndSettle();
       await render('auth-reference-size', const Size(960, 600));
       await tap(find.text('Đăng ký').first);
       await tester.pumpAndSettle();
       expect(find.text('Nhập lại mật khẩu'), findsOneWidget);
       await render('register-desktop', const Size(960, 600));
+      await render('register-mobile', const Size(390, 844));
       await tap(find.text('Đăng nhập').first);
       await tester.pumpAndSettle();
       await tap(find.text('Quên mật khẩu?'));
@@ -102,7 +170,7 @@ void main() {
       app.catalog = [
         {
           'name': 'Design sync · Nhóm sản phẩm',
-          'code': 'MMR-20481920',
+          'code': 'MMR-ABCD2345EFGH6789',
           'people': 4,
           'capacity': 10,
           'locked': false,
@@ -110,6 +178,20 @@ void main() {
         },
       ];
       await render('lobby-desktop', const Size(1440, 900));
+      expect(find.text('Đang diễn ra  •  4 người'), findsOneWidget);
+      await tap(find.byTooltip('Tham gia · MMR-ABCD2345EFGH6789'));
+      await tester.pumpAndSettle();
+      final joinFields = tester.widgetList<TextField>(find.byType(TextField));
+      expect(joinFields.first.controller!.text, 'MMR-ABCD2345EFGH6789');
+      expect(joinFields.elementAt(1).focusNode!.hasFocus, isTrue);
+      joinFields.first.controller!.clear();
+      joinFields.elementAt(1).focusNode!.unfocus();
+      Color sidebarColor() => tester
+          .widget<PhysicalModel>(
+            find.byKey(const ValueKey('workspace-pill-sidebar')),
+          )
+          .color;
+      expect(sidebarColor().computeLuminance(), lessThan(.2));
       await render('lobby-wide', const Size(1920, 1080));
       await render('lobby-tablet', const Size(768, 1024));
       await render('lobby-reference-size', const Size(1100, 700));
@@ -119,18 +201,40 @@ void main() {
         tester.getTopLeft(fields.at(0)).dy,
         tester.getTopLeft(fields.at(1)).dy,
       );
-      await tap(find.byTooltip('Thu gọn thanh điều hướng'));
+      await tester.tapAt(
+        tester.getCenter(find.byKey(const ValueKey('workspace-pill-sidebar'))),
+      );
+      await tester.pumpAndSettle();
       await tester.pumpAndSettle();
       await render('lobby-collapsed', const Size(1100, 700));
-      await tap(find.byTooltip('Mở thanh điều hướng'));
+      await tester.tapAt(
+        tester.getCenter(find.byKey(const ValueKey('workspace-pill-sidebar'))),
+      );
+      await tester.pumpAndSettle();
       await tester.pumpAndSettle();
       await tap(find.text('Tạo phòng mới').first);
       await tester.pumpAndSettle();
       await render('create-room-desktop', const Size(1100, 700));
       await tap(find.text('Hủy'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).at(0), 'MMR-20481920');
+      await tester.enterText(
+        find.byType(TextField).at(0),
+        'MMR-ABCD2345EFGH6789',
+      );
+      await tap(find.widgetWithText(FilledButton, 'Tham gia').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Nhập PIN.'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
       await tester.enterText(find.byType(TextField).at(1), '1234');
+      await tester.pumpAndSettle();
+      expect(find.text('Nhập PIN.'), findsNothing);
+      final beforeNotice = tester.getRect(fields.first);
+      await app.perform(() async => app.success('Đã lưu thay đổi.'));
+      await tester.pump();
+      expect(find.text('Đã lưu thay đổi.'), findsOneWidget);
+      expect(tester.getRect(fields.first), beforeNotice);
+      await tester.pump(const Duration(seconds: 3));
+      expect(find.text('Đã lưu thay đổi.'), findsNothing);
       await tap(find.widgetWithText(FilledButton, 'Tham gia').first);
       await tester.pumpAndSettle();
       expect(find.text('Bạn đã sẵn sàng?'), findsOneWidget);
@@ -139,11 +243,11 @@ void main() {
       await tap(find.text('Quay lại sảnh'));
       await tester.pumpAndSettle();
       await render('lobby-desktop', const Size(1440, 900));
-      await tap(find.text('Lịch sử').first);
+      await tap(find.byTooltip('Lịch sử'));
       await tester.pumpAndSettle();
       expect(find.text('Lịch sử cuộc họp'), findsOneWidget);
       await render('history-desktop', const Size(1440, 900));
-      await tap(find.text('Cài đặt').first);
+      await tap(find.byTooltip('Cài đặt'));
       await tester.pumpAndSettle();
       expect(find.text('Camera trên máy của bạn'), findsOneWidget);
       await render('settings-desktop', const Size(1440, 900));
@@ -151,18 +255,19 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Lưu thay đổi'), findsOneWidget);
       await render('account-desktop', const Size(1100, 700));
-      await tap(find.text('Sảnh chính').first);
+      await tap(find.byTooltip('Sảnh chính'));
       await tester.pumpAndSettle();
       await render('lobby-mobile', const Size(390, 844));
       await render('lobby-small-mobile', const Size(375, 812));
       app.darkMode = true;
       await render('lobby-dark', const Size(1440, 900));
+      expect(sidebarColor().computeLuminance(), greaterThan(.6));
       app.darkMode = false;
       app.self = 'self';
       app.room = {
         'roomId': 'room',
         'name': 'Design sync · Nhóm sản phẩm',
-        'joinCode': 'MMR-20481920',
+        'joinCode': 'MMR-ABCD2345EFGH6789',
         'hostParticipantId': 'self',
         'locked': false,
         'participants': [
@@ -190,6 +295,158 @@ void main() {
       await tap(find.byTooltip('Bảng trắng'));
       await tester.pumpAndSettle();
       await render('whiteboard-desktop', const Size(1440, 900));
+      expect(find.byTooltip('Chèn ảnh'), findsOneWidget);
+      expect(find.byTooltip('Lưu bảng trắng PNG'), findsNothing);
+      expect(find.byTooltip('Phóng to'), findsOneWidget);
+      await tap(find.byTooltip('Phóng to'));
+      await tester.pumpAndSettle();
+      await tap(find.text('125%'));
+      await tester.pumpAndSettle();
+      await tap(find.byTooltip('Di chuyển bảng'));
+      await tester.pumpAndSettle();
+      final board = find.byType(InteractiveViewer);
+      final view = tester
+          .widget<InteractiveViewer>(board)
+          .transformationController!;
+      final initial = view.value.clone();
+      await tester.drag(
+        board,
+        const Offset(100, 60),
+        kind: ui.PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        view.value.getTranslation().x,
+        greaterThan(initial.getTranslation().x),
+      );
+      await tap(find.text('100%'));
+      await tester.pumpAndSettle();
+      expect(view.value, initial);
+      await tap(find.byTooltip('Bút vẽ'));
+      await tester.pumpAndSettle();
+      await tap(find.text('4 px'));
+      await tester.pumpAndSettle();
+      await tap(find.text('8 px').last);
+      await tester.pumpAndSettle();
+      await tap(find.byTooltip('Văn bản'));
+      await tester.pumpAndSettle();
+      await tap(find.text('24 px'));
+      await tester.pumpAndSettle();
+      await tap(find.text('36 px').last);
+      await tester.pumpAndSettle();
+      await tap(find.byTooltip('Bút vẽ'));
+      await tester.pumpAndSettle();
+      expect(find.text('8 px'), findsOneWidget);
+      await tester.drag(
+        board,
+        const Offset(90, 40),
+        kind: ui.PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      expect(app.busyDuringStroke, [false]);
+      for (var step = 1; step <= 4; step++) {
+        await tap(find.byTooltip('Thu nhỏ'));
+        await tester.pumpAndSettle();
+        if (step != 2 && step != 4) continue;
+        final rect = tester.getRect(board);
+        final before = app.penStrokes.length;
+        // Leave the floating tool palette clear on the left.
+        for (final x in [rect.left + 88, rect.right - 12]) {
+          final start = Offset(x, rect.center.dy - 100);
+          await tester.dragFrom(
+            start,
+            const Offset(0, 130),
+            kind: ui.PointerDeviceKind.mouse,
+          );
+          await tester.pumpAndSettle();
+          expect(
+            app.penStrokes.last.first,
+            closeTo(
+              view.toScene(start - rect.topLeft).dx / (2 * rect.width),
+              .002,
+            ),
+          );
+        }
+        expect(app.penStrokes.length, before + 2);
+      }
+      await tap(find.text('50%'));
+      await tester.pumpAndSettle();
+      await tap(find.byTooltip('Văn bản'));
+      await tester.pumpAndSettle();
+      expect(find.text('36 px'), findsOneWidget);
+      final editor = find.byKey(const ValueKey('whiteboard-text-editor'));
+      await tester.tap(board);
+      await tester.pumpAndSettle();
+      expect(editor, findsOneWidget);
+      expect(find.byType(AlertDialog), findsNothing);
+      await tester.enterText(editor, 'Xin chào\nViệt Nam');
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(editor, findsNothing);
+      expect(app.textEdits.single['text'], 'Xin chào\nViệt Nam');
+      expect(app.textEdits.single['width'], 36);
+      await tester.tap(board);
+      await tester.pumpAndSettle();
+      await tester.enterText(editor, 'Hủy');
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      expect(app.erased, isEmpty);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(editor, findsNothing);
+      expect(app.textEdits, hasLength(1));
+      await tester.tap(board);
+      await tester.pumpAndSettle();
+      await tester.enterText(editor, 'Lưu');
+      await tester.tapAt(tester.getCenter(board) - const Offset(160, 100));
+      await tester.pumpAndSettle();
+      expect(editor, findsNothing);
+      expect(app.textEdits.last['text'], 'Lưu');
+      final saved = app.textEdits.last;
+      app.strokes.add(saved);
+      await tap(find.byTooltip('Phóng to'));
+      await tester.pumpAndSettle();
+      await tester.tap(board);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(editor).controller!.text, 'Lưu');
+      await tester.enterText(editor, 'Đã sửa');
+      await tester.tapAt(tester.getCenter(board) - const Offset(160, 100));
+      await tester.pumpAndSettle();
+      expect(app.textEdits.last['id'], saved['id']);
+      expect(app.textEdits.last['text'], 'Đã sửa');
+      app.strokes.remove(saved);
+      final imageStroke = <String, dynamic>{
+        'id': 'img',
+        'kind': 'IMAGE',
+        'text': '42',
+        'owner': 'self',
+        'pts': [.45, .45, .55, .55],
+      };
+      app.strokes.add(imageStroke);
+      await tap(find.byTooltip('Chọn và di chuyển chữ hoặc ảnh'));
+      await tester.pumpAndSettle();
+      await tester.drag(
+        board,
+        const Offset(100, 50),
+        kind: ui.PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      final move = app.textEdits.last;
+      expect(move['id'], 'img');
+      expect(move['text'], '42');
+      expect(move['w'], closeTo(.1, .0001));
+      expect(move['h'], closeTo(.1, .0001));
+      final area = tester.getSize(board);
+      expect(move['x'], closeTo(.45 + 100 / (area.width * 2.5), .001));
+      expect(move['y'], closeTo(.45 + 50 / (area.height * 2.5), .001));
+      await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+      expect(app.erased, isEmpty);
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      expect(app.erased, ['img']);
+      app.strokes.remove(imageStroke);
       await tap(find.byTooltip('Tài liệu'));
       await tester.pumpAndSettle();
       expect(find.text('Lưu cho mọi người'), findsOneWidget);
@@ -216,6 +473,33 @@ void main() {
       await render('meeting-dark', const Size(1440, 900));
       await render('meeting-mobile', const Size(390, 844));
       await render('meeting-small-mobile', const Size(375, 812));
+      app.admission = {
+        'state': {
+          'waiting': [
+            <String, dynamic>{'name': 'Nguyễn Minh Tuấn', 'userId': 17},
+          ],
+        },
+      };
+      app.raisedHands = ['p2'];
+      app.clearError();
+      await tester.pump();
+      final reveal = find.byKey(const ValueKey('meeting-header-reveal'));
+      if (reveal.evaluate().isNotEmpty) {
+        await tap(reveal);
+        await tester.pumpAndSettle();
+      }
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async => null,
+      );
+      await tap(find.byTooltip('Sao chép mã phòng'));
+      await tester.pump();
+      await tester.pumpAndSettle();
+      await render('notifications-mobile', const Size(375, 812));
+      await render('notifications-dark', const Size(1280, 800));
+      app.darkMode = false;
+      await render('notifications-light', const Size(1280, 800));
+      expect(find.byTooltip('Đóng thông báo'), findsNWidgets(3));
       app.clearError();
       app.darkMode = false;
       app.game = {'revision': 1, 'session': 1, 'players': <JsonMap>[]};

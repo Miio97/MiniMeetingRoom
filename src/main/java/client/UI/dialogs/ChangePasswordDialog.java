@@ -1,5 +1,7 @@
 package client.UI.dialogs;
 
+import client.UI.components.ToastLayer;
+
 import client.UI.SceneManager;
 import client.UI.components.Ui;
 
@@ -97,7 +99,9 @@ public final class ChangePasswordDialog extends Dialog<Boolean> {
                             || manager.sessionExpired(response)
                             || hidden) return;
                     pending(false);
-                    status.setText(response.message());
+                    status.setText("");
+                    if (response.success()) ToastLayer.on(getDialogPane()).success("Thành công", response.message());
+                    else ToastLayer.on(getDialogPane()).error(response.message());
                     if (response.success()) {
                         clearSecrets();
                         form.setDisable(true);
@@ -111,7 +115,8 @@ public final class ChangePasswordDialog extends Dialog<Boolean> {
                 failure -> {
                     if (hidden || !Objects.equals(ownerToken, manager.sessionToken())) return;
                     pending(false);
-                    status.setText(SceneManager.connectionError(failure));
+                    status.setText("");
+                    ToastLayer.on(getDialogPane()).error(SceneManager.connectionError(failure));
                 });
     }
 

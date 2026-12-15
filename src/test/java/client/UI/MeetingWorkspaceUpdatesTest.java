@@ -84,7 +84,7 @@ class MeetingWorkspaceUpdatesTest {
         });
     }
 
-    @Test void boardToolbarWrapsAndKeepsLabelsAtMeetingWidths() throws Exception {
+    @Test void boardRailFitsAndKeepsAccessibleLabelsAtMeetingWidths() throws Exception {
         fx(() -> {
             var session = session();
             var board = new WhiteboardPane(session, () -> {});
@@ -96,23 +96,25 @@ class MeetingWorkspaceUpdatesTest {
                 scene.getStylesheets().add(getClass().getResource("/styles/app.css").toExternalForm());
                 for (int width : new int[] {720, 1000, 1280}) {
                     root.resize(width, 620); root.applyCss(); root.layout();
-                    var toolbar = (FlowPane) ((VBox) board.getTop()).getChildren().getFirst();
-                    assertTrue(toolbar.getHeight() >= 40);
-                    for (var child : toolbar.getChildren()) {
-                        if (child.isManaged() && child instanceof Region region) {
-                            assertTrue(region.getWidth() + .5 >= region.prefWidth(-1), "Clipped toolbar control at " + width);
-                            assertTrue(child.getBoundsInParent().getMaxX() <= width + .5);
-                        }
+                    var scroll = (ScrollPane) board.lookup(".scroll-pane");
+                    var rail = (VBox) scroll.getContent();
+                    assertTrue(scroll.getBoundsInParent().getMaxY() <= board.getCenter().getBoundsInLocal().getHeight());
+                    assertTrue(scroll.getWidth() < 70);
+                    for (var child : rail.getChildren()) {
+                        assertNotNull(child.getAccessibleText());
+                        assertTrue(child.getBoundsInParent().getMaxX() <= scroll.getWidth());
+                        assertTrue(child.getLayoutY()+child.getLayoutBounds().getHeight() <= rail.getHeight()+.5, child.getAccessibleText()+" at "+child.getLayoutY()+" in "+rail.getHeight());
                     }
                     assertTrue(board.getCenter().getBoundsInParent().getHeight() > 300);
                     if (width == 720 || width == 1000) snapshot(root, "target/whiteboard-" + width + ".png");
                 }
-                var shapes = ((FlowPane) ((VBox) board.getTop()).getChildren().getFirst()).getChildren().stream()
-                        .filter(MenuButton.class::isInstance).map(MenuButton.class::cast)
-                        .filter(m -> m.getText().startsWith("Hình:")).findFirst().orElseThrow();
-                assertEquals(4, shapes.getItems().size());
-                shapes.getItems().get(1).fire();
-                assertEquals("Hình: Mũi tên", shapes.getText());
+                var shapes = board.lookupAll(".toggle-button").stream()
+                        .filter(ToggleButton.class::isInstance).map(ToggleButton.class::cast)
+                        .filter(b -> java.util.Set.of("Đường thẳng","Mũi tên","Chữ nhật","Elip").contains(b.getText())).toList();
+                assertEquals(4, shapes.size());
+                var arrow = shapes.stream().filter(b -> "Mũi tên".equals(b.getText())).findFirst().orElseThrow();
+                arrow.fire();
+                assertTrue(arrow.isSelected());
             } finally { board.close(); session.close(); }
         });
     }

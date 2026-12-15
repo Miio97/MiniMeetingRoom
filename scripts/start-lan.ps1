@@ -51,6 +51,20 @@ foreach ($key in @('auth.port','signaling.port','file.transfer.port','web.port',
 }
 if ($settings['media.port.max'] -le $settings['media.port.min']) { throw 'Invalid media UDP range.' }
 
+if ($Role -eq 'Server') {
+    $localIPv4 = @([System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() |
+        Where-Object { $_.OperationalStatus -eq [System.Net.NetworkInformation.OperationalStatus]::Up } |
+        ForEach-Object { $_.GetIPProperties().UnicastAddresses } |
+        Where-Object { $_.Address.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork } |
+        ForEach-Object { $_.Address.ToString() })
+    foreach ($key in @('lan.host','lan.bind')) {
+        if ($key -eq 'lan.bind' -and $bindIp.Equals([System.Net.IPAddress]::Any)) { continue }
+        if ($localIPv4 -notcontains $settings[$key]) {
+            throw "$key=$($settings[$key]) is not an active IP on this server. Run ipconfig, update lan.host and lan.bind in $settingsFile, and generate a certificate for the new IP. Active IPv4: $($localIPv4 -join ', ')."
+        }
+    }
+}
+
 $certificateName = 'lan-' + $serverIp.ToString().Replace('.', '-')
 $keystore = Join-Path $projectRoot ("config/$certificateName.p12")
 $certificate = Join-Path $projectRoot ("config/$certificateName.cer")
@@ -169,23 +183,52 @@ try {
         $previous[$key] = [Environment]::GetEnvironmentVariable($key, 'Process')
         [Environment]::SetEnvironmentVariable($key, $runtime[$key], 'Process')
     }
-    if (-not $SkipBuild) {
-        $maven = Resolve-Maven
-        & $maven -q '-DskipTests' package dependency:copy-dependencies '-DincludeScope=runtime' '-DoutputDirectory=target/runtime-libs'
-        if ($LASTEXITCODE -ne 0) { throw 'Java build failed.' }
-    }
     $jar = Join-Path $projectRoot 'target/MiniMeetingRoom-1.0-SNAPSHOT.jar'
-    $libraries = Join-Path $projectRoot 'target/runtime-libs'
-    if (-not (Test-Path -LiteralPath $jar) -or -not (Test-Path -LiteralPath $libraries)) {
-        throw 'Build runtime files first (omit -SkipBuild).'
+    $needsBuild = -not $SkipBuild -or -not (Test-Path -LiteralPath $jar)
+    if (-not $needsBuild) {
+        # Start/Restart normally passes -SkipBuild. Reuse the JAR only while it
+        # still contains the current Java sources, styles and other resources.
+        $builtAt = (Get-Item -LiteralPath $jar).LastWriteTimeUtc
+        $buildInputs = @((Get-Item -LiteralPath (Join-Path $projectRoot 'pom.xml')))
+        $buildInputs += @(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'src/main') -Recurse -File)
+        $needsBuild = @($buildInputs | Where-Object { $_.LastWriteTimeUtc -gt $builtAt }).Count -gt 0
+        if ($needsBuild) { Write-Host 'Source files or styles changed. Rebuilding the application before launch.' }
     }
+    # copy-dependencies leaves obsolete versions in its output directory. Copy only
+    # Maven's resolved runtime classpath, including the matching WebRTC native JAR.
+    $pomHash = (Get-FileHash -LiteralPath (Join-Path $projectRoot 'pom.xml') -Algorithm SHA256).Hash
+    $classpathFile = Join-Path $projectRoot "target/lan-$pomHash.classpath"
+    $dependencies = @()
+    if (-not $needsBuild -and (Test-Path -LiteralPath $classpathFile -PathType Leaf)) {
+        $dependencies = @([IO.File]::ReadAllText($classpathFile).Trim().Split([IO.Path]::PathSeparator))
+    }
+    if ($needsBuild -or $dependencies.Count -eq 0 -or
+            @($dependencies | Where-Object { -not [IO.File]::Exists($_) }).Count -gt 0) {
+        $maven = Resolve-Maven
+        $goals = @()
+        if ($needsBuild) { $goals += 'package' }
+        & $maven -q '-DskipTests' @goals dependency:build-classpath '-DincludeScope=runtime' "-Dmdep.outputFile=$classpathFile" '-Dmdep.regenerateFile=true'
+        if ($LASTEXITCODE -ne 0) { throw 'Java build or runtime dependency resolution failed.' }
+        $dependencies = @([IO.File]::ReadAllText($classpathFile).Trim().Split([IO.Path]::PathSeparator))
+    }
+    # Maven/IDE builds replace target artifacts. A live JVM must not lazily load
+    # classes from a JAR that another build can rewrite underneath it.
+    $runRoot = Join-Path $projectRoot ('.runtime/lan-' + $Role.ToLowerInvariant() + '-' + [guid]::NewGuid().ToString('N'))
+    $runLibraries = Join-Path $runRoot 'lib'
+    New-Item -ItemType Directory -Path $runLibraries -Force | Out-Null
+    Copy-Item -LiteralPath $jar -Destination $runRoot
+    foreach ($dependency in $dependencies) {
+        Copy-Item -LiteralPath $dependency -Destination $runLibraries
+    }
+    $jar = Join-Path $runRoot 'MiniMeetingRoom-1.0-SNAPSHOT.jar'
+    $libraries = $runLibraries
     $java = (Get-Command java.exe -ErrorAction Stop).Source
     $classpath = $jar + ';' + (Join-Path $libraries '*')
     if ($Role -eq 'Server') {
         Write-Host "MiniMeeting LAN: https://$($serverIp):$($settings['web.port'])"
         & $java -cp $classpath server.Main
     } else {
-        $fx = Join-Path $projectRoot ('target/lan-client-' + [guid]::NewGuid().ToString('N') + '/javafx')
+        $fx = Join-Path $runRoot 'javafx'
         New-Item -ItemType Directory -Path $fx -Force | Out-Null
         Get-ChildItem $libraries -Filter 'javafx-*-win.jar' | Copy-Item -Destination $fx
         & $java --module-path $fx --add-modules javafx.controls -cp $classpath client.Main

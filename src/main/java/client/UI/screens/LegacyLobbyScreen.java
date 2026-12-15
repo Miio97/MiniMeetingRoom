@@ -1,5 +1,7 @@
 package client.UI.screens;
 
+import client.UI.components.ToastLayer;
+
 import client.UI.SceneManager;
 import client.UI.components.*;
 import client.UI.dialogs.LegacyCreateRoomDialog;
@@ -248,7 +250,8 @@ public final class LegacyLobbyScreen extends BorderPane {
                 response -> {
                     if (!disposed) {
                         stopWait();
-                        status.setText("Đã hủy yêu cầu.");
+                        status.setText("");
+                        ToastLayer.on(this).show("Thông báo", "Đã hủy yêu cầu.", null);
                     }
                 },
                 this::failure);
@@ -267,7 +270,8 @@ public final class LegacyLobbyScreen extends BorderPane {
         if (!disposed) {
             busy = false;
             enter.setDisable(false);
-            status.setText(SceneManager.connectionError(error));
+            status.setText("");
+            ToastLayer.on(this).error(SceneManager.connectionError(error));
         }
     }
 

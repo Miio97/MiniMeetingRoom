@@ -1,5 +1,7 @@
 package client.UI.screens;
 
+import client.UI.components.ToastLayer;
+
 import client.UI.SceneManager;
 import client.UI.components.Sidebar;
 import client.UI.components.Ui;
@@ -23,7 +25,6 @@ public final class DocsScreen extends BorderPane {
     private final TextField title = new TextField();
     private final TextArea area = new TextArea();
     private final Label wordCount = Ui.label("0 từ · 0 ký tự", "caption");
-    private final Label status = Ui.label("", "caption");
     private final PauseTransition autoSave = new PauseTransition(Duration.seconds(2));
     private final Path draftPath;
     private boolean loading;
@@ -43,7 +44,7 @@ public final class DocsScreen extends BorderPane {
         Button openBtn = Ui.button("Mở tệp", "secondary", this::open);
         Button newBtn = Ui.button("Tài liệu mới", "secondary", this::clearDoc);
 
-        HBox footer = Ui.row(10, saveBtn, openBtn, newBtn, Ui.spacer(), wordCount, status);
+        HBox footer = Ui.row(10, saveBtn, openBtn, newBtn, Ui.spacer(), wordCount);
         footer.setAlignment(Pos.CENTER_LEFT);
 
         VBox main =
@@ -96,9 +97,9 @@ public final class DocsScreen extends BorderPane {
             }
             out.append(area.getText() == null ? "" : area.getText());
             Files.writeString(file.toPath(), out.toString(), StandardCharsets.UTF_8);
-            status.setText("Đã lưu: " + file.getName());
+            ToastLayer.on(this).success("Thành công", "Đã lưu: " + file.getName());
         } catch (IOException e) {
-            status.setText("Không lưu được: " + e.getMessage());
+            ToastLayer.on(this).error("Không lưu được: " + e.getMessage());
         }
     }
 
@@ -120,10 +121,10 @@ public final class DocsScreen extends BorderPane {
             area.setText(content);
             loading = false;
             saveDraft();
-            status.setText("Đã mở: " + name);
+            ToastLayer.on(this).success("Thành công", "Đã mở: " + name);
         } catch (IOException e) {
             loading = false;
-            status.setText("Không mở được: " + e.getMessage());
+            ToastLayer.on(this).error("Không mở được: " + e.getMessage());
         }
     }
 
@@ -133,7 +134,7 @@ public final class DocsScreen extends BorderPane {
         area.clear();
         loading = false;
         saveDraft();
-        status.setText("Đã tạo tài liệu mới.");
+        ToastLayer.on(this).success("Thành công", "Đã tạo tài liệu mới.");
     }
 
     private static Path resolveDraftPath() {
@@ -154,7 +155,7 @@ public final class DocsScreen extends BorderPane {
             title.setText(props.getProperty("title", ""));
             area.setText(props.getProperty("body", ""));
             loading = false;
-            status.setText("Đã khôi phục bản nháp.");
+            ToastLayer.on(this).success("Thành công", "Đã khôi phục bản nháp.");
         } catch (IOException ignored) {
             loading = false;
         }

@@ -36,7 +36,7 @@ public final class MeetingToolbar extends VBox {
         var row = new FooterRow(left, controls, right);
         activity.visibleProperty().bind(row.widthProperty().greaterThan(1100));
         activity.managedProperty().bind(activity.visibleProperty());
-        content = Ui.column(8, error, row);
+        content = error == null ? Ui.column(8, row) : Ui.column(8, error, row);
         content.setId("meeting-toolbar-content");
         getChildren().add(content);
         reveal = new IconButton("eye", "Hiện thanh điều khiển");

@@ -61,7 +61,14 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+  assets:
+    - assets/orbit.png
+    - assets/fonts/Lora-OFL.txt
   fonts:
+    - family: Lora
+      fonts:
+        - asset: assets/fonts/Lora-Italic.ttf
+          style: italic
     - family: Noto Sans
       fonts:
         - asset: assets/fonts/NotoSans.ttf

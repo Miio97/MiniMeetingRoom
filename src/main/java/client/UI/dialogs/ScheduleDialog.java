@@ -1,5 +1,7 @@
 package client.UI.dialogs;
 
+import client.UI.components.ToastLayer;
+
 import client.UI.SceneManager;
 import client.UI.VietnamTime;
 import client.UI.components.Ui;
@@ -235,7 +237,9 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
             if (!Objects.equals(ownerToken, manager.sessionToken())) return;
             if (failure != null) {
                 busy(false);
-                status.setText(confirmation == null ? SceneManager.connectionError(failure) : confirmation);
+                status.setText("");
+                if (confirmation != null) ToastLayer.on(getDialogPane()).success("Thành công", confirmation);
+                ToastLayer.on(getDialogPane()).error(SceneManager.connectionError(failure));
                 return;
             }
             ScheduledMeeting selected = meetings.getSelectionModel().getSelectedItem();
@@ -260,8 +264,8 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
                         .findFirst().ifPresent(meetings.getSelectionModel()::select);
             }
             busy(false);
-            status.setText(confirmation != null ? confirmation
-                    : slots.getItems().isEmpty() ? "Ngày này không còn khung giờ bắt đầu." : "");
+            if (confirmation != null) ToastLayer.on(getDialogPane()).success("Thành công", confirmation);
+            status.setText(slots.getItems().isEmpty() ? "Ngày này không còn khung giờ bắt đầu." : "");
         }));
     }
 
@@ -305,7 +309,8 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
             if (!Objects.equals(ownerToken, manager.sessionToken())) return;
             if (failure != null) {
                 busy(false);
-                status.setText(SceneManager.connectionError(failure));
+                status.setText("");
+                ToastLayer.on(getDialogPane()).error(SceneManager.connectionError(failure));
                 return;
             }
             title.clear();
@@ -336,7 +341,8 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
                 cause -> {
                     busy(false);
                     pin.clear();
-                    status.setText(SceneManager.connectionError(cause));
+                    status.setText("");
+                    ToastLayer.on(getDialogPane()).error(SceneManager.connectionError(cause));
                 });
     }
 

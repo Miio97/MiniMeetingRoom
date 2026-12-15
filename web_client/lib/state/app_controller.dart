@@ -2,10 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../core/api_client.dart';
 import '../files/file_service.dart';
 import '../media/meeting_media.dart';
+
 import '../platform/platform.dart';
 import '../signaling/signaling_client.dart';
 import 'room_delta.dart';
@@ -22,6 +25,22 @@ class AppController extends ChangeNotifier {
   final ApiClient api;
   final SignalingClient signal;
   late final MeetingMedia media;
+
+  JsonMap recording = {};
+
+  List<String> recordingIds(String field) =>
+      (recording[field] as List? ?? []).cast<String>();
+
+  void _applyRecording(JsonMap value) {
+    if ((value['revision'] as num? ?? -1) <
+        (recording['revision'] as num? ?? -1)) {
+      return;
+    }
+    recording = value;
+
+    _notify();
+  }
+
   late final FileService files;
   late final DirectFiles directFiles;
   List<JsonMap> directOffers = [];
@@ -99,19 +118,40 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  String meetingLayout = readPreference('meetingLayout') ?? 'left';
+  String meetingLayout = switch (readPreference('meetingLayout')) {
+    'top' => 'bottom',
+    final value => value ?? 'left',
+  };
   String? self, pendingRoom;
   List<JsonMap> catalog = [], messages = [], roomFiles = [];
   PendingUpload? pendingUpload;
   bool busy = false, recovering = false, waiting = false, disposed = false;
   int _roomEpoch = 0, _roomGap = -1, _mediaRevision = -1;
+  bool catalogLoaded = false, catalogLoading = false, catalogFailed = false;
   bool _refreshing = false, _loadingHistory = false;
   bool hasOlderMessages = false;
   List<JsonMap>? _joiningDeltas;
   int _recoveryEpoch = 0;
   Timer? _admissionTimer;
   Timer? _mediaRetry;
-  String? error, info;
+  String? error, _info;
+  String? get info => _info;
+  bool noticeSuccess = false, noticeWarning = false;
+  set info(String? text) {
+    _info = text;
+    noticeSuccess = noticeWarning = false;
+  }
+
+  void success(String text) {
+    info = text;
+    noticeSuccess = true;
+  }
+
+  void warning(String text) {
+    info = text;
+    noticeWarning = true;
+  }
+
   bool darkMode = readPreference('darkMode') == 'true';
   bool startMic = false, startCamera = false;
   List<JsonMap> meetingHistory = [];
@@ -135,6 +175,9 @@ class AppController extends ChangeNotifier {
       .add(const Duration(hours: 7))
       .toIso8601String()
       .substring(0, 10);
+  Future<JsonMap> readSchedule({String? day}) =>
+      signal.request('SCHEDULE_VIEW', {'date': ?day});
+
   Future<void> loadSchedule({String? day, bool refresh = false}) async {
     final cache = _lobbyCache;
     final request = ++_scheduleRequest;
@@ -146,7 +189,7 @@ class AppController extends ChangeNotifier {
       _notify();
       if (!refresh) return;
     }
-    final data = await signal.request('SCHEDULE_VIEW', {'date': ?day});
+    final data = await readSchedule(day: day);
     if (request != _scheduleRequest || cache != _lobbyCache) return;
     schedule = data;
     await cache?.save('schedule', data);
@@ -187,9 +230,12 @@ class AppController extends ChangeNotifier {
     });
   }
 
+  Set<int> cleaningRooms = {};
   void _forgetLobby() {
+    cleaningRooms = {};
     _lobbyCache = null;
     _scheduleRequest++;
+    catalogLoaded = catalogLoading = catalogFailed = false;
     catalog = [];
     schedule = null;
     _bookingKey = null;
@@ -258,6 +304,9 @@ class AppController extends ChangeNotifier {
     });
     if (!_current(epoch)) return;
     if (data['game'] case final JsonMap state) _applyGame(state, sent: sent);
+    if (data['recording'] != null) {
+      _applyRecording(data['recording'] as JsonMap);
+    }
     if (_handUpdates == hands) {
       raisedHands = (data['hands'] as List).cast<String>();
     }
@@ -456,8 +505,10 @@ class AppController extends ChangeNotifier {
     );
   }
 
+  String? lastBoardUndo;
   Future<void> boardAction(String action, [JsonMap body = const {}]) async {
     final epoch = _boardEpoch;
+    if (action == 'WB_UNDO') lastBoardUndo = null;
     _pendingBoardActions++;
     try {
       final change = await signal.request(action, {
@@ -472,6 +523,7 @@ class AppController extends ChangeNotifier {
           (action == 'WB_UNDO' && change['id'] == '')) {
         return;
       }
+      if (action == 'WB_UNDO') lastBoardUndo = change['id'] as String?;
       if (change['boardRevision'] == null) {
         await _loadBoard(); // Compatibility with a server returning an empty acknowledgement.
         return;
@@ -519,7 +571,7 @@ class AppController extends ChangeNotifier {
         'Tài liệu vừa được người khác cập nhật. Bản nháp của bạn vẫn được giữ; hãy tải bản mới trước khi lưu.',
       );
     }
-    info = 'Đã lưu tài liệu cho mọi người trong phòng.';
+    success('Đã lưu tài liệu cho mọi người trong phòng.');
   }
 
   AppController(
@@ -531,6 +583,7 @@ class AppController extends ChangeNotifier {
     files = FileService(api);
     directFiles = DirectFiles(signal, api);
     media.addListener(_notify);
+
     signal.onDisconnected = () {
       if (!disposed && user != null) unawaited(_recover());
     };
@@ -543,7 +596,7 @@ class AppController extends ChangeNotifier {
       );
     });
   }
-  int get sideCount => meetingLayout == 'top'
+  int get sideCount => meetingLayout == 'bottom'
       ? 5
       : meetingLayout == 'float'
       ? 1
@@ -573,7 +626,7 @@ class AppController extends ChangeNotifier {
   }
 
   void setMeetingLayout(String value) {
-    if (!['left', 'right', 'top', 'float'].contains(value)) return;
+    if (!['left', 'right', 'bottom', 'float'].contains(value)) return;
     meetingLayout = value;
     writePreference('meetingLayout', value);
     _applyViewport();
@@ -614,6 +667,24 @@ class AppController extends ChangeNotifier {
   void clearError() {
     error = null;
     _notify();
+  }
+
+  void clearInfo() {
+    info = null;
+    _notify();
+  }
+
+  // Whiteboard edits must not disable the meeting controls.
+  Future<void> performBoardEdit(Future<void> Function() action) async {
+    final epoch = _boardEpoch;
+    try {
+      await action();
+    } catch (failure) {
+      if (epoch == _boardEpoch && boardOpen) {
+        error = describe(failure);
+        _notify();
+      }
+    }
   }
 
   Future<void> perform(Future<void> Function() action) async {
@@ -682,8 +753,20 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> watchCatalog() async {
-    final result = await signal.request('ROOM_CATALOG_WATCH', {'limit': 50});
-    _applyCatalog(result);
+    catalogLoading = true;
+    catalogFailed = false;
+    _notify();
+    try {
+      final result = await signal.request('ROOM_CATALOG_WATCH', {'limit': 50});
+      _applyCatalog(result);
+      catalogLoaded = true;
+    } catch (_) {
+      catalogFailed = true;
+      rethrow;
+    } finally {
+      catalogLoading = false;
+      _notify();
+    }
   }
 
   void _applyCatalog(JsonMap body) {
@@ -700,6 +783,7 @@ class AppController extends ChangeNotifier {
     ]) {
       next.remove(id);
     }
+    cleaningRooms = (body['cleaning'] as List? ?? []).cast<int>().toSet();
     catalog = next.values.toList();
     unawaited(_lobbyCache?.save('rooms', {'rooms': catalog}));
     _notify();
@@ -715,13 +799,35 @@ class AppController extends ChangeNotifier {
     await joinRoom(created['joinCode'] as String, pin);
   }
 
+  Future<void> reopenRoom(String code) async {
+    if (!signal.connected) await connect();
+    final JsonMap preview;
+    try {
+      final result = await signal.request('REOPEN_ROOM', {'joinCode': code});
+      preview = result['room'] as JsonMap;
+    } on MeetingException catch (failure) {
+      // The catalog may lag behind a successful reopen on another device.
+      if (failure.code != 'ROOM_ALREADY_ACTIVE') rethrow;
+      final result = await signal.request('LOOKUP_ROOM', {
+        'joinCode': code,
+        'pin': '',
+      });
+      await _joinPreview(result['preview'] as JsonMap, code, '');
+      return;
+    }
+    await _joinPreview(preview, preview['joinCode'] as String, '');
+  }
+
   Future<void> joinRoom(String code, String pin) async {
     if (!signal.connected) await connect();
     final result = await api.request(
       'rooms',
       body: {'action': 'LOOKUP_ROOM', 'joinCode': code, 'pin': pin},
     );
-    final preview = result['preview'] as JsonMap;
+    await _joinPreview(result['preview'] as JsonMap, code, pin);
+  }
+
+  Future<void> _joinPreview(JsonMap preview, String code, String pin) async {
     pendingRoom = preview['roomId'] as String;
     signal.roomId = pendingRoom;
     try {
@@ -941,6 +1047,7 @@ class AppController extends ChangeNotifier {
           .map((p) => p['participantId'] as String),
     );
     if (!host) admission = null;
+
     _notify();
     if (!wasHost && host && fetchAdmission) await refreshAdmission();
   }
@@ -1160,7 +1267,7 @@ class AppController extends ChangeNotifier {
         resume: retry,
       );
       pendingUpload = null;
-      info = 'Tệp đã được tải lên và xác minh SHA-256.';
+      success('Tệp đã được tải lên và xác minh SHA-256.');
       await refreshFiles();
     } on MeetingException catch (failure) {
       if (failure.code == 'TRANSFER_NOT_FOUND' && retry) {
@@ -1190,7 +1297,7 @@ class AppController extends ChangeNotifier {
       directFiles,
       () => _current(epoch),
     );
-    info = 'Đã xác minh SHA-256 và gửi tệp tới trình duyệt.';
+    success('Đã xác minh SHA-256 và gửi tệp tới trình duyệt.');
   }
 
   Future<void> leave({bool closeRoom = false, String? successor}) async {
@@ -1205,6 +1312,7 @@ class AppController extends ChangeNotifier {
   Future<void> _clearRoom() async {
     game = null;
     _gameClockOffset = null;
+    recording = {};
     boardOpen = false;
     _resetRoomSync();
     _admissionTimer?.cancel();
@@ -1267,7 +1375,20 @@ class AppController extends ChangeNotifier {
     if (type == 'ROOM_CLOSED' || type == 'ROOM_LEFT') {
       final reason = body['reason'] as String? ?? type;
       await _clearRoom();
-      info = 'Bạn đã rời phòng ($reason).';
+      switch (reason) {
+        case 'TU_ROI' || 'SELF' || 'USER_LEFT':
+          break;
+        case 'PHONG_DONG' || 'ROOM_CLOSED':
+          info = 'Cuộc họp đã kết thúc.';
+        case 'DEVICE_REPLACED':
+          warning('Phiên họp đã chuyển sang thiết bị khác.');
+        case 'KICKED' || 'BI_MOI_RA' || 'REMOVED':
+          warning('Chủ phòng đã mời bạn ra khỏi phòng.');
+        case 'MAT_KET_NOI':
+          warning('Bạn đã rời phòng do mất kết nối.');
+        default:
+          warning('Phiên tham gia phòng đã kết thúc.');
+      }
       _notify();
       return;
     }
@@ -1281,6 +1402,10 @@ class AppController extends ChangeNotifier {
       return;
     }
     if (room == null) return;
+    if (type == 'RECORDING_CHANGED') {
+      _applyRecording(body);
+      return;
+    }
     if (type == 'MEETING_STAGE') {
       _stageUpdate(body);
       return;
@@ -1346,7 +1471,7 @@ class AppController extends ChangeNotifier {
     final epoch = _roomEpoch;
     if (type == 'PUBLISH_STOPPED' && body['participantId'] == self) {
       await media.stop(body['kind'] as String, notifyServer: false);
-      info = 'Chủ phòng đã tắt một thiết bị của bạn.';
+      warning('Chủ phòng đã tắt một thiết bị của bạn.');
     }
     if (_current(epoch) && body['delta'] != null) await _roomUpdate(body);
   }
@@ -1354,12 +1479,15 @@ class AppController extends ChangeNotifier {
   Future<void> _recover() async {
     if (recovering || disposed || api.token == null) return;
     recovering = true;
+
     final epoch = ++_recoveryEpoch;
     final previousRoom = signal.roomId, previousSelf = self;
     final wasWaiting = waiting;
     _resetRoomSync();
     await media.reset();
-    info = 'Mất kết nối. Đang khôi phục trong tối đa 2 phút; camera/micro cần bật lại sau khi kết nối.';
+    warning(
+      'Mất kết nối. Đang thử lại trong tối đa 2 phút. Khi kết nối lại, hãy bật lại camera và micro.',
+    );
     _notify();
     final deadline = DateTime.now().add(const Duration(minutes: 2));
     var attempt = 0;
@@ -1381,7 +1509,7 @@ class AppController extends ChangeNotifier {
           await _checkAdmission();
         }
         recovering = false;
-        info = 'Đã kết nối lại. Bật camera/micro khi bạn sẵn sàng.';
+        success('Đã kết nối lại. Bật camera/micro khi bạn sẵn sàng.');
         _notify();
         return;
       } on MeetingException catch (failure) {
@@ -1423,9 +1551,21 @@ class AppController extends ChangeNotifier {
 
   String describe(Object failure) {
     if (failure is MeetingException) {
-      if (failure.message.isNotEmpty) return failure.message;
+      if (failure.message.isNotEmpty &&
+          !RegExp(r'^[A-Z][A-Z0-9_]+$').hasMatch(failure.message.trim())) {
+        return failure.message;
+      }
       return const {
             'APPROVAL_PENDING': 'Đang chờ chủ phòng duyệt.',
+            'ROOM_CLEANING':
+                'Máy chủ đang dọn dữ liệu phòng cũ. Vui lòng thử lại sau.',
+            'ROOM_CLEANUP_OWNER_REQUIRED':
+                'Cần quản trị viên xác nhận máy chủ quản lý phòng cũ.',
+            'ROOM_CAPACITY_POLICY':
+                'Sức chứa phòng cũ vượt giới hạn của máy chủ.',
+            'ROOM_NOT_FOUND': 'Không tìm thấy phòng này trên máy chủ.',
+            'HISTORY_UNAVAILABLE':
+                'Máy chủ đang cập nhật lịch sử. Vui lòng thử lại sau.',
             'ROOM_LOCKED': 'Phòng đang bị khóa.',
             'ROOM_FULL': 'Phòng đã đủ người.',
             'INVALID_PIN': 'Mã phòng hoặc PIN không đúng.',
@@ -1447,9 +1587,16 @@ class AppController extends ChangeNotifier {
             'DEVICE_REPLACED': 'Tài khoản đã vào phòng trên thiết bị khác.',
             'FILES_DISABLED': 'Máy chủ chưa bật dịch vụ tệp.',
           }[failure.code] ??
-          'Không thể hoàn tất thao tác (${failure.code}).';
+          'Không thể hoàn tất thao tác. Vui lòng thử lại.';
     }
-    return 'Không kết nối được máy chủ. Kiểm tra mạng, địa chỉ HTTPS và chứng chỉ trình duyệt.';
+    if (failure is TimeoutException) {
+      return 'Quá thời gian chờ phản hồi. Vui lòng thử lại.';
+    }
+    if (failure is http.ClientException ||
+        failure is WebSocketChannelException) {
+      return 'Không kết nối được máy chủ. Kiểm tra mạng, địa chỉ HTTPS và chứng chỉ trình duyệt.';
+    }
+    return 'Không thể hoàn tất thao tác. Vui lòng thử lại.';
   }
 
   @override
@@ -1464,6 +1611,7 @@ class AppController extends ChangeNotifier {
     unawaited(_events?.cancel());
     unawaited(signal.dispose());
     media.removeListener(_notify);
+
     unawaited(media.reset());
     media.dispose();
     api.close();

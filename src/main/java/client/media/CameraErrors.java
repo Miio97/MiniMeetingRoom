@@ -27,11 +27,13 @@ public final class CameraErrors {
 
     public static String code(Throwable error) {
         error = unwrap(error);
+        if (error instanceof LinkageError) return "MEDIA_LIBRARY_INCOMPATIBLE";
         if (error instanceof TimeoutException) return "CAMERA_CATALOG_TIMEOUT";
         String code = error instanceof SignalException signal ? signal.code() : error.getMessage();
         if (code != null
                 && Set.of(
                                 "SYSTEM_AUDIO_UNAVAILABLE",
+                                "MEDIA_LIBRARY_INCOMPATIBLE",
                                 "SYSTEM_AUDIO_FAILED",
                                 "SYSTEM_AUDIO_SOURCE_UNAVAILABLE",
                                 "CAMERA_PERMISSION_REQUIRED",
@@ -146,6 +148,8 @@ public final class CameraErrors {
 
     public static String message(Throwable error) {
         return switch (code(error)) {
+            case "MEDIA_LIBRARY_INCOMPATIBLE" ->
+                    "Thư viện media trên máy không tương thích. Hãy cập nhật và mở lại ứng dụng MiniMeeting.";
             case "SYSTEM_AUDIO_UNAVAILABLE" ->
                     "Không thu được âm thanh máy tính. Cần Windows 11 hoặc Windows 10 build 20348"
                         + " trở lên; hãy kiểm tra thiết bị phát rồi thử lại. Mic và hình chia sẻ"

@@ -8,6 +8,18 @@ class _Meeting extends StatefulWidget {
 }
 
 class _MeetingState extends State<_Meeting> {
+  final notifications = GlobalKey<_MeetingNotificationsState>();
+
+  final _thumbnailKeys = List.generate(5, (_) => GlobalKey());
+
+  static const reactions = [
+    ('LIKE', '👍 Thích'),
+    ('CLAP', '👏 Vỗ tay'),
+    ('HEART', '❤️ Yêu thích'),
+    ('LAUGH', '😄 Vui vẻ'),
+    ('WOW', '😮 Bất ngờ'),
+    ('PARTY', '🎉 Chúc mừng'),
+  ];
   int panel = 0;
   int watchingGame = 0;
   bool get inGame => watchingGame != 0 && watchingGame == app.gameSession;
@@ -30,10 +42,46 @@ class _MeetingState extends State<_Meeting> {
   final chat = TextEditingController();
   final chatScroll = ScrollController();
   Timer? timer;
+  Timer? headerIdle, headerDwell;
+  final headerShown = ValueNotifier(true);
+  bool headerHovered = false, headerFocused = false;
+  bool accessibleHeader = false;
   AppController get app => widget.app;
+  MediaFeed? get _screen =>
+      app.media.feeds.where((f) => f.kind == 'SCREEN').firstOrNull;
+
+  void _scheduleHeader() {
+    headerIdle?.cancel();
+    if (!headerShown.value ||
+        headerHovered ||
+        headerFocused ||
+        accessibleHeader) {
+      return;
+    }
+    headerIdle = Timer(const Duration(seconds: 3), () {
+      if (mounted) headerShown.value = false;
+    });
+  }
+
+  void _showHeader() {
+    headerDwell?.cancel();
+    if (headerShown.value) return;
+    headerShown.value = true;
+    _scheduleHeader();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    accessibleHeader = MediaQuery.accessibleNavigationOf(context);
+    if (accessibleHeader) headerShown.value = true;
+    _scheduleHeader();
+  }
+
   @override
   void initState() {
     super.initState();
+
     chatScroll.addListener(() {
       if (chatScroll.position.extentAfter < 80) app.loadOlderMessages();
     });
@@ -45,6 +93,9 @@ class _MeetingState extends State<_Meeting> {
   @override
   void dispose() {
     timer?.cancel();
+    headerIdle?.cancel();
+    headerDwell?.cancel();
+    headerShown.dispose();
     chatScroll.dispose();
     chat.dispose();
     super.dispose();
@@ -54,11 +105,17 @@ class _MeetingState extends State<_Meeting> {
     showPanel = panel != value || !showPanel;
     panel = value;
   });
-  void _devices() => showDialog<void>(
+  void _devices([
+    _DeviceGroup group = _DeviceGroup.all,
+    bool compact = false,
+  ]) => showDialog<void>(
     context: context,
     builder: (_) => Dialog(
+      insetPadding: const EdgeInsets.all(16),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 640),
+        constraints: BoxConstraints(
+          maxWidth: group == _DeviceGroup.all ? 640 : 460,
+        ),
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: Column(
@@ -66,10 +123,14 @@ class _MeetingState extends State<_Meeting> {
             children: [
               Row(
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Text(
-                      'Cài đặt cuộc họp',
-                      style: TextStyle(
+                      switch (group) {
+                        _DeviceGroup.audio => 'Chọn micro và loa',
+                        _DeviceGroup.camera => 'Chọn camera',
+                        _ => 'Cài đặt cuộc họp',
+                      },
+                      style: const TextStyle(
                         fontSize: 22,
                         fontWeight: FontWeight.bold,
                       ),
@@ -82,7 +143,38 @@ class _MeetingState extends State<_Meeting> {
                   ),
                 ],
               ),
-              _DeviceSettings(app: app),
+              if (group == _DeviceGroup.all) ...[
+                _themeSelector(app),
+                if (compact)
+                  Wrap(
+                    children: [
+                      TextButton(
+                        onPressed: () =>
+                            app.perform(() => app.media.toggle('SCREEN')),
+                        child: Text(
+                          app.media.publishing.contains('SCREEN')
+                              ? 'Dừng chia sẻ màn hình'
+                              : 'Chia sẻ màn hình',
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () => app.perform(app.setHand),
+                        child: Text(
+                          app.raisedHands.contains(app.self)
+                              ? 'Hạ tay'
+                              : 'Giơ tay',
+                        ),
+                      ),
+                      for (final r in reactions)
+                        TextButton(
+                          onPressed: () =>
+                              app.perform(() => app.sendReaction(r.$1)),
+                          child: Text(r.$2),
+                        ),
+                    ],
+                  ),
+              ],
+              _DeviceSettings(app: app, group: group),
             ],
           ),
         ),
@@ -92,241 +184,472 @@ class _MeetingState extends State<_Meeting> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, c) {
-      final narrow = c.maxWidth < 900;
+      final narrow = c.maxWidth < _Layout.split;
       final hasGame = app.host || app.gameSession != 0;
+      final screen = inGame || whiteboard || document ? null : _screen;
+      final shareInHeader = screen != null && c.maxWidth >= 1100;
+      final recording = app.recordingIds('active').isNotEmpty;
       final elapsed = app.joinedAt == null
           ? 0
           : DateTime.now().difference(app.joinedAt!).inSeconds;
-      return Column(
-        children: [
-          Container(
-            height: 76,
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.surface,
-              border: Border(bottom: BorderSide(color: _line(context))),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: _accent,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: const Icon(
-                    Icons.videocam_outlined,
-                    color: Colors.white,
-                    size: 22,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: math.max(
-                      30,
-                      c.maxWidth - (narrow ? 160 : 390) - (hasGame ? 132 : 0),
+
+      final duration = MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 160);
+      return ValueListenableBuilder<bool>(
+        valueListenable: headerShown,
+        // Keep the media subtree independent of header motion and pointer events.
+        child: Column(
+          children: [
+            Expanded(
+              child: Stack(
+                children: [
+                  // Keep audio mounted when switching between the stage and panels.
+                  for (final feed in app.media.feeds.where(
+                    (f) => f.kind == 'AUDIO' || f.kind == 'SCREEN_AUDIO',
+                  ))
+                    Positioned(
+                      left: 0,
+                      bottom: 0,
+                      width: 1,
+                      height: 1,
+                      child: mediaView(feed),
                     ),
-                  ),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        app.room!['name'] as String,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 5),
-                      Text(
-                        '${app.room!['joinCode']}  ·  ${app.room!['locked'] == true ? 'Phòng đang khóa' : 'Phòng đang mở'}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 12, color: _muted(context)),
-                      ),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Sao chép mã phòng',
-                  onPressed: () async {
-                    await Clipboard.setData(
-                      ClipboardData(text: app.room!['joinCode'] as String),
-                    );
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Đã sao chép mã phòng.')),
-                      );
-                    }
-                  },
-                  icon: const Icon(Icons.copy_outlined, size: 20),
-                ),
-                if (hasGame) ...[
-                  if (narrow) const Spacer(),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 132),
-                    child: FilledButton.tonalIcon(
-                      key: const ValueKey('meeting-game'),
-                      style: FilledButton.styleFrom(
-                        minimumSize: const Size(0, 40),
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        backgroundColor: app.gameSession != 0 ? _lime : null,
-                        foregroundColor: app.gameSession != 0 ? _ink : null,
-                      ),
-                      onPressed:
-                          app.gameSession == 0 &&
-                              (app.gamePending ||
-                                  app.recovering ||
-                                  !app.signal.connected)
-                          ? null
-                          : _toggleGame,
-                      icon: Icon(
-                        inGame
-                            ? Icons.arrow_back
-                            : Icons.sports_esports_outlined,
-                        size: 19,
-                      ),
-                      label: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(inGame ? 'Về cuộc họp' : 'Mini game'),
-                      ),
-                    ),
-                  ),
-                ],
-                if (!narrow) ...[
-                  const Spacer(),
-                  Text(
-                    '${app.participants.length}/${app.room!['capacity'] ?? 10} người',
-                    style: TextStyle(fontSize: 12, color: _muted(context)),
-                  ),
-                  const SizedBox(width: 16),
-                  if (app.media.network case final JsonMap network)
-                    Flexible(
-                      child: Tooltip(
-                        message:
-                            'RTT ${network['rttMs']?.round() ?? '?'} ms · Mất gói ${network['lossPct']?.toStringAsFixed(1) ?? '?'}%',
-                        child: Text(
-                          'AUTO · ${network['profile']} · ${((network['bitrate'] as num? ?? 0) / 1000).round()} kb/s',
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ),
-                  const SizedBox(width: 8),
-                  Text(
-                    _duration(elapsed),
-                    style: const TextStyle(fontFamily: 'Source Code Pro'),
-                  ),
-                  const SizedBox(width: 16),
-                  Tooltip(
-                    message: app.recovering
-                        ? 'Đang kết nối lại'
-                        : app.signal.connected
-                        ? 'Đã kết nối'
-                        : 'Chưa kết nối máy chủ',
-                    child: Icon(
-                      Icons.signal_cellular_alt,
-                      size: 22,
-                      color: app.signal.connected
-                          ? _muted(context)
-                          : Colors.orange,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          Expanded(
-            child: Stack(
-              children: [
-                // Keep audio mounted when switching between the stage and panels.
-                for (final feed in app.media.feeds.where(
-                  (f) => f.kind == 'AUDIO' || f.kind == 'SCREEN_AUDIO',
-                ))
-                  Positioned(
-                    left: 0,
-                    bottom: 0,
-                    width: 1,
-                    height: 1,
-                    child: mediaView(feed),
-                  ),
-                Positioned.fill(
-                  child: narrow && showPanel
-                      ? _sidePanel()
-                      : Row(
-                          children: [
-                            Expanded(
-                              child: inGame
-                                  ? _MiniGame(
+                  Positioned.fill(
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: RepaintBoundary(
+                            child: inGame
+                                ? Padding(
+                                    padding: const EdgeInsets.only(top: 76),
+                                    child: _MiniGame(
                                       app: app,
                                       key: ValueKey(app.game!['revision']),
-                                    )
-                                  : whiteboard
-                                  ? _Whiteboard(app: app)
-                                  : document
-                                  ? _DocumentEditor(
-                                      app: app,
-                                      onClose: () =>
-                                          setState(() => document = false),
-                                    )
-                                  : _stage(),
+                                    ),
+                                  )
+                                : whiteboard
+                                ? _Whiteboard(
+                                    app: app,
+                                    onClose: () =>
+                                        setState(() => whiteboard = false),
+                                  )
+                                : document
+                                ? _DocumentEditor(
+                                    app: app,
+                                    onClose: () =>
+                                        setState(() => document = false),
+                                  )
+                                : _stage(shareInHeader),
+                          ),
+                        ),
+                        if (showPanel && !narrow)
+                          SizedBox(width: 336, child: _sidePanel()),
+                      ],
+                    ),
+                  ),
+                  if (narrow && showPanel)
+                    Positioned.fill(
+                      left: c.maxWidth >= _Layout.mobile ? c.maxWidth - 320 : 0,
+                      child: Material(child: _sidePanel()),
+                    ),
+                  if (app.reaction != null)
+                    Positioned(
+                      left: 24,
+                      bottom: 24,
+                      child: IgnorePointer(
+                        child: Card(
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Text(
+                              app.reaction!,
+                              style: const TextStyle(fontSize: 24),
                             ),
-                            if (showPanel)
-                              SizedBox(width: 336, child: _sidePanel()),
-                          ],
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (app.recovering || !app.signal.connected)
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  app.recovering
+                      ? 'Đang kết nối lại…'
+                      : 'Mất kết nối với phòng họp',
+                ),
+              ),
+            if (controls)
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: c.maxHeight * .48),
+                child: SingleChildScrollView(
+                  reverse: true,
+                  child: _toolbar(c.maxWidth, elapsed),
+                ),
+              )
+            else
+              Align(
+                alignment: Alignment.center,
+                child: TextButton.icon(
+                  onPressed: () => setState(() => controls = true),
+                  icon: const Icon(Icons.keyboard_arrow_up),
+                  label: const Text('Hiện thanh điều khiển'),
+                ),
+              ),
+          ],
+        ),
+        builder: (context, shown, stage) => Stack(
+          fit: StackFit.expand,
+          children: [
+            stage!,
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: IgnorePointer(
+                ignoring: !shown,
+                child: AnimatedSwitcher(
+                  duration: duration,
+                  switchInCurve: Curves.easeOut,
+                  switchOutCurve: Curves.easeIn,
+                  transitionBuilder: (child, animation) => SlideTransition(
+                    position: Tween(
+                      begin: const Offset(0, -1),
+                      end: Offset.zero,
+                    ).animate(animation),
+                    child: child,
+                  ),
+                  child: !shown || (showPanel && narrow)
+                      ? null
+                      : RepaintBoundary(
+                          child: Focus(
+                            canRequestFocus: false,
+                            onFocusChange: (value) {
+                              headerFocused = value;
+                              _scheduleHeader();
+                            },
+                            child: MouseRegion(
+                              onEnter: (_) {
+                                headerHovered = true;
+                                _scheduleHeader();
+                              },
+                              onExit: (_) {
+                                headerHovered = false;
+                                _scheduleHeader();
+                              },
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    key: const ValueKey('meeting-header'),
+                                    height: 76,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 24,
+                                      vertical: 12,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .surface,
+                                      border: Border(
+                                        bottom: BorderSide(
+                                          color: _line(context),
+                                        ),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Container(
+                                          width: 36,
+                                          height: 36,
+                                          decoration: BoxDecoration(
+                                            color: _accent,
+                                            borderRadius: BorderRadius.circular(
+                                              10,
+                                            ),
+                                          ),
+                                          child: const Icon(
+                                            Icons.videocam_outlined,
+                                            color: Colors.white,
+                                            size: 22,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 12),
+                                        ConstrainedBox(
+                                          constraints: BoxConstraints(
+                                            maxWidth: shareInHeader
+                                                ? c.maxWidth * .22
+                                                : math.max(
+                                                    30,
+                                                    c.maxWidth -
+                                                        (narrow ? 160 : 390) -
+                                                        (hasGame ? (narrow ? 48 : 132) : 0),
+                                                  ),
+                                          ),
+                                          child: Column(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                app.room!['name'] as String,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontSize: 17,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 5),
+                                              Text(
+                                                '${app.room!['joinCode']}  ·  ${app.room!['locked'] == true ? 'Phòng đang khóa' : 'Phòng đang mở'}',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  color: _muted(context),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        IconButton(
+                                          tooltip: 'Sao chép mã phòng',
+                                          onPressed: () async {
+                                            final code =
+                                                app.room!['joinCode'] as String;
+                                            try {
+                                              await Clipboard.setData(
+                                                ClipboardData(text: code),
+                                              );
+                                              notifications.currentState
+                                                  ?.copied(code);
+                                            } catch (_) {
+                                              notifications.currentState
+                                                  ?.copyFailed();
+                                            }
+                                          },
+                                          icon: const Icon(
+                                            Icons.copy_outlined,
+                                            size: 20,
+                                          ),
+                                        ),
+                                        if (hasGame) _gameControl(narrow),
+                                        if (shareInHeader)
+                                          Expanded(
+                                            child: Padding(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 16,
+                                                  ),
+                                              child: Row(
+                                                children: [
+                                                  Expanded(
+                                                    flex: 2,
+                                                    child: _shareStatus(screen),
+                                                  ),
+                                                  if (recording) ...[
+                                                    const SizedBox(width: 8),
+                                                    Flexible(
+                                                      child: _RecordingStatus(
+                                                        app: app,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        if (!narrow) ...[
+                                          if (!shareInHeader) const Spacer(),
+                                          Text(
+                                            '${app.participants.length}/${app.room!['capacity'] ?? 10} người',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: _muted(context),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 16),
+                                          if (app.media.network
+                                              case final JsonMap network
+                                              when !shareInHeader)
+                                            Flexible(
+                                              child: Tooltip(
+                                                message:
+                                                    'RTT ${network['rttMs']?.round() ?? '?'} ms · Mất gói ${network['lossPct']?.toStringAsFixed(1) ?? '?'}%',
+                                                child: Text(
+                                                  'Tự động · ${network['profile']} · ${((network['bitrate'] as num? ?? 0) / 1000).round()} kb/s',
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                ),
+                                              ),
+                                            ),
+                                          const SizedBox(width: 8),
+                                          Text(
+                                            _duration(elapsed),
+                                            style: const TextStyle(
+                                              fontFamily: 'Source Code Pro',
+                                            ),
+                                          ),
+                                          const SizedBox(width: 16),
+                                          Tooltip(
+                                            message: app.recovering
+                                                ? 'Đang kết nối lại'
+                                                : app.signal.connected
+                                                ? 'Đã kết nối'
+                                                : 'Chưa kết nối máy chủ',
+                                            child: Icon(
+                                              Icons.signal_cellular_alt,
+                                              size: 22,
+                                              color: app.signal.connected
+                                                  ? _muted(context)
+                                                  : Colors.orange,
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                  if (recording && !shareInHeader)
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 16,
+                                        vertical: 6,
+                                      ),
+                                      child: Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: _RecordingStatus(app: app),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
                         ),
                 ),
-                if (app.reaction != null)
-                  Positioned(
-                    left: 24,
-                    bottom: 24,
-                    child: IgnorePointer(
-                      child: Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Text(
-                            app.reaction!,
-                            style: const TextStyle(fontSize: 24),
+              ),
+            ),
+            if (!shown) ...[
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: MouseRegion(
+                    onEnter: (event) {
+                      if (event.buttons != 0 ||
+                          event.kind == ui.PointerDeviceKind.touch ||
+                          headerDwell?.isActive == true) {
+                        return;
+                      }
+                      headerDwell = Timer(
+                        const Duration(milliseconds: 280),
+                        _showHeader,
+                      );
+                    },
+                    onExit: (_) => headerDwell?.cancel(),
+                    child: SizedBox(
+                      width: 88,
+                      height: 24,
+                      child: TextButton(
+                        key: const ValueKey('meeting-header-reveal'),
+                        onPressed: _showHeader,
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          minimumSize: Size.zero,
+                        ),
+                        child: Semantics(
+                          label: 'Hiện thông tin phòng',
+                          child: Container(
+                            width: 36,
+                            height: 4,
+                            decoration: BoxDecoration(
+                              color: _muted(context).withValues(alpha: .6),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
-              ],
-            ),
-          ),
-          if (controls)
-            _toolbar(c.maxWidth, elapsed)
-          else
-            Align(
-              alignment: Alignment.center,
-              child: TextButton.icon(
-                onPressed: () => setState(() => controls = true),
-                icon: const Icon(Icons.keyboard_arrow_up),
-                label: const Text('Hiện thanh điều khiển'),
+                ),
+              ),
+              if (app.recordingIds('active').isNotEmpty)
+                Positioned(
+                  top: 8,
+                  left: 12,
+                  width: math.max(
+                    0,
+                    math.min(360, MediaQuery.sizeOf(context).width / 2 - 54),
+                  ),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: _RecordingStatus(app: app),
+                  ),
+                ),
+            ],
+            Positioned(
+              top: shown ? (recording && !shareInHeader ? 124 : 84) : 40,
+              right: MediaQuery.sizeOf(context).width < 600 ? 12 : 24,
+              left: 12,
+              child: Align(
+                alignment: Alignment.topRight,
+                child: _MeetingNotifications(key: notifications, app: app),
               ),
             ),
-        ],
+          ],
+        ),
       );
     },
   );
-  Widget _stage() {
-    final screen = app.media.feeds.where((f) => f.kind == 'SCREEN').firstOrNull;
+
+  Widget _gameControl(bool narrow) {
+    final enabled = app.gameSession != 0 ||
+        (!app.gamePending && !app.recovering && app.signal.connected);
+    final label = inGame ? 'Về cuộc họp' : 'Mini game';
+    final icon = inGame ? Icons.arrow_back : Icons.sports_esports_outlined;
+    if (narrow) {
+      return IconButton.filledTonal(
+        key: const ValueKey('meeting-game'),
+        tooltip: label,
+        onPressed: enabled ? _toggleGame : null,
+        icon: Icon(icon, size: 19),
+      );
+    }
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 132),
+      child: FilledButton.tonalIcon(
+        key: const ValueKey('meeting-game'),
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(0, 40),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          backgroundColor: app.gameSession != 0 ? _lime : null,
+          foregroundColor: app.gameSession != 0 ? _ink : null,
+        ),
+        onPressed: enabled ? _toggleGame : null,
+        icon: Icon(icon, size: 19),
+        label: FittedBox(fit: BoxFit.scaleDown, child: Text(label)),
+      ),
+    );
+  }
+
+  Widget _stage(bool shareInHeader) {
+    final screen = _screen;
     final focused = app.participants
         .where((p) => p['participantId'] == app.focusedParticipant)
         .firstOrNull;
     final primary = screen != null
-        ? _sharedScreen(screen)
+        ? _sharedScreen(screen, shareInHeader)
         : focused != null
         ? _participantTile(focused, primary: true)
         : const Center(child: Text('Đang đồng bộ cuộc họp…'));
     final members = app.stageMembers;
     Widget strip(bool horizontal) => SizedBox(
-      key: ValueKey(horizontal ? 'meeting-top-strip' : 'meeting-side-strip'),
+      key: ValueKey(horizontal ? 'meeting-bottom-strip' : 'meeting-side-strip'),
       width: horizontal ? null : 176,
       height: horizontal ? 116 : null,
       child: LayoutBuilder(
@@ -352,7 +675,7 @@ class _MeetingState extends State<_Meeting> {
                 key: ValueKey('thumbnail-${members[i]['participantId']}'),
                 width: 160 * scale,
                 height: 100 * scale,
-                child: _participantTile(members[i]),
+                child: _participantTile(members[i], tileKey: _thumbnailKeys[i]),
               ),
             ],
           ];
@@ -364,102 +687,117 @@ class _MeetingState extends State<_Meeting> {
         },
       ),
     );
-    final layout = Padding(
+    return Padding(
       padding: const EdgeInsets.all(12),
-      child: Column(
-        children: [
-          Expanded(
-            child: app.meetingLayout == 'float'
-                ? Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      primary,
-                      if (members.isNotEmpty)
-                        Positioned(
-                          right: 12,
-                          bottom: 12,
-                          width: 180,
-                          height: 130,
-                          child: _participantTile(members.first),
+      child: LayoutBuilder(
+        builder: (context, area) {
+          final horizontal =
+              app.meetingLayout == 'bottom' ||
+              (area.maxWidth < _Layout.mobile &&
+                  area.maxHeight > area.maxWidth);
+          return app.meetingLayout == 'float'
+              ? Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    primary,
+                    if (members.isNotEmpty)
+                      Positioned(
+                        right: 12,
+                        bottom: 12,
+                        width: math.min(180, area.maxWidth * .4),
+                        height: math.min(130, area.maxHeight * .32),
+                        child: _participantTile(
+                          members.first,
+                          tileKey: _thumbnailKeys.first,
                         ),
-                    ],
-                  )
-                : app.meetingLayout == 'top'
-                ? Column(
-                    children: [
-                      if (members.isNotEmpty) strip(true),
-                      Expanded(child: primary),
-                    ],
-                  )
-                : Row(
-                    children: [
-                      if (app.meetingLayout == 'left' && members.isNotEmpty)
-                        strip(false),
-                      Expanded(child: primary),
-                      if (app.meetingLayout == 'right' && members.isNotEmpty)
-                        strip(false),
-                    ],
-                  ),
-          ),
-        ],
+                      ),
+                  ],
+                )
+              : horizontal
+              ? Column(
+                  children: [
+                    Expanded(child: primary),
+                    if (members.isNotEmpty) strip(true),
+                  ],
+                )
+              : Row(
+                  children: [
+                    if (app.meetingLayout == 'left' && members.isNotEmpty)
+                      strip(false),
+                    Expanded(child: primary),
+                    if (app.meetingLayout == 'right' && members.isNotEmpty)
+                      strip(false),
+                  ],
+                );
+        },
       ),
     );
-    final notice = app.media.notice;
-    return Stack(
-      fit: StackFit.expand,
+  }
+
+  String _presenter(MediaFeed screen) => screen.local
+      ? 'Bạn'
+      : app.participants
+                .where((p) => p['participantId'] == screen.participantId)
+                .firstOrNull?['displayName'] ??
+            'Thành viên';
+  Widget _shareStatus(MediaFeed screen) {
+    final name = _presenter(screen);
+    return Row(
       children: [
-        layout,
-        if (notice != null)
-          Positioned(left: 16, right: 16, bottom: 16, child: _Notice(notice)),
+        const Icon(Icons.screen_share_outlined, color: _teal, size: 18),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            '$name đang chia sẻ màn hình',
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        if (screen.local)
+          Flexible(
+            child: TextButton(
+              onPressed: app.busy
+                  ? null
+                  : () => app.perform(() => app.media.stop('SCREEN')),
+              child: const FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text('Dừng chia sẻ'),
+              ),
+            ),
+          ),
       ],
     );
   }
 
-  Widget _sharedScreen(MediaFeed screen) {
-    final name = screen.local
-        ? 'Bạn'
-        : app.participants
-                  .where((p) => p['participantId'] == screen.participantId)
-                  .firstOrNull?['displayName'] ??
-              'Thành viên';
+  Widget _sharedScreen(MediaFeed screen, bool shareInHeader) {
+    final video = mediaView(screen, key: const ValueKey('main-screen-video'));
+    final ratio = screen.aspectRatio;
     return Column(
       children: [
-        Row(
-          children: [
-            const Icon(Icons.screen_share_outlined, color: _teal, size: 18),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                '$name đang chia sẻ màn hình',
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            if (screen.local)
-              TextButton(
-                onPressed: app.busy
-                    ? null
-                    : () => app.perform(() => app.media.stop('SCREEN')),
-                child: const Text('Dừng chia sẻ'),
-              ),
-          ],
-        ),
+        if (!shareInHeader) _shareStatus(screen),
         Expanded(
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(16),
-            child: ColoredBox(
-              color: _tileSurface,
-              child: mediaView(
-                screen,
-                key: const ValueKey('main-screen-video'),
-              ),
-            ),
+          child: Center(
+            child: ratio == null
+                ? video
+                : ValueListenableBuilder<double>(
+                    valueListenable: ratio,
+                    child: video,
+                    builder: (_, value, child) => AspectRatio(
+                      key: const ValueKey('share-native-frame'),
+                      aspectRatio: value.isFinite && value > 0 ? value : 16 / 9,
+                      child: child,
+                    ),
+                  ),
           ),
         ),
       ],
     );
   }
 
-  Widget _participantTile(JsonMap person, {bool primary = false}) {
+  Widget _participantTile(
+    JsonMap person, {
+    bool primary = false,
+    Key? tileKey,
+  }) {
     final local = person['participantId'] == app.self;
     final feed = app.media.feeds
         .where(
@@ -475,6 +813,7 @@ class _MeetingState extends State<_Meeting> {
         : (person['mediaState'] as Map?)?['audioPublishing'] != true;
     final avatarColor = _avatarColor(name);
     return Container(
+      key: tileKey,
       decoration: BoxDecoration(
         color: Color.lerp(_tileSurface, avatarColor, .18),
         borderRadius: BorderRadius.circular(20),
@@ -490,6 +829,7 @@ class _MeetingState extends State<_Meeting> {
             child: feed != null
                 ? mediaView(
                     feed,
+                    label: name,
                     key: primary ? const ValueKey('main-camera-video') : null,
                   )
                 : LayoutBuilder(
@@ -665,12 +1005,13 @@ class _MeetingState extends State<_Meeting> {
         mainAxisSize: MainAxisSize.min,
         children: [
           SizedBox(
-            width: 28,
-            height: 36,
+            width: 32,
+            height: 40,
             child: IconButton(
               padding: EdgeInsets.zero,
               tooltip: mic ? 'Chọn micro và loa' : 'Chọn camera',
-              onPressed: _devices,
+              onPressed: () =>
+                  _devices(mic ? _DeviceGroup.audio : _DeviceGroup.camera),
               icon: Icon(
                 Icons.keyboard_arrow_up,
                 size: 18,
@@ -680,7 +1021,7 @@ class _MeetingState extends State<_Meeting> {
           ),
           SizedBox(
             width: 40,
-            height: 36,
+            height: 40,
             child: IconButton.filled(
               tooltip: mic
                   ? (on ? 'Tắt micro' : 'Bật micro')
@@ -714,6 +1055,8 @@ class _MeetingState extends State<_Meeting> {
 
   Widget _toolbar(double width, int elapsed) {
     final disabled = app.busy || app.recovering || !app.signal.connected;
+    final compact = width < 480;
+
     final main = Wrap(
       alignment: WrapAlignment.center,
       spacing: 8,
@@ -722,53 +1065,36 @@ class _MeetingState extends State<_Meeting> {
       children: [
         _mediaButton('AUDIO', app.media.publishing.contains('AUDIO'), disabled),
         _mediaButton('VIDEO', app.media.publishing.contains('VIDEO'), disabled),
+        if (!compact) ...[
+          _button(
+            'Chia sẻ màn hình',
+            Icons.present_to_all_outlined,
+            disabled
+                ? null
+                : () => app.perform(() => app.media.toggle('SCREEN')),
+            selected: app.media.publishing.contains('SCREEN'),
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'Thả cảm xúc',
+            enabled: !disabled,
+            icon: const Icon(Icons.sentiment_satisfied_alt, size: 21),
+            onSelected: (v) => app.perform(() => app.sendReaction(v)),
+            itemBuilder: (_) => [
+              for (final r in reactions)
+                PopupMenuItem(value: r.$1, child: Text(r.$2)),
+            ],
+          ),
+          _button(
+            app.raisedHands.contains(app.self) ? 'Hạ tay' : 'Giơ tay',
+            Icons.front_hand_outlined,
+            disabled ? null : () => app.perform(app.setHand),
+            selected: app.raisedHands.contains(app.self),
+          ),
+        ],
         _button(
-          'Chia sẻ màn hình',
-          Icons.present_to_all_outlined,
-          disabled ? null : () => app.perform(() => app.media.toggle('SCREEN')),
-          selected: app.media.publishing.contains('SCREEN'),
-        ),
-        PopupMenuButton<String>(
-          tooltip: 'Thả cảm xúc',
-          enabled: !disabled,
-          icon: const Icon(Icons.sentiment_satisfied_alt, size: 21),
-          onSelected: (v) => app.perform(() => app.sendReaction(v)),
-          itemBuilder: (_) => [
-            for (final r in [
-              ('LIKE', '👍 Thích'),
-              ('CLAP', '👏 Vỗ tay'),
-              ('HEART', '❤️ Yêu thích'),
-              ('LAUGH', '😄 Vui vẻ'),
-              ('WOW', '😮 Bất ngờ'),
-              ('PARTY', '🎉 Chúc mừng'),
-            ])
-              PopupMenuItem(value: r.$1, child: Text(r.$2)),
-          ],
-        ),
-        _button(
-          app.raisedHands.contains(app.self) ? 'Hạ tay' : 'Giơ tay',
-          Icons.front_hand_outlined,
-          disabled ? null : () => app.perform(app.setHand),
-          selected: app.raisedHands.contains(app.self),
-        ),
-        PopupMenuButton<String>(
-          tooltip: 'Tùy chọn khác',
-          icon: const Icon(Icons.more_horiz),
-          onSelected: (v) {
-            if (v == 'settings') _devices();
-            if (v == 'hide') setState(() => controls = false);
-            if (v == 'theme') app.toggleTheme();
-            if (v == 'audio') app.perform(app.media.enablePlayback);
-          },
-          itemBuilder: (_) => const [
-            PopupMenuItem(value: 'settings', child: Text('Cài đặt')),
-            PopupMenuItem(value: 'audio', child: Text('Bật âm thanh')),
-            PopupMenuItem(value: 'hide', child: Text('Ẩn thanh điều khiển')),
-            PopupMenuItem(
-              value: 'theme',
-              child: Text('Đổi giao diện sáng / tối'),
-            ),
-          ],
+          'Cài đặt',
+          Icons.settings_outlined,
+          () => _devices(_DeviceGroup.all, compact),
         ),
         _button(
           'Rời phòng',
@@ -778,8 +1104,9 @@ class _MeetingState extends State<_Meeting> {
         ),
       ],
     );
-    final panels = Row(
-      mainAxisSize: MainAxisSize.min,
+    final panels = Wrap(
+      alignment: compact ? WrapAlignment.center : WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         PopupMenuButton<String>(
           key: const ValueKey('meeting-layout'),
@@ -790,7 +1117,7 @@ class _MeetingState extends State<_Meeting> {
             for (final item in [
               ('left', '3 ô bên trái'),
               ('right', '3 ô bên phải'),
-              ('top', '5 ô phía trên'),
+              ('bottom', '5 ô phía dưới'),
               ('float', '1 ô nổi'),
             ])
               PopupMenuItem(value: item.$1, child: Text(item.$2)),
@@ -828,7 +1155,6 @@ class _MeetingState extends State<_Meeting> {
           }),
           selected: document,
         ),
-        const SizedBox(width: 8),
         _button(
           'Ẩn thanh điều khiển',
           Icons.visibility_off_outlined,
@@ -848,7 +1174,10 @@ class _MeetingState extends State<_Meeting> {
     final clock =
         '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+      padding: EdgeInsets.symmetric(
+        horizontal: width < 600 ? 4 : 20,
+        vertical: 8,
+      ),
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.surface,
         border: Border(top: BorderSide(color: _line(context))),
@@ -887,7 +1216,17 @@ class _MeetingState extends State<_Meeting> {
               children: [
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [Text(clock), panels],
+                  children: [
+                    if (width >= 480) Text(clock),
+                    Expanded(
+                      child: Align(
+                        alignment: compact
+                            ? Alignment.center
+                            : Alignment.centerRight,
+                        child: panels,
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 8),
                 controlGroup,
