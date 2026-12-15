@@ -318,6 +318,14 @@ public final class ScreenCallController implements AutoCloseable {
         return frames.computeIfAbsent(participant, ignored -> new VideoFrameMailbox());
     }
 
+    /** FX thread only. The source picker also uses the local mailbox before publication. */
+    public javafx.scene.image.Image publishedFrame() {
+        if (!active || !requested.get() || userPaused || networkPaused || closed.get()) return null;
+        String id = self.get();
+        var mailbox = id == null ? null : frames.get(id);
+        return mailbox == null ? null : mailbox.imageProperty().get();
+    }
+
     public CompletableFuture<List<ScreenVideoInput.Choice>> choices() {
         return submit(catalog::get);
     }

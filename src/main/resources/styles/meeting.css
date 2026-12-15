@@ -14,6 +14,17 @@
 }
 .meeting-screen .meeting-title { -fx-font-size: 17; }
 .meeting-screen .meeting-time { -fx-font-size: 14; -fx-padding: 0 4; }
+.meeting-screen .meeting-header-reveal {
+    -fx-padding: 0 0 10 0; -fx-background-color: transparent;
+    -fx-border-color: transparent; -fx-cursor: hand;
+}
+.meeting-screen .meeting-header-reveal .header-grip {
+    -fx-background-radius: 4; -fx-background-color: -text-muted; -fx-opacity: .55;
+}
+.meeting-screen .meeting-header-reveal:hover .header-grip,
+.meeting-screen .meeting-header-reveal:focused .header-grip {
+    -fx-background-color: -primary; -fx-opacity: 1;
+}
 .meeting-screen .meeting-panel { -fx-min-height: 0; }
 .meeting-screen .meeting-panel .icon-button { -fx-min-width: 36; -fx-min-height: 36; -fx-padding: 6; }
 .meeting-screen .meeting-footer {
@@ -22,6 +33,10 @@
 }
 .meeting-screen .meeting-footer-time { -fx-font-family: "Consolas"; -fx-font-size: 14; }
 .meeting-screen .meeting-footer-activity { -fx-font-size: 12; -fx-text-fill: -text-muted; }
+.meeting-screen .meeting-recording-status {
+    -fx-text-fill: -danger; -fx-background-color: -bg-danger;
+    -fx-background-radius: 20; -fx-padding: 4 10; -fx-font-size: 11; -fx-font-weight: bold;
+}
 .meeting-screen .meeting-footer .icon-button {
     -fx-min-width: 40; -fx-pref-width: 40; -fx-max-width: 40;
     -fx-min-height: 40; -fx-pref-height: 40; -fx-max-height: 40; -fx-padding: 8;

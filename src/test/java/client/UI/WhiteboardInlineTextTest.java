@@ -48,10 +48,8 @@ class WhiteboardInlineTextTest {
         }
 
         void click(double nx, double ny) {
-            double w = Math.min(canvas.getWidth(), canvas.getHeight() * 16 / 9);
-            double h = w * 9 / 16;
-            double x = (canvas.getWidth() - w) / 2 + nx * w;
-            double y = (canvas.getHeight() - h) / 2 + ny * h;
+            double x = nx * canvas.getWidth();
+            double y = ny * canvas.getHeight();
             canvas.fireEvent(new MouseEvent(canvas, canvas, MouseEvent.MOUSE_PRESSED,
                     x, y, x, y, MouseButton.PRIMARY, 1, false, false, false, false,
                     true, false, false, false, false, true,
@@ -92,7 +90,7 @@ class WhiteboardInlineTextTest {
         fx(() -> {
             try (var f = new Fixture()) {
                 f.session.interaction().append("note", null, "#1F2430", 36, false,
-                        "TEXT", false, "Nội dung cũ", "board", List.of(new double[] {.2, .3}));
+                        "TEXT", false, "Nội dung cũ", "board", List.of(new double[] {.35, .4}));
                 f.tool("Chữ"); f.click(.21, .29);
                 assertNotNull(f.editor());
                 assertEquals("Nội dung cũ", f.editor().getText());
@@ -154,6 +152,55 @@ class WhiteboardInlineTextTest {
                 assertNull(f.editor());
                 assertTrue(f.session.interaction().strokes().isEmpty());
                 assertEquals(Cursor.DEFAULT, f.canvas.getCursor());
+            }
+        });
+    }
+    @Test void zoomedOutBoardAcceptsInputNearEveryCorner() throws Exception {
+        fx(() -> {
+            try (var f = new Fixture()) {
+                f.root.resize(1600, 620);
+                f.root.layout();
+                var minus = (Button) f.board.lookupAll(".button").stream()
+                        .filter(n -> "Thu nhỏ".equals(n.getAccessibleText())).findFirst().orElseThrow();
+                f.tool("Chữ");
+                for (int step = 0; step <= 4; step++) {
+                    for (double x : List.of(.01, .99)) for (double y : List.of(.01, .99)) {
+                        f.click(x, y);
+                        assertNotNull(f.editor());
+                        assertTrue(f.editor().getBoundsInParent().getMaxX() <= f.canvas.getWidth() + .5);
+                        assertTrue(f.editor().getBoundsInParent().getMaxY() <= f.canvas.getHeight() + .5);
+                    }
+                    if (step < 4) minus.fire();
+                }
+                f.tool("Bút");
+                for (double x : List.of(.01, .99)) for (double y : List.of(.01, .99)) {
+                    f.click(x, y);
+                    var point = f.session.interaction().strokes().getLast().points.getFirst();
+                    assertEquals(x, point[0], .001);
+                    assertEquals(y, point[1], .001);
+                }
+            }
+        });
+    }
+
+    @Test void floatingToolbarAndZoom() throws Exception {
+        fx(() -> {
+            try (var f = new Fixture()) {
+                var rail = (ScrollPane) f.board.lookup(".scroll-pane");
+                assertTrue(rail.getHeight() > rail.getWidth());
+                f.tool("Di chuyển");
+                assertEquals(Cursor.OPEN_HAND, f.canvas.getCursor());
+                var zoom = f.board.lookupAll(".button").stream().filter(n -> "Phóng to".equals(n.getAccessibleText())).findFirst().orElseThrow();
+                ((Button) zoom).fire();
+                assertTrue(f.board.lookupAll(".button").stream().anyMatch(n -> n instanceof Button b && "125%".equals(b.getText())));
+                f.tool("Bút");
+                if (Boolean.getBoolean("board.preview")) {
+                    var snap=f.root.snapshot(null,null);
+                    var out=new java.awt.image.BufferedImage(1000,620,java.awt.image.BufferedImage.TYPE_INT_RGB);
+                    for(int y=0;y<620;y++)for(int x=0;x<1000;x++)out.setRGB(x,y,snap.getPixelReader().getArgb(x,y));
+                    try {javax.imageio.ImageIO.write(out,"png",new java.io.File("target/board.png"));}
+                    catch(java.io.IOException e){throw new java.io.UncheckedIOException(e);}
+                }
             }
         });
     }

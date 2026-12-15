@@ -1,5 +1,7 @@
 package client.UI.screens;
 
+import client.UI.components.ToastLayer;
+
 import client.UI.SceneManager;
 import client.UI.components.*;
 import client.UI.dialogs.*;
@@ -198,7 +200,7 @@ public final class LegacyMeetingScreen extends BorderPane {
         if (error instanceof RoomException rejection && rejection.admissionEnded()) {
             manager.leaveRoomQuietly();
             manager.ended(elapsed(), peakPeople, SceneManager.connectionError(error));
-        } else participantPanel.status(SceneManager.connectionError(error));
+        } else ToastLayer.on(this).error(SceneManager.connectionError(error));
     }
 
     private void apply(RoomResponse response) {

@@ -1,6 +1,7 @@
 # Mini Meeting Room
 
 Flutter Web dùng chung backend: xem [kiến trúc, cách chạy HTTPS/WSS và kiểm thử](WEB_CLIENT.md).
+Ghi hình cục bộ desktop/web, quyền ghi và cấu hình chất lượng: xem [RECORDING.md](RECORDING.md).
 Các lệnh `./scripts/start-server.ps1` và `./scripts/start-meeting-server.ps1` khởi động cả desktop và web, tự build Flutter và chuẩn bị chứng chỉ web. Thêm `-SkipWebBuild` để dùng lại bản build đã có.
 
 Ứng dụng họp trực tuyến cho Windows, gồm Java/JavaFX client, Java server,

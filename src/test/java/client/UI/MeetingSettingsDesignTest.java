@@ -120,8 +120,15 @@ class MeetingSettingsDesignTest {
             fx(() -> {
                 var f = ref[0];
                 assertFalse(f.locked().isSelected()); assertFalse(f.locked().isDisabled());
-                assertTrue(f.dialog.getDialogPane().lookupAll(".error-text").stream()
-                        .filter(Label.class::isInstance).map(Label.class::cast).anyMatch(l -> !l.getText().isBlank()));
+                var pane = f.dialog.getDialogPane();
+                pane.applyCss();
+                pane.layout();
+                var detail = (Label) pane.lookup(".toast-error .toast-body");
+                assertNotNull(detail);
+                assertFalse(detail.getText().isBlank());
+                assertTrue(detail.getWidth() > 0);
+                ((Button) pane.lookup(".toast-error .toast-close")).fire();
+                assertNull(pane.lookup(".toast-error"));
             });
         } finally { fx(() -> { if (ref[0] != null) ref[0].close(); }); }
     }

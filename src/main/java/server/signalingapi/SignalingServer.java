@@ -145,7 +145,9 @@ public final class SignalingServer implements AutoCloseable {
             java.util.Set.of("CHAT_SEND", "CHAT_HISTORY", "CHAT_STATUS",
                     "STAGE_WATCH", "SPEECH_STATE", "FILES_WATCH",
                     "HAND_SET", "HAND_LOWER", "REACTION_SEND",
-                    "WB_STROKE", "WB_UNDO", "WB_ERASE", "WB_CLEAR", "WB_PERMISSION", "WB_TEXT_UPDATE", "DOC_GET", "DOC_SAVE", "INTERACTION_SYNC");
+                    "GAME_OPEN", "GAME_START", "GAME_CLOSE",
+                    "WB_STROKE", "WB_UNDO", "WB_ERASE", "WB_CLEAR", "WB_PERMISSION", "WB_TEXT_UPDATE", "DOC_GET", "DOC_SAVE", "INTERACTION_SYNC",
+                    "RECORDING_SYNC", "RECORDING_REQUEST", "RECORDING_PERMISSION", "RECORDING_START", "RECORDING_STOP");
     private static final java.util.Set<String> DATABASE_GRACE_ACTIONS =
             java.util.Set.of(
                     "VIDEO_STATE",

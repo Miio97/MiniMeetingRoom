@@ -1,5 +1,7 @@
 package client.UI.screens;
 
+import client.UI.components.ToastLayer;
+
 import client.UI.SceneManager;
 import client.UI.ThemeManager;
 import client.UI.components.*;
@@ -43,14 +45,11 @@ public final class AuthScreen extends HBox {
             pendingRegistrationChallenge = "";
     private Button submitButton, resendButton;
     private Timeline cooldown;
-    private final Label status = Ui.label("", "error-text");
     private final Button loginTab, registerTab;
 
     public AuthScreen(SceneManager manager) {
         getStyleClass().add("auth-screen");
         this.manager = manager;
-        status.setId("auth-status");
-        status.setWrapText(true);
         VBox brand = new VBox(24);
         brand.getStyleClass().add("branding");
         brand.setPadding(new Insets(48, 40, 40, 40));
@@ -190,7 +189,6 @@ public final class AuthScreen extends HBox {
 
     public void resumeSavedSession(client.auth.DeviceSessionStore.SavedSession saved) {
         if (pending || disposed) return;
-        hideStatus();
         long current = generation;
         setPending(true);
         manager.resumeSavedSession(
@@ -229,9 +227,6 @@ public final class AuthScreen extends HBox {
         boolean registration = next == Step.REGISTER || next == Step.REGISTER_OTP;
         loginTab.pseudoClassStateChanged(PseudoClass.getPseudoClass("selected"), !registration);
         registerTab.pseudoClassStateChanged(PseudoClass.getPseudoClass("selected"), registration);
-        status.setText("");
-        status.setVisible(false);
-        status.setManaged(false);
     }
 
     private void finishStep(String text, Runnable action) {
@@ -240,7 +235,7 @@ public final class AuthScreen extends HBox {
         submitButton.setId("auth-submit");
         submitButton.setMaxWidth(Double.MAX_VALUE);
         submitButton.setDefaultButton(true);
-        form.getChildren().addAll(submitButton, status);
+        form.getChildren().add(submitButton);
         FadeTransition fade = new FadeTransition(Duration.millis(200), form);
         fade.setFromValue(.3);
         fade.setToValue(1);
@@ -310,7 +305,6 @@ public final class AuthScreen extends HBox {
 
     private void submitCredentials() {
         if (pending || disposed) return;
-        hideStatus();
         boolean registering = step == Step.REGISTER;
         String username = inputs.getFirst().field.getText();
         String password = inputs.get(registering ? 3 : 1).field.getText();
@@ -560,7 +554,6 @@ public final class AuthScreen extends HBox {
 
     private void request(Callable<AuthResponse> operation, Consumer<AuthResponse> success) {
         if (pending || disposed) return;
-        hideStatus();
         long current = generation;
         setPending(true);
         manager.runAuthRequest(
@@ -617,19 +610,11 @@ public final class AuthScreen extends HBox {
         submitButton.setText(value ? "Đang xử lý…" : submitText);
     }
 
-    private void hideStatus() {
-        status.setVisible(false);
-        status.setManaged(false);
-    }
-
     private void showStatus(String message, boolean success) {
-        status.setText(
-                message == null || message.isBlank()
-                        ? "Không thể thực hiện yêu cầu. Vui lòng thử lại."
-                        : message);
-        status.getStyleClass().setAll(success ? "success-text" : "error-text");
-        status.setVisible(true);
-        status.setManaged(true);
+        String detail = message == null || message.isBlank()
+                ? "Không thể thực hiện yêu cầu. Vui lòng thử lại." : message;
+        if (success) ToastLayer.on(this).success("Thành công", detail);
+        else ToastLayer.on(this).error(detail);
     }
 
     public void clearSecrets() {

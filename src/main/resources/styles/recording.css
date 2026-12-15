@@ -1,0 +1,34 @@
+/* Recording follows the meeting's palette and compact footer controls. */
+.meeting-recording-button {
+    -fx-min-width: 40; -fx-pref-width: 40; -fx-max-width: 40;
+    -fx-min-height: 40; -fx-pref-height: 40; -fx-max-height: 40;
+    -fx-padding: 8; -fx-background-radius: 40; -fx-border-radius: 40;
+    -fx-background-color: -bg-elevated; -fx-border-color: -border;
+}
+.meeting-recording-button > .arrow-button { -fx-padding: 0; }
+.meeting-recording-button > .arrow-button > .arrow { -fx-padding: 0; -fx-shape: ""; }
+.meeting-recording-button > .label { -fx-padding: 0; }
+.meeting-recording-button:hover, .meeting-recording-button:showing { -fx-background-color: -bg-hover; }
+.meeting-recording-button:recording { -fx-background-color: -bg-danger; -fx-border-color: -danger; }
+.meeting-recording-button:recording > .label .vector-icon { -fx-stroke: -danger; }
+.meeting-recording-button:requested { -fx-border-color: -primary; }
+.root.recording-popover {
+    -fx-background-color: -bg-surface; -fx-padding: 16;
+    -fx-background-radius: 12; -fx-min-width: 320; -fx-pref-width: 340;
+}
+.recording-popover .label { -fx-text-fill: -text-main; }
+.recording-popover .caption { -fx-text-fill: -text-muted; -fx-font-size: 11; }
+.recording-popover .recording-title { -fx-font-size: 15; -fx-font-weight: bold; }
+.recording-popover .recording-section-title, .recording-popover .field-label { -fx-font-size: 12; -fx-font-weight: bold; }
+.recording-popover .recording-menu-state { -fx-font-size: 12; }
+.recording-popover .recording-time { -fx-font-family: "Consolas"; -fx-font-size: 13; -fx-text-fill: -danger; }
+.recording-popover .recording-state-card { -fx-padding: 10; -fx-background-color: -bg-elevated; -fx-background-radius: 8; }
+.recording-popover .vector-icon { -fx-stroke: -primary; }
+.recording-popover .icon-button { -fx-min-width: 28; -fx-min-height: 28; -fx-max-width: 28; -fx-max-height: 28; -fx-padding: 2; }
+.recording-popover .combo-box { -fx-min-width: 0; -fx-pref-height: 38; -fx-background-radius: 8; -fx-border-radius: 8; }
+.recording-popover .recording-stop { -fx-background-color: -danger; -fx-text-fill: white; -fx-border-color: -danger; }
+.recording-popover .recording-person { -fx-padding: 10; -fx-background-color: -bg-elevated; -fx-background-radius: 8; }
+.recording-popover .recording-person-name { -fx-font-size: 12; -fx-font-weight: bold; }
+.recording-popover .recording-permission-action { -fx-padding: 5 10; -fx-font-size: 11; -fx-text-fill: -primary; }
+.recording-popover .scroll-pane, .recording-popover .scroll-pane > .viewport { -fx-background-color: transparent; -fx-padding: 0; -fx-border-color: transparent; }
+.recording-menu-item, .recording-menu-item:focused { -fx-background-color: transparent; -fx-padding: 0; }

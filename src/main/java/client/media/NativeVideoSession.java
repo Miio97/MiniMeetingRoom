@@ -54,7 +54,7 @@ public final class NativeVideoSession implements AutoCloseable {
             peer.sourceHeight = input.height();
             peer.sourceFps = input.fps();
             return peer;
-        } catch (RuntimeException failure) {
+        } catch (RuntimeException | LinkageError failure) {
             track.dispose();
             throw failure;
         }
@@ -187,7 +187,7 @@ public final class NativeVideoSession implements AutoCloseable {
                 }
                 if (publisher) track.addSink(binding);
                 peers.add(this);
-            } catch (RuntimeException failure) {
+            } catch (RuntimeException | LinkageError failure) {
                 connection.close();
                 if (sender != null) sender.dispose();
                 throw failure;

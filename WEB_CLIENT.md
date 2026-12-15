@@ -91,7 +91,11 @@ powershell -ExecutionPolicy Bypass -File .\scripts\meeting.ps1 -Action Restart -
 ```
 
 Lệnh Start giữ nguyên tiến trình đang chạy. Log của mỗi lần bật được in ra và lưu trong
-`target/meeting-*`. Thêm `-Build` khi Restart để build lại Java trước khi bật; script không
+`target/meeting-*`. Mỗi tiến trình dùng một bản sao JAR/thư viện riêng tại `.runtime/lan-*`
+(được Git bỏ qua), để build lại hoặc clean `target` không làm lỗi nạp lớp trong JVM đang
+chạy. Bản build mới có hiệu lực sau Restart. Các thư mục `.runtime` được giữ lại để tránh
+xóa nhầm thư viện đang sử dụng; chỉ dọn các phiên cũ sau khi dừng tiến trình tương ứng.
+Thêm `-Build` khi Restart để build lại Java trước khi bật; script không
 build lại Flutter. Stop/Restart kết thúc tiến trình Java thuộc bản jar của project này,
 đồng thời dừng SFU con của backend; có thể làm gián đoạn cuộc họp hoặc truyền tệp đang diễn
 ra. Script không dừng MySQL hoặc ứng dụng Java của project khác. Nếu mở JavaFX trên máy
@@ -303,7 +307,9 @@ khi không chia sẻ, chủ phòng đang nói được ưu tiên, sau đó đế
 Giữ người nói thêm 2 giây sau khi im lặng; nếu không còn người nói thì trở về chủ phòng.
 Không có thao tác ghim camera thủ công trong phòng SFU. Camera tắt vẫn có thể xuất hiện ở ô chính bằng avatar.
 
-Bố cục mặc định gồm ô chính và 3 ô trái; có thể chọn 3 ô phải, 5 ô trên hoặc 1 ô nổi trong giao diện.
+Trong cuộc họp, nút Cài đặt mở lựa chọn giao diện, âm thanh và thiết bị. Bảng trắng có cỡ nét và cỡ chữ riêng. Dán ảnh bằng Ctrl+V hoặc ⌘+V sẽ tải ảnh lên kho tệp chung của phòng.
+
+Bố cục mặc định gồm ô chính và 3 ô trái; có thể chọn 3 ô phải, 5 ô dưới hoặc 1 ô nổi trong giao diện.
 Các ô nhỏ giữ kích thước tối đa 160×100 và căn giữa cả dải khi thiếu người; chỉ thu nhỏ khi khung hiển thị không đủ chỗ.
 Nút bố cục nằm trên thanh công cụ dưới. Camera trong ô nổi dùng lớp thấp, camera ở ô chính vẫn dùng lớp cao.
 Ô nhỏ xếp người nói, người bật camera, rồi thành viên còn lại. Mỗi máy chỉ đăng ký video đang hiển thị,

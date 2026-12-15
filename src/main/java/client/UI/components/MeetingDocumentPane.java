@@ -109,7 +109,7 @@ public final class MeetingDocumentPane extends BorderPane implements RoomInterac
             reload.setDisable(false);
             if (failure != null) {
                 save.setDisable(conflict);
-                status.setText(SceneManager.connectionError(failure));
+                status.setText(""); ToastLayer.forView(this).error(SceneManager.connectionError(failure));
                 return;
             }
             // An event for a newer revision may have arrived before this reply.
@@ -146,7 +146,7 @@ public final class MeetingDocumentPane extends BorderPane implements RoomInterac
         session.interact("DOC_GET", new JsonObject()).whenComplete((reply, failure) -> Platform.runLater(() -> {
             if (closed) return;
             title.setDisable(false); text.setDisable(false); reload.setDisable(false);
-            if (failure != null) { save.setDisable(latest == null || conflict); status.setText(SceneManager.connectionError(failure)); return; }
+            if (failure != null) { save.setDisable(latest == null || conflict); status.setText(""); ToastLayer.forView(this).error(SceneManager.connectionError(failure)); return; }
             if (latest == null || reply.get("revision").getAsInt() >= latest.get("revision").getAsInt()) latest = reply;
             load(latest);
             session.interaction().updateDocument(latest);
@@ -162,8 +162,8 @@ public final class MeetingDocumentPane extends BorderPane implements RoomInterac
         if (file == null) return;
         try {
             Files.writeString(file.toPath(), title.getText() + "\n\n" + text.getText(), StandardCharsets.UTF_8);
-            status.setText("Đã lưu về máy: " + file.getName());
-        } catch (java.io.IOException e) { status.setText("Không lưu được: " + e.getMessage()); }
+            ToastLayer.forView(this).success("Thành công", "Đã lưu về máy: " + file.getName());
+        } catch (java.io.IOException e) { ToastLayer.forView(this).error("Không lưu được: " + e.getMessage()); }
     }
 
     @Override public void close() {

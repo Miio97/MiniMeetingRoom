@@ -77,13 +77,8 @@ public final class Ui {
     }
 
     public static void info(javafx.stage.Window owner, String title, String message) {
-        Alert alert = new Alert(Alert.AlertType.INFORMATION);
-        alert.initOwner(owner);
-        alert.setTitle(title);
-        alert.setHeaderText(title);
-        alert.setContentText(message);
-        style(alert);
-        alert.showAndWait();
+        if (owner.getScene().getRoot() instanceof Pane root)
+            ToastLayer.on(root).show(title, message, null);
     }
 
     public static void style(Dialog<?> dialog) {

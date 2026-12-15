@@ -1,5 +1,7 @@
 package client.UI.screens;
 
+import client.UI.components.ToastLayer;
+
 import client.UI.SceneManager;
 import client.UI.components.*;
 import client.UI.model.LegacyDeviceOptions;
@@ -221,7 +223,7 @@ public final class PreJoinScreen extends BorderPane {
                                     message -> {
                                         if (!disposed) {
                                             setDisable(false);
-                                            entryError.setText(message);
+                                            ToastLayer.on(this).error(message);
                                         }
                                     });
                         });

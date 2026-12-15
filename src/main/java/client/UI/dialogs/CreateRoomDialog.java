@@ -1,5 +1,7 @@
 package client.UI.dialogs;
 
+import client.UI.components.ToastLayer;
+
 import client.UI.SceneManager;
 import client.UI.components.Ui;
 
@@ -102,7 +104,7 @@ public final class CreateRoomDialog extends Dialog<RoomInfo> {
                                 submit.setDisable(false);
                                 cancel.setDisable(false);
                                 submit.setText("Tạo phòng");
-                                error.setText(SceneManager.connectionError(cause));
+                                ToastLayer.on(getDialogPane()).error(SceneManager.connectionError(cause));
                             });
                 });
         setOnHidden(event -> pin.clear());

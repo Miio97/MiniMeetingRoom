@@ -156,6 +156,22 @@ public final class MeetingSession implements AutoCloseable {
         return interaction;
     }
 
+    private final javafx.beans.property.ReadOnlyObjectWrapper<JsonObject> recording =
+            new javafx.beans.property.ReadOnlyObjectWrapper<>(new JsonObject());
+    public ReadOnlyObjectProperty<JsonObject> recordingProperty() { return recording.getReadOnlyProperty(); }
+    public CompletableFuture<Void> recordingRequest(String action, JsonObject body) {
+        var expected = snapshot;
+        return interact(action, body).thenAccept(value -> acceptRecording(expected == null ? null : expected.roomId(), value));
+    }
+    private void acceptRecording(String roomId, JsonObject value) {
+        Platform.runLater(() -> {
+            if (snapshot == null || !snapshot.roomId().equals(roomId)) return;
+            var old = recording.get();
+            if (!old.has("revision") || value.get("revision").getAsLong() >= old.get("revision").getAsLong())
+                recording.set(value.deepCopy());
+        });
+    }
+
     public CompletableFuture<JsonObject> videoRequest(
             String type, JsonObject body, String requestId) {
         if (!java.util.Set.of(
@@ -532,6 +548,7 @@ public final class MeetingSession implements AutoCloseable {
     }
 
     private void clearChat() {
+        Platform.runLater(() -> recording.set(new JsonObject()));
         chatDraft = "";
         interaction.reset();
         for (ChatListener listener : chatListeners) {
@@ -579,10 +596,26 @@ public final class MeetingSession implements AutoCloseable {
         return interact("REACTION_SEND", body).thenApply(r -> (Void) null);
     }
 
+    public CompletableFuture<Void> gameCommand(String action, JsonObject body) {
+        var transport = client;
+        var participant = self;
+        body.addProperty("revision", interaction.game().revision());
+        return interact(action, body).thenAccept(reply -> {
+            if (client == transport && Objects.equals(participant, self)) interaction.updateGame(reply, null);
+        });
+    }
+
     private void syncInteraction() {
+        var expected = snapshot;
+        var transport = client;
+        var participant = self;
+        long sent = System.currentTimeMillis();
         var body = new JsonObject();
         body.addProperty("includeBoard", false);
         interact("INTERACTION_SYNC", body).thenAccept(reply -> {
+            if (client != transport || !Objects.equals(participant, self)) return;
+            if (reply.has("game")) interaction.updateGame(reply.getAsJsonObject("game"), sent);
+            if (reply.has("recording")) acceptRecording(expected == null ? null : expected.roomId(), reply.getAsJsonObject("recording"));
             reply.add("strokes", new com.google.gson.JsonArray());
             interaction.applySnapshot(reply);
         }).thenCompose(ignored -> interact("DOC_GET", new JsonObject()))
@@ -1415,6 +1448,7 @@ public final class MeetingSession implements AutoCloseable {
     }
 
     private void beginRecovery() {
+        Platform.runLater(() -> recording.set(new JsonObject()));
         Recovery pending;
         synchronized (recoveryLock) {
             if (closed.get()
@@ -1731,7 +1765,12 @@ public final class MeetingSession implements AutoCloseable {
             }
             return;
         }
+        if (message.type().equals("RECORDING_CHANGED")) {
+            acceptRecording(message.roomId(), message.body());
+            return;
+        }
         if (message.type().startsWith("HAND_")
+                || message.type().equals("GAME_CHANGED")
                 || message.type().startsWith("REACTION")
                 || message.type().startsWith("WB_")
                 || message.type().startsWith("DOC_")) {

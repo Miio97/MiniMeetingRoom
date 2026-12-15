@@ -9,14 +9,26 @@ import 'package:web/web.dart' as web;
 
 import '../core/api_client.dart';
 import '../media/meeting_media.dart';
+
 import '../signaling/signaling_client.dart';
 
 part 'browser_files.dart';
 
+VoidCallback listenBoardPaste(void Function(PickedFile) paste) {
+  final listener = ((web.ClipboardEvent event) {
+    final file = event.clipboardData?.files.item(0);
+    if (file == null || !file.type.startsWith('image/')) return;
+    event.preventDefault();
+    paste(PickedFile(file.name, file.type, file));
+  }).toJS;
+  web.document.addEventListener('paste', listener);
+  return () => web.document.removeEventListener('paste', listener);
+}
+
 MeetingMedia createMedia(SignalingClient signal, ApiClient api) =>
     BrowserMedia(signal, api);
-Widget mediaView(MediaFeed feed, {Key? key}) =>
-    BrowserVideo(key: key ?? ObjectKey(feed.stream), feed: feed);
+Widget mediaView(MediaFeed feed, {Key? key, String? label}) =>
+    BrowserVideo(key: key ?? ObjectKey(feed.stream), feed: feed, label: label);
 
 String? readPreference(String key) {
   try {
@@ -222,6 +234,7 @@ class BrowserMedia extends MeetingMedia {
   final SignalingClient signal;
   final ApiClient api;
   final Map<String, _Peer> _publishers = {};
+
   final Map<String, _Peer> _subscribers = {};
   final Map<String, MediaFeed> _feeds = {};
   final Set<String> _toggling = {};
@@ -864,7 +877,8 @@ class BrowserMedia extends MeetingMedia {
 class BrowserVideo extends StatefulWidget {
   static String outputId = '';
   final MediaFeed feed;
-  const BrowserVideo({super.key, required this.feed});
+  final String? label;
+  const BrowserVideo({super.key, required this.feed, this.label});
   @override
   State<BrowserVideo> createState() => _BrowserVideoState();
 }
@@ -874,7 +888,10 @@ class _BrowserVideoState extends State<BrowserVideo> {
   @override
   void didUpdateWidget(covariant BrowserVideo oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (element != null && oldWidget.feed != widget.feed) _bind(element!);
+    if (element != null &&
+        (oldWidget.feed != widget.feed || oldWidget.label != widget.label)) {
+      _bind(element!);
+    }
   }
 
   void _bind(web.HTMLVideoElement video) {
@@ -882,12 +899,14 @@ class _BrowserVideoState extends State<BrowserVideo> {
     video.muted = widget.feed.local;
     video.setAttribute('playsinline', '');
     video.setAttribute('data-meeting-media', widget.feed.id);
+    video.setAttribute('data-meeting-local', widget.feed.local.toString());
+
     video.style.width = '100%';
     video.style.height = '100%';
     video.style.objectFit = widget.feed.kind == 'SCREEN' ? 'contain' : 'cover';
     video.style.pointerEvents = 'none';
     video.onresize = ((web.Event _) {
-      if (video.videoHeight > 0) {
+      if (mounted && video.videoHeight > 0 && video.videoWidth > 0) {
         widget.feed.aspectRatio?.value = video.videoWidth / video.videoHeight;
       }
     }).toJS;

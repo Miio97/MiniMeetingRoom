@@ -4,19 +4,57 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/rendering.dart';
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 
 import '../core/api_client.dart';
+import '../files/file_service.dart';
 import '../media/meeting_media.dart';
+
 import '../platform/platform.dart';
 import '../signaling/signaling_client.dart';
 import '../state/app_controller.dart';
 
 part 'auth_view.dart';
+part 'auth_art.dart';
 part 'workspace_view.dart';
 part 'schedule_view.dart';
+part 'schedule_week.dart';
 part 'meeting_view.dart';
+part 'mini_game.dart';
+part 'game_art.dart';
+part 'meeting_notifications.dart';
+part 'recording_view.dart';
 part 'collaboration_view.dart';
+
+// Shared layout and control tokens in logical pixels.
+abstract final class _Layout {
+  static const mobile = 600.0, split = 900.0;
+  static const gutter = 16.0, gap = 8.0;
+  static const controlRadius = BorderRadius.all(Radius.circular(12));
+  static const action = TextStyle(
+    fontFamily: 'Noto Sans',
+    fontSize: 13,
+    fontWeight: FontWeight.w700,
+  );
+}
+
+bool _validateForm(GlobalKey<FormState> key) {
+  final invalid = key.currentState!.validateGranularly();
+  if (invalid.isEmpty) return true;
+  final target = invalid.first.context;
+  final focus = FocusScope.of(target).traversalDescendants
+      .where(
+        (node) =>
+            node.context?.findAncestorStateOfType<FormFieldState<String>>() ==
+            invalid.first,
+      )
+      .firstOrNull;
+  focus?.requestFocus();
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (target.mounted) Scrollable.ensureVisible(target, alignment: .3);
+  });
+  return false;
+}
 
 const _background = Color(0xfff6f7f3);
 const _surface = Color(0xffffffff);
@@ -57,7 +95,7 @@ Widget _fieldLabel(String label, Widget child) => Column(
       label,
       style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
     ),
-    const SizedBox(height: 8),
+    const SizedBox(height: _Layout.gap),
     child,
   ],
 );
@@ -68,7 +106,7 @@ Widget _themeSelector(AppController app) => Builder(
       color: _elevated(context),
       borderRadius: BorderRadius.circular(12),
     ),
-    child: Row(
+    child: Wrap(
       children: [
         for (final choice in [(false, 'Sáng'), (true, 'Tối')])
           TextButton.icon(
@@ -120,7 +158,8 @@ String _date(String? value) {
 class MeetingApp extends StatelessWidget {
   final AppController controller;
   const MeetingApp({super.key, required this.controller});
-  ThemeData _theme(bool dark) {
+  static final _lightTheme = _theme(false), _darkTheme = _theme(true);
+  static ThemeData _theme(bool dark) {
     final scheme =
         ColorScheme.fromSeed(
           seedColor: _accent,
@@ -130,8 +169,9 @@ class MeetingApp extends StatelessWidget {
         ).copyWith(
           onSurface: dark ? const Color(0xffedf3ee) : _ink,
           onSurfaceVariant: dark
-              ? const Color(0xffacbcb3)
-              : const Color(0xff6c7972),
+              ? const Color(0xffc1d0c8)
+              : const Color(0xff506359),
+          outline: dark ? const Color(0xff8aab9a) : const Color(0xff73877d),
           outlineVariant: dark
               ? const Color(0xff35473e)
               : const Color(0xffe0e6dd),
@@ -164,24 +204,35 @@ class MeetingApp extends StatelessWidget {
         backgroundColor: scheme.surface,
         scrolledUnderElevation: 0,
       ),
+      textButtonTheme: TextButtonThemeData(
+        style: ButtonStyle(
+          side: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.focused)
+                ? BorderSide(color: scheme.primary, width: 2)
+                : null,
+          ),
+        ),
+      ),
       inputDecorationTheme: InputDecorationTheme(
+        helperStyle: TextStyle(color: scheme.onSurfaceVariant, height: 1.4),
+        errorMaxLines: 5,
         isDense: true,
         filled: true,
         fillColor: dark ? const Color(0xff15271f) : const Color(0xfffafbf8),
         contentPadding: const EdgeInsets.symmetric(
-          horizontal: 14,
-          vertical: 16,
+          horizontal: 16,
+          vertical: 12,
         ),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
-          borderSide: BorderSide(color: scheme.outlineVariant),
+          borderRadius: _Layout.controlRadius,
+          borderSide: BorderSide(color: scheme.outline),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
-          borderSide: BorderSide(color: scheme.outlineVariant),
+          borderRadius: _Layout.controlRadius,
+          borderSide: BorderSide(color: scheme.outline),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: _Layout.controlRadius,
           borderSide: BorderSide(color: dark ? _lime : _accent, width: 2),
         ),
         hintStyle: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
@@ -190,30 +241,18 @@ class MeetingApp extends StatelessWidget {
         style: FilledButton.styleFrom(
           minimumSize: const Size(48, 48),
           padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 15),
-          textStyle: const TextStyle(
-            fontFamily: 'Noto Sans',
-            fontSize: 13,
-            fontWeight: FontWeight.w700,
-          ),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
-          ),
+          textStyle: _Layout.action,
+          shape: RoundedRectangleBorder(borderRadius: _Layout.controlRadius),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          minimumSize: const Size(48, 46),
+          minimumSize: const Size(48, 48),
           backgroundColor: Colors.transparent,
           foregroundColor: scheme.onSurface,
-          side: BorderSide(color: scheme.outlineVariant),
-          textStyle: const TextStyle(
-            fontFamily: 'Noto Sans',
-            fontSize: 13,
-            fontWeight: FontWeight.w700,
-          ),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
-          ),
+          side: BorderSide(color: scheme.outline),
+          textStyle: _Layout.action,
+          shape: RoundedRectangleBorder(borderRadius: _Layout.controlRadius),
         ),
       ),
       cardTheme: CardThemeData(
@@ -241,11 +280,39 @@ class MeetingApp extends StatelessWidget {
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: controller,
     builder: (context, _) => MaterialApp(
-      title: 'Mini Meeting Room',
+      title: 'MiniMeeting',
       debugShowCheckedModeBanner: false,
-      theme: _theme(false),
-      darkTheme: _theme(true),
+      theme: _lightTheme,
+      darkTheme: _darkTheme,
       themeMode: controller.darkMode ? ThemeMode.dark : ThemeMode.light,
+      builder: (context, child) {
+        final inMeeting =
+            controller.user != null &&
+            !controller.waiting &&
+            controller.room != null;
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            child!,
+            if (!inMeeting)
+              SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 72, 16, 16),
+                  child: Align(
+                    alignment: Alignment.topRight,
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: _MeetingNotifications(
+                        app: controller,
+                        inRoom: false,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
       home: _Home(app: controller),
     ),
   );
@@ -255,30 +322,44 @@ class _Home extends StatelessWidget {
   final AppController app;
   const _Home({required this.app});
   @override
-  Widget build(BuildContext context) => Scaffold(
-    body: SafeArea(
-      child: Column(
-        children: [
-          if (app.busy || app.recovering)
-            const LinearProgressIndicator(minHeight: 2),
-          if (app.error != null)
-            _Notice(app.error!, error: true, onClose: app.clearError),
-          if (app.info != null) _Notice(app.info!),
-          Expanded(
-            child: app.user == null
-                ? _auth(context)
-                : app.waiting
-                ? _waiting()
-                : app.room != null
-                ? _Meeting(app: app)
-                : app.lastMeeting != null
-                ? _Ended(app: app)
-                : _Workspace(app: app),
-          ),
-        ],
+  Widget build(BuildContext context) {
+    final inMeeting = app.user != null && !app.waiting && app.room != null;
+
+    return Scaffold(
+      body: SafeArea(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Column(
+              children: [
+                if (!inMeeting && (app.busy || app.recovering))
+                  const LinearProgressIndicator(minHeight: 2),
+                Expanded(
+                  child: app.user == null
+                      ? _auth(context)
+                      : app.waiting
+                      ? _waiting()
+                      : app.room != null
+                      ? _Meeting(app: app)
+                      : app.lastMeeting != null
+                      ? _Ended(app: app)
+                      : _Workspace(app: app),
+                ),
+              ],
+            ),
+            if (inMeeting && (app.busy || app.recovering))
+              const Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: LinearProgressIndicator(minHeight: 2),
+              ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
+
   Widget _auth(BuildContext context) => _AuthView(app: app);
   Widget _waiting() => Center(
     child: SingleChildScrollView(
@@ -326,8 +407,7 @@ class _Home extends StatelessWidget {
 }
 
 class _Brand extends StatelessWidget {
-  final bool light;
-  const _Brand({this.light = false});
+  const _Brand();
   @override
   Widget build(BuildContext context) => Row(
     mainAxisSize: MainAxisSize.min,
@@ -348,43 +428,14 @@ class _Brand extends StatelessWidget {
           'minimeeting',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(
+          style: const TextStyle(
             fontFamily: 'Instrument Sans',
             fontSize: 23,
             letterSpacing: -.8,
-            color: light ? Colors.white : null,
             fontWeight: FontWeight.w700,
           ),
         ),
       ),
     ],
-  );
-}
-
-class _Notice extends StatelessWidget {
-  final String text;
-  final bool error;
-  final VoidCallback? onClose;
-  const _Notice(this.text, {this.error = false, this.onClose});
-  @override
-  Widget build(BuildContext context) => Container(
-    width: double.infinity,
-    color: error
-        ? Theme.of(context).colorScheme.errorContainer
-        : Theme.of(context).colorScheme.secondaryContainer,
-    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-    child: Row(
-      children: [
-        Icon(error ? Icons.error_outline : Icons.info_outline, size: 20),
-        const SizedBox(width: 12),
-        Expanded(child: Text(text)),
-        if (onClose != null)
-          IconButton(
-            tooltip: 'Đóng thông báo',
-            onPressed: onClose,
-            icon: const Icon(Icons.close),
-          ),
-      ],
-    ),
   );
 }
