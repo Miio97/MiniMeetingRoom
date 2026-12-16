@@ -23,6 +23,7 @@ class SignalingClient {
   StreamSubscription<dynamic>? _subscription;
   JsonMap? _welcome;
   int? get serverGeneration => _welcome?['generation'] as int?;
+  String get effectCatalog => jsonEncode(_welcome?['body']?['effectCatalog']);
   Completer<void>? _welcomed;
   Timer? _heartbeat;
   int _generation = 0;

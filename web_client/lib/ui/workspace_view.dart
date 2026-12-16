@@ -33,6 +33,7 @@ class _WorkspaceState extends State<_Workspace> {
       final content = switch (page) {
         1 => _history(),
         2 => _settings(),
+        3 => effectStudio(app.user!['id'].toString(), app.signal.effectCatalog),
         _ => _lobby(),
       };
       return Column(
@@ -70,13 +71,17 @@ class _WorkspaceState extends State<_Workspace> {
           ),
           if (mobile)
             NavigationBar(
-              selectedIndex: page,
-              onDestinationSelected: (i) => setState(() => page = i),
+              selectedIndex: const [0, 3, 1, 2].indexOf(page),
+              onDestinationSelected: (i) => setState(() => page = const [0, 3, 1, 2][i]),
               destinations: const [
                 NavigationDestination(
                   icon: Icon(Icons.home_outlined),
                   selectedIcon: Icon(Icons.home),
                   label: 'Sảnh chính',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.explore_outlined),
+                  label: 'Khám phá',
                 ),
                 NavigationDestination(
                   icon: Icon(Icons.history),
@@ -110,7 +115,7 @@ class _WorkspaceState extends State<_Workspace> {
           child: Icon(Icons.chevron_right, size: 15, color: _muted(context)),
         ),
         Text(
-          ['Sảnh chính', 'Lịch sử', 'Cài đặt'][page],
+          ['Sảnh chính', 'Lịch sử', 'Cài đặt', 'Khám phá'][page],
           style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
         ),
         const Spacer(),
@@ -180,6 +185,7 @@ class _WorkspaceState extends State<_Workspace> {
               ),
             for (final item in [
               (0, Icons.grid_view_rounded, 'Sảnh chính'),
+              (3, Icons.explore_outlined, 'Khám phá'),
               (1, Icons.history_rounded, 'Lịch sử'),
               (2, Icons.tune_rounded, 'Cài đặt'),
             ])

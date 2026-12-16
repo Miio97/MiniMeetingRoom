@@ -1135,6 +1135,29 @@ public final class RoomService implements AutoCloseable {
         return reply;
     }
 
+    public RoomUpdate allowStickers(String connectionId, String roomId, String targetId,
+                                    boolean allowed, Long since) {
+        RoomUpdate reply;
+        synchronized (lock) {
+            available();
+            Member actor = host(connectionId);
+            if (!actor.roomId.equals(roomId)) throw new RoomException("NOT_A_MEMBER");
+            LiveRoom room = requireRoom(roomId);
+            Member target = room.members.get(targetId);
+            if (target == null) throw new RoomException("PARTICIPANT_NOT_FOUND");
+            if (target == actor) throw new RoomException("INVALID_REQUEST");
+            if (target.stickersAllowed != allowed) {
+                eventBudget();
+                target.stickersAllowed = allowed;
+                room.revision++;
+                broadcast(room, "PARTICIPANT_STATE", Map.of("participantId", targetId));
+            }
+            reply = updateSince(room, since);
+        }
+        drainEvents();
+        return reply;
+    }
+
     public RoomSnapshot stopPublish(String connectionId, String targetParticipantId, String kind) {
         return stopPublish(connectionId, targetParticipantId, kind, null).room();
     }
@@ -2101,6 +2124,7 @@ public final class RoomService implements AutoCloseable {
     }
 
     private static final class Member {
+        boolean stickersAllowed;
         String connectionId;
         final String roomId, participantId;
         long generation;
@@ -2130,7 +2154,7 @@ public final class RoomService implements AutoCloseable {
         }
 
         ParticipantView view() {
-            return new ParticipantView(participantId, principal.displayName(), role, media);
+            return new ParticipantView(participantId, principal.displayName(), role, media, stickersAllowed);
         }
     }
 

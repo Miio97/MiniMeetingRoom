@@ -270,7 +270,7 @@ public final class WebApiServer implements AutoCloseable {
             throw new ApiError(404, "NOT_FOUND");
         String name = file.getFileName().toString();
         String type = name.endsWith(".html") ? "text/html; charset=utf-8"
-                : name.endsWith(".js") ? "application/javascript"
+                : name.endsWith(".js") || name.endsWith(".mjs") ? "application/javascript"
                 : name.endsWith(".wasm") ? "application/wasm"
                 : name.endsWith(".json") ? "application/json"
                 : name.endsWith(".css") ? "text/css"

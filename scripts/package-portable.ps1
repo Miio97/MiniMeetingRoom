@@ -34,7 +34,7 @@ try {
 @echo off
 setlocal
 cd /d "%~dp0"
-"runtime\bin\java.exe" --module-path "javafx" --add-modules javafx.controls -cp "app\MiniMeetingRoom.jar;lib\*" $taskMainClass
+"runtime\bin\java.exe" --module-path "javafx" --add-modules javafx.controls,javafx.web -cp "app\MiniMeetingRoom.jar;lib\*" $taskMainClass
 set "MMR_EXIT=%ERRORLEVEL%"
 echo.
 echo Application exited with code %MMR_EXIT%.

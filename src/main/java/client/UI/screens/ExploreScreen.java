@@ -1,0 +1,231 @@
+package client.UI.screens;
+
+import client.UI.SceneManager;
+import client.UI.components.Sidebar;
+import client.effects.*;
+import client.media.*;
+import com.google.gson.Gson;
+import dev.onvoid.webrtc.media.MediaDevices;
+import javafx.animation.*;
+import javafx.application.Platform;
+import javafx.concurrent.Worker;
+import javafx.scene.Scene;
+import javafx.scene.control.*;
+import javafx.scene.image.ImageView;
+import javafx.scene.layout.*;
+import javafx.scene.web.WebView;
+import javafx.stage.Modality;
+import javafx.stage.Stage;
+import javafx.util.Duration;
+import netscape.javascript.JSObject;
+
+import java.io.IOException;
+import java.util.Objects;
+import java.util.concurrent.*;
+
+/** Shared local editor. Only the standalone screen may open an independent camera. */
+public final class ExploreScreen extends BorderPane {
+    private final WebView editor = new WebView();
+    private final VideoCallController meeting;
+    private final CameraEffects effects;
+    private final EffectLibrary library;
+    private final ExecutorService tasks = Executors.newSingleThreadExecutor(
+            Thread.ofPlatform().daemon().name("effects-library").factory());
+    private final VideoFrameMailbox frames = new VideoFrameMailbox();
+    private final CameraConsentStore consent = CameraConsentStore.local();
+    private final Timeline permissions = new Timeline();
+    private final Bridge bridge = new Bridge();
+    private NativeVideoSession session;
+    private VideoInput camera;
+    private NativeVideoSession.Preview preview;
+    private JSObject window;
+    private volatile boolean disposed;
+
+    public ExploreScreen(SceneManager manager, VideoCallController meeting) {
+        this.meeting = meeting;
+        effects = meeting == null ? new CameraEffects() : meeting.effects();
+        library = EffectLibrary.local(manager.effectsAccount());
+        if (meeting == null) {
+            setLeft(new Sidebar(manager, "explore"));
+            var view = new ImageView();
+            view.imageProperty().bind(frames.imageProperty());
+            view.setPreserveRatio(true);
+            view.fitWidthProperty().bind(widthProperty().multiply(.31));
+            view.visibleProperty().bind(view.imageProperty().isNotNull());
+            view.managedProperty().bind(view.visibleProperty());
+            setRight(view);
+        }
+        editor.setContextMenuEnabled(false);
+        editor.setMinWidth(0);
+        setCenter(editor);
+        var engine = editor.getEngine();
+        engine.setCreatePopupHandler(config -> null);
+        engine.getLoadWorker().stateProperty().addListener((observable, before, state) -> {
+            if (disposed || window != null || state != Worker.State.SUCCEEDED || !engine.getLocation().isEmpty()) return;
+            window = (JSObject) engine.executeScript("window");
+            window.call("startStudio", bridge, meeting != null, allowed(), true, manager.sfuSession().effectCatalog());
+            if (meeting != null) {
+                permissions.getKeyFrames().add(new KeyFrame(Duration.millis(300),
+                        event -> window.call("setPermission", allowed())));
+                permissions.setCycleCount(Animation.INDEFINITE);
+                permissions.play();
+            }
+        });
+        engine.loadContent(editorHtml());
+    }
+
+    // WebKit does not resolve sibling scripts reliably inside a packaged JAR.
+    public static String editorHtml() {
+        String nonce = java.util.UUID.randomUUID().toString();
+        return resource("html").replace("'self'", "'nonce-" + nonce + "'")
+                .replace("<link rel=\"stylesheet\" href=\"studio.css\">",
+                        "<style nonce=\"" + nonce + "\">" + resource("css") + "</style>")
+                .replace("<script src=\"studio.filters.js\"></script>",
+                        "<script nonce=\"" + nonce + "\">" + resource("filters.js") + "</script>")
+                .replace("<script src=\"studio.js\"></script>",
+                        "<script nonce=\"" + nonce + "\">" + resource("js") + "</script>");
+    }
+
+    private static String resource(String extension) {
+        try (var in = Objects.requireNonNull(ExploreScreen.class.getResourceAsStream("/effects/studio." + extension))) {
+            return new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (IOException failure) {
+            throw new java.io.UncheckedIOException(failure);
+        }
+    }
+
+    public static void open(SceneManager manager, VideoCallController video) {
+        Stage dialog = new Stage();
+        dialog.initOwner(manager.stage());
+        dialog.initModality(Modality.WINDOW_MODAL);
+        dialog.setTitle("Hiệu ứng camera");
+        var page = new ExploreScreen(manager, video);
+        dialog.setScene(new Scene(page, 680, 690));
+        dialog.setOnHidden(e -> page.dispose());
+        dialog.show();
+    }
+
+    private boolean allowed() {
+        return meeting == null || meeting.canUseStickers();
+    }
+
+    public final class Bridge {
+        public void request(String method, String value, int id) {
+            if (disposed) return;
+            if ("export".equals(method)) {
+                var chooser = new javafx.stage.FileChooser();
+                chooser.setTitle("Xuất filter");
+                chooser.setInitialFileName("MiniMeeting-filter.json");
+                chooser.getExtensionFilters().add(new javafx.stage.FileChooser.ExtensionFilter("JSON", "*.json"));
+                var destination = chooser.showSaveDialog(getScene().getWindow());
+                if (destination == null) {
+                    respond(id, "", "");
+                    return;
+                }
+                tasks.execute(() -> {
+                    try {
+                        java.nio.file.Files.writeString(destination.toPath(), value);
+                        respond(id, "saved", "");
+                    } catch (IOException failure) {
+                        respond(id, "", "Không ghi được tệp filter.");
+                    }
+                });
+                return;
+            }
+            if (method.equals("apply") && meeting == null) {
+                try {
+                    if (consent.read().access() != CameraConsentStore.Access.ALLOWED) {
+                        var ask = new Alert(Alert.AlertType.CONFIRMATION,
+                                "Cho phép Mini Meeting dùng camera để thử hiệu ứng trên máy này?",
+                                ButtonType.YES, ButtonType.NO);
+                        ask.initOwner(getScene().getWindow());
+                        if (ask.showAndWait().orElse(ButtonType.NO) != ButtonType.YES) {
+                            window.call("respond", id, "", "Bạn chưa cấp quyền camera.");
+                            return;
+                        }
+                        consent.access(true);
+                    }
+                } catch (IOException failure) {
+                    window.call("respond", id, "", "Không đọc được quyền camera.");
+                    return;
+                }
+            }
+            tasks.execute(() -> {
+                try {
+                    String answer = switch (method) {
+                        case "load" -> library.load();
+                        case "save" -> { library.save(value); yield ""; }
+                        case "sample" -> sample(value);
+                        case "apply" -> {
+                            effects.apply(value);
+                            if (meeting == null && camera == null && !disposed) startCamera();
+                            yield "";
+                        }
+                        case "stop" -> { stopCamera(); yield ""; }
+                        default -> throw new IllegalArgumentException(method);
+                    };
+                    respond(id, answer, "");
+                } catch (Exception | LinkageError failure) {
+                    if (method.equals("apply")) stopCamera();
+                    String message = switch (method) {
+                        case "apply" -> "Không mở được camera hoặc ảnh hiệu ứng. Kiểm tra thiết bị và thử lại.";
+                        case "sample" -> "Không đọc được mẫu tư thế. Kiểm tra ảnh và MediaPipe.";
+                        default -> "Không thể truy cập thư viện trên máy này.";
+                    };
+                    respond(id, "", message);
+                }
+            });
+        }
+
+        private void respond(int id, String value, String error) {
+            Platform.runLater(() -> { if (!disposed) window.call("respond", id, value, error); });
+        }
+    }
+
+    private static String sample(String data) throws IOException {
+        var image = CameraEffects.decode(data);
+        int w = image.getWidth(), h = image.getHeight();
+        byte[] pixels = new byte[w * h * 4];
+        int i = 0;
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+            int rgb = image.getRGB(x, y);
+            pixels[i++] = (byte) (rgb >> 16);
+            pixels[i++] = (byte) (rgb >> 8);
+            pixels[i++] = (byte) rgb;
+            pixels[i++] = -1;
+        }
+        try (var model = new MediaPipe(false)) {
+            return new Gson().toJson(CameraEffects.features(model.detect(pixels, w, h, true)));
+        }
+    }
+
+    private void startCamera() throws Exception {
+        var device = CameraSelection.choose(CameraSelection.physicalDevices(MediaDevices.getVideoCaptureDevices()),
+                consent.read().preferredDevice());
+        if (device == null) throw new IOException("CAMERA_UNAVAILABLE");
+        var formats = CameraFormats.read(device);
+        if (disposed) return;
+        session = new NativeVideoSession();
+        camera = session.withEffects(new CameraVideoInput(device, formats), effects, () -> true);
+        preview = session.preview(camera, frames);
+        camera.start();
+    }
+
+    private void stopCamera() {
+        if (preview != null) preview.close();
+        if (camera != null) camera.close();
+        if (session != null) session.close();
+        preview = null;
+        camera = null;
+        session = null;
+    }
+
+    public void dispose() {
+        disposed = true;
+        permissions.stop();
+        tasks.execute(this::stopCamera);
+        tasks.shutdown();
+        frames.close();
+        editor.getEngine().load(null);
+    }
+}

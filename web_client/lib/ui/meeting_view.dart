@@ -665,6 +665,29 @@ class _MeetingState extends State<_Meeting> {
         _mediaButton('AUDIO', app.media.publishing.contains('AUDIO'), disabled),
         _mediaButton('VIDEO', app.media.publishing.contains('VIDEO'), disabled),
         _button(
+          'Hiệu ứng camera',
+          Icons.auto_awesome_outlined,
+          disabled ? null : () => showDialog<void>(
+            context: context,
+            builder: (dialog) => Dialog(
+              insetPadding: const EdgeInsets.all(12),
+              child: SizedBox(
+                width: 680,
+                height: 690,
+                child: Column(
+                  children: [
+                    Align(
+                      alignment: Alignment.topRight,
+                      child: CloseButton(onPressed: () => Navigator.pop(dialog)),
+                    ),
+                    Expanded(child: effectStudio(app.user!['id'].toString(), app.signal.effectCatalog, meeting: true)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        _button(
           'Chia sẻ màn hình',
           Icons.present_to_all_outlined,
           disabled ? null : () => app.perform(() => app.media.toggle('SCREEN')),
@@ -1140,6 +1163,11 @@ class _MeetingState extends State<_Meeting> {
                   onSelected: (action) => app.perform(() async {
                     if (action == 'KICK') {
                       await app.kick(person['participantId'] as String);
+                    } else if (action == 'STICKERS') {
+                      await app.roomCommand('SET_STICKERS', {
+                        'targetParticipantId': person['participantId'],
+                        'allowed': person['stickersAllowed'] != true,
+                      });
                     } else if (action == 'HOST') {
                       await app.roomCommand('TRANSFER_HOST', {
                         'targetParticipantId': person['participantId'],
@@ -1151,8 +1179,13 @@ class _MeetingState extends State<_Meeting> {
                       });
                     }
                   }),
-                  itemBuilder: (_) => const [
+                  itemBuilder: (_) => [
                     PopupMenuItem(
+                      value: 'STICKERS',
+                      child: Text(person['stickersAllowed'] == true
+                          ? 'Thu quyền sticker' : 'Cho phép sticker'),
+                    ),
+                    const PopupMenuItem(
                       value: 'HOST',
                       child: Text('Chuyển quyền chủ phòng'),
                     ),

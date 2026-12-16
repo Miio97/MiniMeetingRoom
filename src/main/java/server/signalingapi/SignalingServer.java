@@ -461,6 +461,7 @@ public final class SignalingServer implements AutoCloseable {
                 body.addProperty("protocolVersion", 1);
                 body.addProperty("maxParticipants", options.maxParticipants());
                 body.addProperty("rtcFiles", true);
+                body.add("effectCatalog", common.meeting.EffectCatalog.defaults());
                 body.addProperty("serverFiles", Boolean.parseBoolean(
                         server.config.ServerConfig.get("web.enabled", "false"))
                         && Boolean.parseBoolean(server.config.ServerConfig.get("file.transfer.enabled", "true")));

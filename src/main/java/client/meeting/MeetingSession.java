@@ -675,6 +675,12 @@ public final class MeetingSession implements AutoCloseable {
 
     public boolean serverFiles() { return client != null && client.serverFiles(); }
 
+    public String effectCatalog() {
+        var transport = client;
+        String catalog = transport == null ? null : transport.effectCatalog();
+        return catalog == null ? common.meeting.EffectCatalog.defaults().toString() : catalog;
+    }
+
     public Runnable watchPeerFiles(String roomId, Runnable changed) {
         var watch = new PeerFilesWatch(roomId, changed);
         peerFilesWatches.add(watch);
@@ -1060,6 +1066,13 @@ public final class MeetingSession implements AutoCloseable {
         JsonObject body = new JsonObject();
         body.addProperty("locked", value);
         return mutate("SET_LOCKED", body);
+    }
+
+    public CompletableFuture<RoomSnapshot> allowStickers(String participant, boolean allowed) {
+        JsonObject body = new JsonObject();
+        body.addProperty("targetParticipantId", participant);
+        body.addProperty("allowed", allowed);
+        return mutate("SET_STICKERS", body);
     }
 
     public CompletableFuture<RoomSnapshot> stopPublish(String participant, String kind) {

@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; media-src blob:; base-uri 'none'; form-action 'none'">
+<link rel="stylesheet" href="studio.css">
+<title>Khám phá • Mini Meeting</title>
+</head>
+<body>
+<header><div><small>KHÁM PHÁ</small><h1>Hiệu ứng camera</h1></div>
+<button class="primary" id="apply" disabled>Thử với camera</button></header>
+<p role="status" id="status">Đang mở thư viện trên thiết bị…</p>
+<p id="notice" hidden>Chủ phòng chưa cấp quyền sticker. Bạn vẫn dùng được filter và phông nền.</p>
+<main>
+<section>
+<div class="tabs"><button id="tabSticker" aria-pressed="true">Sticker</button>
+<button id="tabFilter" aria-pressed="false">Filter</button>
+<button id="tabScene" aria-pressed="false">Phông nền</button></div>
+<div id="stickers">
+<div class="line"><h2>Thư viện của tôi</h2><button id="newSticker">＋ Thêm ảnh</button></div>
+<p>Chọn một sticker để bật thủ công. Ảnh PNG giữ độ trong suốt, ảnh thường giữ cả khung.</p>
+<div id="gallery" class="gallery"></div>
+<label class="check"><input type="checkbox" id="auto"> Bật theo cử chỉ</label>
+<p>Giữ cử chỉ để tạm thay sticker. Thả tay hoặc dừng biểu cảm để trở về lựa chọn ban đầu.</p>
+<fieldset id="edit" hidden>
+<label>Tên sticker<input id="name" maxlength="45"></label>
+<label>Cách kích hoạt<select id="trigger"></select></label>
+<p id="faceTip" hidden>Nhìn thẳng, giữ rõ khuôn mặt trong khung. Trái và phải tính theo phía của bạn. Nhắm cả hai mắt lâu hơn một lần chớp mắt bình thường.</p>
+<div id="training" hidden>
+<p>Chọn ít nhất 2 ảnh cùng tư thế, thấy rõ đầu, vai và tay. Chỉ các điểm tư thế được lưu trên máy.</p>
+<button id="train">Chọn ảnh mẫu</button><button id="resetSamples">Xóa mẫu</button>
+<p id="sampleCount"></p></div>
+<label>Vị trí<select id="anchor"><option value="eyes">Ngang mắt</option>
+<option value="top">Trên đầu</option><option value="face">Giữa mặt</option></select></label>
+<label>Kích thước<input id="scale" type="range" min=".4" max="2" step=".05"></label>
+<button class="danger" id="remove">Xóa sticker</button>
+</fieldset></div>
+<div id="filters" hidden>
+<div class="line"><h2>Filter camera</h2><button id="newFilter">＋ Tự tạo</button></div>
+<p>Chọn mẫu rồi điều chỉnh theo ý bạn. Filter dùng được cùng sticker và phông nền.</p>
+<div id="filterGallery" class="gallery"></div>
+<fieldset id="filterEdit" hidden>
+<label>Tên filter<input id="filterName" maxlength="45"></label>
+<div id="adjustments"></div>
+<label>Phụ kiện AR<select id="accessory">
+<option value="">Không dùng</option><option value="cat">Tai mèo</option>
+<option value="pup">Mũi cún</option><option value="mask">Mặt nạ dạ hội</option>
+</select></label>
+<p id="filterTip"></p>
+<div class="line"><button id="exportFilter">Xuất JSON</button>
+<button class="danger" id="deleteFilter">Xóa filter</button></div>
+</fieldset>
+<div class="line"><button id="importFilter">Nhập filter</button>
+<input type="file" id="filterFile" accept=".json,application/json" hidden></div>
+<details id="guide"><summary>Hướng dẫn tạo và định dạng filter</summary>
+<p>Chọn <b>Tự tạo</b> hoặc sửa một mẫu. Bấm thử để xem trên camera, sau đó <b>Lưu thư viện</b>. Dùng <b>Xuất JSON</b> và <b>Nhập filter</b> để chuyển một mẫu giữa Desktop và Web.</p>
+<p>Mỗi tệp .json chứa một filter, mã hóa UTF-8, tối đa 16 KB. Tên dài 1–45 ký tự. Ví dụ một mẫu tông ấm có tai mèo</p>
+<pre>{"version":1, "name":"Nắng mai",
+ "amount":85, "warmth":30,
+ "smooth":25, "accessory":"cat"}</pre>
+<p>Giữ <code>version</code> bằng 1. Dùng số nguyên cho các thanh chỉnh. Trường tùy chọn bị bỏ trống có giá trị 0, riêng <code>amount</code> mặc định là 100.</p>
+<div id="fieldGuide"></div>
+<p><code>accessory</code> nhận giá trị <code>cat</code>, <code>pup</code>, <code>mask</code> hoặc chuỗi rỗng. Tệp chỉ chứa thông số, không chứa hình ảnh hoặc mã thực thi.</p>
+</details></div>
+<div id="scenes" hidden>
+<div class="line"><h2>Phông nền riêng</h2><button id="newScene">＋ Thiết kế</button></div>
+<div class="gallery" id="backgrounds"></div>
+<fieldset id="designer" hidden>
+<canvas id="design" width="1280" height="720" aria-label="Bản thiết kế phông nền"></canvas>
+<p>Kéo ảnh hoặc chữ để đặt vị trí trên phông.</p>
+<div class="line"><button id="photo">Tải ảnh lên</button><button id="clearPhoto">Bỏ ảnh</button></div>
+<label>Màu nền<input type="color" id="color"></label>
+<label>Thu phóng ảnh<input id="zoom" type="range" min=".25" max="3" step=".01"></label>
+<label>Chữ<input id="text" maxlength="70" placeholder="Ví dụ, Phòng thiết kế"></label>
+<label>Màu chữ<input id="ink" type="color"></label>
+<label>Cỡ chữ<input id="size" type="range" min="20" max="140"></label>
+<button class="danger" id="removeScene">Xóa phông</button></fieldset></div>
+</section>
+<aside id="preview" hidden>
+<video id="camera" muted playsinline autoplay></video>
+<h2>Xem thử riêng tư</h2>
+<p>Camera chỉ mở khi bạn bấm thử. Với biểu cảm, chỉ cần thấy rõ khuôn mặt. Với tư thế cá nhân, hãy giữ cả vai và tay trong ảnh.</p>
+<button id="stop" hidden>Tắt camera thử</button>
+</aside>
+</main>
+<footer><span>Thư viện riêng trên thiết bị này</span><button id="save" disabled>Lưu thư viện</button></footer>
+<input id="files" type="file" accept="image/png,image/jpeg" hidden>
+<script src="studio.filters.js"></script>
+<script src="studio.js"></script>
+</body></html>

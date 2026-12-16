@@ -9,6 +9,8 @@ import '../signaling/signaling_client.dart';
 MeetingMedia createMedia(SignalingClient signal, ApiClient api) =>
     _UnavailableMedia();
 Widget mediaView(MediaFeed feed, {Key? key}) => const SizedBox();
+Widget effectStudio(String user, String catalog, {bool meeting = false}) => const SizedBox();
+void effectPermission(bool allowed, bool leave) {}
 Future<PickedFile?> pickFile(int maximum) async => null;
 Future<void> saveFile(String name, Uint8List bytes) async {}
 

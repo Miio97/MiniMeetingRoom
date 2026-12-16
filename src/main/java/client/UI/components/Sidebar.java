@@ -75,12 +75,12 @@ public final class Sidebar extends VBox {
         sectionLabel = Ui.label("KHÔNG GIAN LÀM VIỆC", "eyebrow");
         sectionLabel.setPadding(new Insets(0, 8, 4, 8));
 
-        // Nút điều hướng (Sảnh chính, Tài liệu và Cài đặt)
         Button lobbyNav = nav("Sảnh chính", "home", selected.equals("lobby"), manager::lobby);
+        Button exploreNav = nav("Khám phá", "search", selected.equals("explore"), manager::explore);
         Button settingsNav =
                 nav("Cài đặt", "settings", selected.equals("settings"), manager::settings);
 
-        getChildren().addAll(brandRow, sectionLabel, lobbyNav, settingsNav, Ui.spacer());
+        getChildren().addAll(brandRow, sectionLabel, lobbyNav, exploreNav, settingsNav, Ui.spacer());
 
         // Footer: Profile người dùng + Nút đăng xuất
         Label name = Ui.label(manager.user(), "user-name");

@@ -13,6 +13,16 @@
     </properties>
     <dependencies>
         <dependency>
+            <groupId>org.openjfx</groupId>
+            <artifactId>javafx-web</artifactId>
+            <version>${javafx.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.xerial</groupId>
+            <artifactId>sqlite-jdbc</artifactId>
+            <version>3.49.1.0</version>
+        </dependency>
+        <dependency>
             <groupId>com.h2database</groupId>
             <artifactId>h2</artifactId>
             <version>2.3.232</version>
@@ -87,6 +97,17 @@
         </dependency>
     </dependencies>
     <build>
+        <resources>
+            <resource><directory>src/main/resources</directory></resource>
+            <resource>
+                <directory>web_client/web/effects</directory>
+                <targetPath>effects</targetPath>
+                <includes>
+                    <include>studio.*</include>
+                    <include>models/*.task</include>
+                </includes>
+            </resource>
+        </resources>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -113,4 +134,25 @@
             </plugin>
         </plugins>
     </build>
+    <profiles>
+        <profile>
+            <id>windows-effects</id>
+            <activation><os><family>Windows</family></os></activation>
+            <build><plugins><plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <executions><execution>
+                    <id>prepare-mediapipe</id>
+                    <phase>generate-resources</phase>
+                    <goals><goal>exec</goal></goals>
+                    <configuration>
+                        <executable>${java.home}/bin/java.exe</executable>
+                        <arguments>
+                            <argument>scripts/PrepareEffects.java</argument>
+                        </arguments>
+                    </configuration>
+                </execution></executions>
+            </plugin></plugins></build>
+        </profile>
+    </profiles>
 </project>

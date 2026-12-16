@@ -17,7 +17,7 @@ if (Test-Path -LiteralPath $taskRuntimePath) { throw 'Runtime output already exi
 $taskJlink = Join-Path $JavaHome 'bin/jlink.exe'
 if (-not (Test-Path -LiteralPath $taskJlink)) { throw 'JavaHome must point to a full JDK with jlink.' }
 # Keep the modules required by JavaFX, WebRTC, TLS and HikariCP/JDBC.
-$taskModules = 'java.se,jdk.jfr,jdk.crypto.ec,jdk.unsupported,jdk.unsupported.desktop,jdk.jsobject,jdk.zipfs'
+$taskModules = 'java.se,jdk.jfr,jdk.crypto.ec,jdk.unsupported,jdk.unsupported.desktop,jdk.jsobject,jdk.xml.dom,jdk.zipfs'
 & $taskJlink --add-modules $taskModules --strip-debug --no-header-files --no-man-pages --compress=zip-6 --output $taskRuntimePath
 if ($LASTEXITCODE -ne 0) { throw 'Client runtime build failed.' }
 & (Join-Path $taskRuntimePath 'bin/java.exe') --list-modules

@@ -459,12 +459,26 @@ public final class VideoCallController implements AutoCloseable {
             throw new SignalException("CAMERA_PERMISSION_REQUIRED");
     }
 
+    private final client.effects.CameraEffects effects = new client.effects.CameraEffects();
+
+    public client.effects.CameraEffects effects() {
+        return effects;
+    }
+
+    public boolean canUseStickers() {
+        RoomSnapshot current = room.get();
+        return controlConnected && inMeeting && current != null && current.participants().stream()
+                .anyMatch(p -> p.participantId().equals(self.get()) && p.canUseStickers());
+    }
+
     private VideoInput cameraInput(
             VideoDevice device,
             java.util.List<dev.onvoid.webrtc.media.video.VideoCaptureCapability> capabilities) {
         try {
             requireCameraAccess();
-            return new CameraVideoInput(Objects.requireNonNull(device), capabilities);
+            return nativeSession.withEffects(
+                    new CameraVideoInput(Objects.requireNonNull(device), capabilities),
+                    effects, this::canUseStickers);
         } catch (Exception failure) {
             throw new CompletionException(failure);
         }

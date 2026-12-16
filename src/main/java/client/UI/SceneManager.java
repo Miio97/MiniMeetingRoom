@@ -947,6 +947,7 @@ public final class SceneManager {
         if (current instanceof MeetingScreen && roomJoined) meeting();
         else if (current instanceof PreJoinScreen && roomJoined) preJoin(roomInfo);
         else if (current instanceof LobbyScreen) lobby();
+        else if (current instanceof ExploreScreen) explore();
         else if (current instanceof SettingsScreen) settingsAccount();
     }
 
@@ -1393,6 +1394,21 @@ public final class SceneManager {
 
     public void history() {
         if (hasSession()) show(new HistoryScreen(this), 1100, 700, true, () -> {});
+    }
+
+    public String effectsAccount() {
+        try {
+            return authClient.cacheServer() + "/" + authenticatedUser.id();
+        } catch (IOException unavailable) {
+            return authenticatedUser.username() + "/" + authenticatedUser.id();
+        }
+    }
+
+    public void explore() {
+        if (hasSession()) {
+            var view = new ExploreScreen(this, null);
+            show(view, 1280, 800, true, view::dispose);
+        }
     }
 
     public void settings() {
