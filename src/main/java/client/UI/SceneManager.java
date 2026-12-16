@@ -195,8 +195,7 @@ public final class SceneManager {
                         response.room().code(),
                         Math.max(1, response.members().size()),
                         "",
-                        pin,
-                        response.room().capacity());
+                        pin);
         meeting();
     }
 
@@ -498,8 +497,7 @@ public final class SceneManager {
                         next.code(),
                         Math.max(1, next.people()),
                         next.createdAt(),
-                        "",
-                        next.capacity());
+                        "");
         locked = next.locked();
     }
 
@@ -789,9 +787,9 @@ public final class SceneManager {
                 case "SCHEDULE_NOT_FOUND" -> "Không tìm thấy lịch hẹn của bạn.";
                 case "SCHEDULE_EMAIL_REQUIRED" -> "Hãy xác thực email tài khoản trước khi đặt lịch.";
                 case "SCHEDULE_TIME_CONFLICT" -> "Bạn đã có lịch hẹn vào giờ bắt đầu này.";
-                case "SCHEDULE_LIMIT_EXCEEDED" -> "Bạn đã đạt giới hạn 200 lịch hẹn chưa kết thúc.";
+                case "SCHEDULE_LIMIT_EXCEEDED" -> "Bạn đã đạt giới hạn lịch hẹn.";
                 case "SCHEDULE_TOO_EARLY" -> "Phòng sẽ mở từ giờ bắt đầu đã đặt.";
-                case "SCHEDULE_EXPIRED" -> "Đã quá 10 phút kể từ giờ bắt đầu. Hãy đặt lịch mới.";
+                case "SCHEDULE_EXPIRED" -> "Đã hết thời hạn mở lịch hẹn. Hãy đặt lịch mới.";
                 case "SCHEDULE_ALREADY_OPENED" -> "Phòng này đã được mở. Hãy xem trong lịch sử phòng.";
                 case "ROOM_FULL" -> "Phòng đã đủ số người tham gia.";
                 case "ROOM_LOCKED" -> "Phòng đang khóa.";
@@ -804,9 +802,12 @@ public final class SceneManager {
                 case "WB_FORBIDDEN" -> "Bạn không có quyền chỉnh sửa bảng trắng.";
                 case "HISTORY_UNAVAILABLE" ->
                         "Máy chủ đang lưu trạng thái phòng. Vui lòng thử lại sau.";
+                case "MAINTENANCE" -> "Hệ thống đang bảo trì. Vui lòng thử lại sau.";
+                case "SERVER_CAPACITY" -> "Đã đạt giới hạn số phòng đang mở.";
+                case "SFU_UNAVAILABLE" -> "Hiện không có SFU nhận phòng mới. Bạn có thể tạo phòng Cá nhân.";
+                case "SFU_DRAINING" -> "Máy chủ của phòng đang tạm ngừng nhận thêm người.";
+                case "BACKEND_DRAINING" -> "Máy chủ đang tạm ngừng mở phòng và nhận người mới.";
                 case "ROOM_CLEANING" -> "Đang dọn dữ liệu phòng. Có thể mở lại ngay khi hoàn tất.";
-                case "ROOM_CAPACITY_POLICY" ->
-                        "Sức chứa của phòng cũ vượt giới hạn hiện tại của máy chủ.";
                 case "ROOM_CLEANUP_OWNER_REQUIRED" ->
                         "Phòng legacy cũ chưa xác định server quản lý. Cần xác nhận quyền quản lý"
                                 + " trước khi dọn và mở lại.";
@@ -824,7 +825,7 @@ public final class SceneManager {
                 case "SESSION_INVALID" -> "Phiên đăng nhập không còn hợp lệ. Hãy đăng nhập lại.";
                 case "ALREADY_JOINED", "ALREADY_IN_ROOM" ->
                         "Tài khoản đã tham gia phòng trên kết nối khác.";
-                case "INVALID_ROOM" -> "Tên phòng hoặc số người tối đa không hợp lệ.";
+                case "INVALID_ROOM" -> "Tên hoặc loại phòng không hợp lệ.";
                 default -> "Kết nối phòng chưa hoàn tất. Kiểm tra máy chủ và thử lại.";
             };
         if (error instanceof SocketTimeoutException)
@@ -961,6 +962,9 @@ public final class SceneManager {
     }
 
     private void clearSession() {
+        appProfile.set(new com.google.gson.JsonObject());
+        client.UI.admin.ApplicationProfile.clear();
+        stage.setTitle("Mini Meeting Room");
         logoutPending.set(false);
         lobbyCache = null;
         pictures = null;
@@ -1151,6 +1155,53 @@ public final class SceneManager {
         return true;
     }
 
+    private final javafx.beans.property.ReadOnlyObjectWrapper<com.google.gson.JsonObject> appProfile =
+            new javafx.beans.property.ReadOnlyObjectWrapper<>(new com.google.gson.JsonObject());
+
+    public javafx.beans.property.ReadOnlyObjectProperty<com.google.gson.JsonObject> appProfile() {
+        return appProfile.getReadOnlyProperty();
+    }
+
+    public void afterAuthentication() {
+        if (legacyMeetingUi && !"admin".equals(System.getProperty("mmr.desktop"))) { lobby(); return; }
+        var session = sfuSession();
+        session.onApplicationChange(update -> {
+            if (session != sfuSession || closing || !hasSession()) return;
+            appProfile.set(update);
+            client.UI.admin.ApplicationProfile.apply(update, stage, session.snapshot() != null);
+            if (stage.getScene().getRoot() instanceof client.UI.admin.AdminScreen admin) admin.settingsChanged(update);
+        });
+        stage.getScene().getRoot().setDisable(true);
+        fetchProfile(session);
+    }
+
+    private void fetchProfile(client.meeting.MeetingSession session) {
+        session.applicationRequest("APP_PROFILE", new com.google.gson.JsonObject())
+                .orTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+                .whenComplete((p, failure) -> javafx.application.Platform.runLater(() -> {
+                    if (closing || session != sfuSession || !hasSession()) return;
+                    stage.getScene().getRoot().setDisable(false);
+                    boolean adminOnly = "admin".equals(System.getProperty("mmr.desktop"));
+                    boolean isAdmin = failure == null && p.has("admin") && p.get("admin").getAsBoolean();
+                    if (adminOnly && !isAdmin) {
+                        logout();
+                        new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.WARNING,
+                                failure == null ? "Tài khoản này không có quyền quản trị." : "Không thể xác minh quyền quản trị.").show();
+                        return;
+                    }
+                    if (failure != null) {
+                        lobby();
+                        return;
+                    }
+                    appProfile.set(p);
+                    client.UI.admin.ApplicationProfile.apply(p, stage, session.snapshot() != null);
+                    if (isAdmin && !"client".equals(System.getProperty("mmr.desktop"))) {
+                        var admin = new client.UI.admin.AdminScreen(session, p, user(), this::logout);
+                        show(admin, 1380, 860, true, admin::dispose);
+                    } else lobby();
+                }));
+    }
+
     public void lobby() {
         if (!hasSession()) return;
         if (legacyMeetingUi) {
@@ -1184,14 +1235,6 @@ public final class SceneManager {
         return usingSfuRoom && sfuSession != null && sfuSession.snapshot() != null;
     }
 
-    public int maxRoomCapacity() {
-        if (sfuSession != null) {
-            int cap = sfuSession.maxRoomCapacity();
-            if (cap > 0) return Math.min(50, cap);
-        }
-        return meetingFactory == null ? common.room.RoomValidation.MAX_CAPACITY : 20;
-    }
-
     public boolean usesSignalingRooms() {
         return meetingFactory != null;
     }
@@ -1217,35 +1260,34 @@ public final class SceneManager {
     public void requestCreateRoom(
             String name,
             String pin,
-            int capacity,
             boolean locked,
             Consumer<RoomInfo> success,
             Consumer<Throwable> failure) {
-        requestCreateRoom(name, pin, capacity, locked, "MEETING", success, failure);
+        requestCreateRoom(name, pin, locked, "MEETING", success, failure);
     }
 
-    public void requestCreateRoom(String name, String pin, int capacity, boolean locked,
+    public void requestCreateRoom(String name, String pin, boolean locked,
             String roomType, Consumer<RoomInfo> success, Consumer<Throwable> failure) {
         String token = sessionToken;
         if (meetingFactory == null) {
             legacyRoomRequest(
-                    () -> authClient.createRoom(token, name, pin, capacity), success, failure);
+                    () -> authClient.createRoom(token, name, pin, 0), success, failure);
             return;
         }
         var session = sfuSession();
         deliverMeetingRoom(
-                session.create(new common.meeting.CreateRoomParams(name, pin, capacity, locked, roomType))
+                session.create(new common.meeting.CreateRoomParams(name, pin, 0, locked, roomType))
                         .thenCompose(preview -> session.join(false, false)),
                 success,
                 failure);
     }
 
     public void requestOpenSchedule(
-            String code, Consumer<RoomInfo> success, Consumer<Throwable> failure) {
+            String code, String pin, Consumer<RoomInfo> success, Consumer<Throwable> failure) {
         var session = sfuSession();
         invalidateSchedule();
         deliverMeetingRoom(
-                session.openSchedule(code).thenCompose(preview -> session.join(false, false)),
+                session.openSchedule(code, pin).thenCompose(preview -> session.join(false, false)),
                 success, failure);
     }
 
@@ -1521,14 +1563,13 @@ public final class SceneManager {
     }
 
     /** Existing entry points use the same room authority as the visible forms. */
-    public void createRoom(String name, String pin, int capacity, boolean locked) {
+    public void createRoom(String name, String pin, boolean locked) {
         if (!hasSession()) return;
         Parent original = stage.getScene().getRoot();
         original.setDisable(true);
         requestCreateRoom(
                 name,
                 pin,
-                capacity,
                 locked,
                 room -> {
                     original.setDisable(false);

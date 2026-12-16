@@ -192,15 +192,13 @@ class WorkspaceTest {
                 dialog.show();
                 try {
                     var picker = (client.UI.dialogs.RoomTypePicker) pane.lookup("#room-type");
-                    var capacity = (javafx.scene.control.ComboBox<?>) pane.lookup("#room-capacity");
+                    org.junit.jupiter.api.Assertions.assertNull(pane.lookup("#room-capacity"));
                     assertEquals(5, picker.lookupAll(".swatch").size());
                     for (var type : common.meeting.RoomType.values()) {
                         var button = (javafx.scene.control.ToggleButton) picker.lookup("#room-type-" + type.name());
                         button.fire();
                         assertTrue(button.isSelected());
                         assertEquals(type.name(), picker.code());
-                        assertEquals(type == common.meeting.RoomType.PERSONAL, capacity.isDisabled());
-                        if (capacity.isDisabled()) assertEquals(2, capacity.getValue());
                     }
                     support.FxTestSupport.snapshot(pane, "target/create-room-types.png");
                 } finally { dialog.close(); }

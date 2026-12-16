@@ -29,7 +29,6 @@ class SignalingClient {
   int _generation = 0;
   bool connected = false;
   String? roomId;
-  int maxParticipants = 20;
   bool serverFiles = false, rtcFiles = false;
   void Function()? onDisconnected;
 
@@ -52,7 +51,6 @@ class SignalingClient {
             if (_welcome == null && message['type'] == 'SERVER_WELCOME') {
               _welcome = message;
               final body = message['body'] as JsonMap;
-              maxParticipants = body['maxParticipants'] as int? ?? 20;
               rtcFiles = body['rtcFiles'] == true;
               serverFiles = body['serverFiles'] == true;
               _welcomed?.complete();

@@ -1,0 +1,40 @@
+name: mmr-backend
+services:
+  mysql:
+    image: mysql:8.4
+    command: ["--lower-case-table-names=1"]
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: Mini_Meeting_Room
+      MYSQL_USER: mmr
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?set MYSQL_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD}
+    ports: ["127.0.0.1:3306:3306"]
+    volumes: ["database:/var/lib/mysql"]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+  backend:
+    image: mmr/backend:${VERSION:?set VERSION}
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    network_mode: host
+    environment:
+      MMR_DB_PASSWORD: ${MYSQL_PASSWORD}
+      MMR_AUTH_KEYSTORE_PASSWORD: ${KEYSTORE_PASSWORD:?set KEYSTORE_PASSWORD}
+      MMR_MEDIA_SFU_01_SECRET: ${SFU_01_KEY:?set SFU_01_KEY}
+      MMR_MEDIA_SFU_02_SECRET: ${SFU_02_KEY:?set SFU_02_KEY}
+      MMR_TURN_SECRET: ${TURN_SECRET:?set TURN_SECRET}
+      MMR_MONITOR_INTERFACE: ${INTERFACE:?set INTERFACE}
+    volumes:
+      - ./config:/app/config:ro
+      - storage:/app/storage
+      - state:/app/state
+volumes:
+  database: {}
+  storage: {}
+  state: {}

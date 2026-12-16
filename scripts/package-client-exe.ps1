@@ -1,5 +1,6 @@
 param(
     [string]$JavaHome = 'C:/Program Files/Java/jdk-22',
+    [ValidatePattern('^[0-9]{1,6}([.][0-9]{1,6}){2}$')][string]$AppVersion = '1.0.0',
     [switch]$Offline
 )
 . (Join-Path $PSScriptRoot 'common.ps1')
@@ -29,13 +30,14 @@ Copy-Item -LiteralPath (Join-Path $taskPortable 'javafx') -Destination (Join-Pat
 # shortcut or another application starts the EXE with a different working directory.
 $taskArguments = @(
     '--type', 'app-image', '--name', 'MiniMeetingRoom',
-    '--app-version', '1.0.0', '--vendor', 'MiniMeetingRoom',
+    '--app-version', $AppVersion, '--vendor', 'MiniMeetingRoom',
     '--description', 'Mini Meeting Room Windows client',
     '--input', $taskInput, '--dest', $taskDestination,
     '--main-jar', 'MiniMeetingRoom.jar', '--main-class', 'client.Main',
     '--runtime-image', (Join-Path $taskPortable 'runtime'),
     '--java-options', '--module-path=$APPDIR/javafx',
     '--java-options', '--add-modules=javafx.controls,javafx.web',
+    '--java-options', "-Dmmr.app.version=$AppVersion",
     '--java-options', '-Duser.dir=$APPDIR/..'
 )
 & $taskJpackage @taskArguments

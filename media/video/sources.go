@@ -108,22 +108,3 @@ func (e *engine) detachPublisherLocked(source *mediaPeer) []*mediaPeer {
 	}
 	return removed
 }
-
-// Paused transports can be reclaimed to admit new work. Active meetings are
-// never evicted, and the same global budget still applies to retained peers.
-func (e *engine) reclaimPausedLocked(limit int) []*mediaPeer {
-	var removed []*mediaPeer
-	for len(e.peers)+len(e.pending) >= limit {
-		var oldest *mediaPeer
-		for _, peer := range e.peers {
-			if peer.publisher && peer.paused.Load() && (oldest == nil || peer.pausedAt.Before(oldest.pausedAt)) {
-				oldest = peer
-			}
-		}
-		if oldest == nil {
-			break
-		}
-		removed = append(removed, e.detachPublisherLocked(oldest)...)
-	}
-	return removed
-}

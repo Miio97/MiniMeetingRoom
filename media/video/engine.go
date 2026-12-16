@@ -54,7 +54,6 @@ func (r controlRequest) viewportLimit() int {
 }
 
 type controlRequest struct {
-	Direct      bool     `json:"direct,omitempty"`
 	Grid        bool     `json:"grid,omitempty"`
 	Operation   string   `json:"operation"`
 	Kind        string   `json:"kind,omitempty"`
@@ -82,7 +81,6 @@ type mediaPeer struct {
 	layer                   string                         // requested RID; guarded by engine.mu
 	forwardLayer            string                         // guarded by engine.mu
 	layers                  map[string]*webrtc.TrackRemote // guarded by engine.mu
-	direct                  bool
 	publisher               bool
 	active                  atomic.Bool
 	ssrc                    atomic.Uint32
@@ -116,8 +114,6 @@ type engine struct {
 	pending        map[string]bool
 	stopVersions   map[string]uint64
 	slots          chan struct{}
-	maxPeers       int
-	maxLeases      int
 	stopped        atomic.Bool
 	ingress        atomic.Uint64
 	forwarded      atomic.Uint64
@@ -176,43 +172,8 @@ func newEngine(secret string) (*engine, error) {
 		_ = settings.SetEphemeralUDPPortRange(uint16(portMin), uint16(portMax))
 	}
 
-	maxParticipants := 20
-	if val, err := strconv.Atoi(os.Getenv("MINIMEETING_MAX_PEERS")); err == nil && val > 0 {
-		maxParticipants = val
-	} else if val, err := strconv.Atoi(os.Getenv("MMR_MAX_PEERS")); err == nil && val > 0 {
-		maxParticipants = val
-	} else if val, err := strconv.Atoi(os.Getenv("MMR_MAX_PARTICIPANTS")); err == nil && val > 0 {
-		maxParticipants = val
-	}
-
-	if maxParticipants > 50 {
-		return nil, errors.New("MAX_PARTICIPANTS_LIMIT")
-	}
-	maxPeers := 512
-	if maxParticipants <= 100 {
-		computed := maxParticipants*maxParticipants*2 + maxParticipants
-		if computed > maxPeers {
-			maxPeers = computed
-		}
-	} else {
-		maxPeers = maxParticipants
-	}
-	if envPeers, err := strconv.Atoi(os.Getenv("MMR_MEDIA_MAX_PEER_CONNECTIONS")); err == nil && envPeers > 0 {
-		maxPeers = envPeers
-	}
-
-	maxLeases := 128
-	if maxParticipants*4 > maxLeases {
-		maxLeases = maxParticipants * 4
-	}
-	if envLeases, err := strconv.Atoi(os.Getenv("MMR_MEDIA_MAX_LEASES")); err == nil && envLeases > 0 {
-		maxLeases = envLeases
-	}
-
+	// Bound simultaneous negotiations independently of active rooms and media leases.
 	slotsCount := 64
-	if maxParticipants*2 > slotsCount {
-		slotsCount = maxParticipants * 2
-	}
 	if envSlots, err := strconv.Atoi(os.Getenv("MMR_MEDIA_SLOTS")); err == nil && envSlots > 0 {
 		slotsCount = envSlots
 	}
@@ -232,8 +193,6 @@ func newEngine(secret string) (*engine, error) {
 		pending:        map[string]bool{},
 		stopVersions:   map[string]uint64{},
 		slots:          make(chan struct{}, slotsCount),
-		maxPeers:       maxPeers,
-		maxLeases:      maxLeases,
 		sourceRevision: 1,
 		sourceChanged:  make(chan struct{}),
 	}, nil
@@ -261,11 +220,9 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		e.watchSources(w, r)
 		return
 	}
-	if r.Method == "POST" && r.URL.Path == "/shutdown" {
+	if r.Method == "POST" && r.URL.Path == "/shutdown" && e.shutdown != nil {
 		reply(w, 200, map[string]any{"ok": true})
-		if e.shutdown != nil {
-			go e.shutdown()
-		}
+		go e.shutdown()
 		return
 	}
 	if r.Method != "POST" || r.URL.Path != "/v1/control" {
@@ -367,11 +324,6 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			reply(w, 409, map[string]any{"code": "STALE_MEDIA"})
 			return
 		}
-		if !exists && len(e.leases) >= e.maxLeases {
-			e.mu.Unlock()
-			reply(w, 429, map[string]any{"code": "MEDIA_BUSY"})
-			return
-		}
 		version := lease.version
 		if !exists {
 			version = e.leaseSequence.Add(1)
@@ -446,12 +398,6 @@ func (e *engine) publisherLocked(owner string, kinds ...string) *mediaPeer {
 }
 
 func (e *engine) negotiate(w http.ResponseWriter, request controlRequest) {
-	var reclaimed []*mediaPeer
-	defer func() {
-		for _, peer := range reclaimed {
-			peer.close()
-		}
-	}()
 	lookup := request.Operation == "subscribe" && strings.HasPrefix(request.Publication, "d_")
 	if !opaque.MatchString(request.Transport) || len(request.SDP) > 110000 || (!lookup && !strings.HasPrefix(request.SDP, "v=0")) {
 		reply(w, 400, map[string]any{"code": "INVALID_OFFER"})
@@ -469,13 +415,12 @@ func (e *engine) negotiate(w http.ResponseWriter, request controlRequest) {
 		valid := existing.owner == request.Participant && existing.generation == request.Generation && existing.room == request.Room && existing.source == request.Source && existing.publisher == publisher && existing.kind == request.Kind && existing.fingerprint == fingerprint
 		valid = valid && (request.Kind != "SCREEN_AUDIO" || !publisher || (existing.screen != nil && existing.screen.id == request.Publication))
 		answer := existing.answer
-		direct := existing.direct
 		e.mu.Unlock()
 		if !valid {
 			reply(w, 409, map[string]any{"code": "REQUEST_CONFLICT"})
 			return
 		}
-		reply(w, 200, map[string]any{"sdp": answer, "transport": request.Transport, "direct": direct})
+		reply(w, 200, map[string]any{"sdp": answer, "transport": request.Transport})
 		return
 	}
 	source := e.publisherLocked(request.Source, request.Kind)
@@ -488,24 +433,10 @@ func (e *engine) negotiate(w http.ResponseWriter, request controlRequest) {
 			return
 		}
 	}
-	limit := e.maxPeers
-	// Keep a global reserve for voice; existing transports are never evicted to admit new ones.
-	if request.Kind != "AUDIO" && limit > 8 {
-		reserve := limit / 8
-		if reserve > 128 {
-			reserve = 128
-		}
-		limit -= reserve
-	}
-	reclaimed = e.reclaimPausedLocked(limit)
-	if len(e.peers)+len(e.pending) >= limit || e.pending[request.Transport] {
+	if e.pending[request.Transport] {
 		e.mu.Unlock()
 		reply(w, 429, map[string]any{"code": "MEDIA_BUSY"})
 		return
-	}
-	// An SFU retry replaces the old direct offer for the same authenticated publisher.
-	if current := e.publisherLocked(request.Participant, request.Kind); publisher && current != nil && current.direct && !request.Direct {
-		reclaimed = append(reclaimed, e.detachPublisherLocked(current)...)
 	}
 	if publisher && request.Kind != "SCREEN" && e.publisherLocked(request.Participant, request.Kind) != nil {
 		e.mu.Unlock()
@@ -520,28 +451,6 @@ func (e *engine) negotiate(w http.ResponseWriter, request controlRequest) {
 	if !publisher && (source == nil || source.id != request.Publication || source.room != request.Room || source.owner == request.Participant || !source.active.Load() || source.paused.Load() || !e.liveLocked(source.owner, source.room, source.generation)) {
 		e.mu.Unlock()
 		reply(w, 403, map[string]any{"code": "SOURCE_UNAVAILABLE"})
-		return
-	}
-	// Direct offers use the normal source/lease lifecycle, without a Pion connection or RTP queue.
-	if publisher && request.Direct {
-		if current := e.publisherLocked(request.Participant, request.Kind); current != nil {
-			reclaimed = append(reclaimed, e.detachPublisherLocked(current)...)
-		}
-		ctx, cancel := context.WithCancel(context.Background())
-		peer := &mediaPeer{id: request.Transport, room: request.Room, owner: request.Participant,
-			generation: request.Generation, kind: request.Kind, publisher: true, direct: true,
-			screen: screen, answer: request.SDP, fingerprint: fingerprint, ctx: ctx, cancel: cancel}
-		peer.active.Store(true)
-		e.peers[peer.id] = peer
-		e.sourcesChangedLocked()
-		e.mu.Unlock()
-		reply(w, 200, map[string]any{"transport": peer.id, "direct": true})
-		return
-	}
-	if !publisher && source.direct {
-		offer := source.answer
-		e.mu.Unlock()
-		reply(w, 200, map[string]any{"transport": request.Transport, "sdp": offer, "direct": true})
 		return
 	}
 	if !publisher {
@@ -566,10 +475,6 @@ func (e *engine) negotiate(w http.ResponseWriter, request controlRequest) {
 	stopVersion := e.stopVersions[request.Participant+":"+request.Kind]
 	e.pending[request.Transport] = true
 	e.mu.Unlock()
-	for _, retired := range reclaimed {
-		retired.close()
-	}
-	reclaimed = nil
 	defer func() { e.mu.Lock(); delete(e.pending, request.Transport); e.mu.Unlock() }()
 	pc, err := e.api.NewPeerConnection(webrtc.Configuration{BundlePolicy: webrtc.BundlePolicyMaxBundle, ICEServers: e.iceServers})
 	if err != nil {

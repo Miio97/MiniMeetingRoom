@@ -101,7 +101,7 @@ class LiveWorkspaceServerTest {
                 return null;
             });
             var created=new CompletableFuture<RoomInfo>();
-            fx(() -> {managers[0].requestCreateRoom("Live whiteboard check "+System.currentTimeMillis(),"",4,false,created::complete,created::completeExceptionally);return null;});
+            fx(() -> {managers[0].requestCreateRoom("Live whiteboard check "+System.currentTimeMillis(),"",false,created::complete,created::completeExceptionally);return null;});
             var room=created.get(35,TimeUnit.SECONDS);
             var joined=new CompletableFuture<RoomInfo>();
             fx(() -> {managers[1].requestJoinRoom(room.code(),"",joined::complete,joined::completeExceptionally);return null;});

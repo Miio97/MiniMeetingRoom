@@ -133,7 +133,7 @@ public final class AuthScreen extends StackPane {
         submitButton.setText("Đã đăng nhập");
         panda.smile();
         welcome.setOnFinished(e -> {
-            if (!disposed && getScene() != null) manager.lobby();
+            if (!disposed && getScene() != null) manager.afterAuthentication();
         });
         welcome.playFromStart();
     }

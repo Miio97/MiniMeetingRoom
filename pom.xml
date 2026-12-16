@@ -136,6 +136,54 @@
     </build>
     <profiles>
         <profile>
+            <id>backend</id>
+            <properties>
+                <maven.test.skip>true</maven.test.skip>
+                <exec.skip>true</exec.skip>
+            </properties>
+            <build>
+                <directory>${project.basedir}/target/backend</directory>
+                <finalName>backend</finalName>
+                <plugins>
+                    <plugin>
+                        <artifactId>maven-compiler-plugin</artifactId>
+                        <configuration>
+                            <includes>
+                                <include>server/**/*.java</include>
+                                <include>common/**/*.java</include>
+                            </includes>
+                        </configuration>
+                    </plugin>
+                    <plugin>
+                        <artifactId>maven-jar-plugin</artifactId>
+                        <version>3.4.2</version>
+                        <configuration>
+                            <includes>
+                                <include>server/**</include>
+                                <include>common/**</include>
+                                <include>effects/studio.json</include>
+                            </includes>
+                            <excludes><exclude>server/launcher/Sfu*.class</exclude><exclude>server/launcher/StunTurnMain.class</exclude></excludes>
+                        </configuration>
+                    </plugin>
+                    <plugin>
+                        <artifactId>maven-dependency-plugin</artifactId>
+                        <version>3.6.1</version>
+                        <executions><execution>
+                            <id>backend-runtime</id>
+                            <phase>package</phase>
+                            <goals><goal>copy-dependencies</goal></goals>
+                            <configuration>
+                                <includeScope>runtime</includeScope>
+                                <excludeGroupIds>org.openjfx,dev.onvoid.webrtc,org.xerial,net.java.dev.jna</excludeGroupIds>
+                                <outputDirectory>${project.build.directory}/lib</outputDirectory>
+                            </configuration>
+                        </execution></executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <profile>
             <id>windows-effects</id>
             <activation><os><family>Windows</family></os></activation>
             <build><plugins><plugin>

@@ -56,7 +56,7 @@ final class PeerFileSignals {
         String fingerprint = rtc ? "" : sha256(body, "fingerprint");
         long port = rtc ? 1 : number(body, "port");
         long size = number(body, "sizeBytes");
-        if (port < 1 || port > 65535 || size < 0 || size > MAX_FILE_BYTES) throw invalid();
+        if (port < 1 || port > 65535 || size < 0 || size > Math.min(MAX_FILE_BYTES, server.admin.AdminPolicy.value(common.admin.Limit.FILE_MB) * 1048576L)) throw invalid();
         byte[] secret;
         try {
             secret = rtc ? new byte[0] : Base64.getUrlDecoder().decode(text(body, "secret", 44));
@@ -79,7 +79,7 @@ final class PeerFileSignals {
                 throw new SignalException("REQUEST_ID_REUSED");
             return new Publication(file, false);
         }
-        if (files.size() >= MAX_ROOM_FILES || ownerFiles >= MAX_USER_FILES)
+        if (files.size() >= server.admin.AdminPolicy.value(common.admin.Limit.FILES, MAX_ROOM_FILES) || ownerFiles >= MAX_USER_FILES)
             throw new SignalException("P2P_FILE_LIMIT");
         var file = new FileMetadata(++sequence, storedRoomId, sender.userId(), sender.displayName(),
                 name, mimeType, size, checksum, now.toString());

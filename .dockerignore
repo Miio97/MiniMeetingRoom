@@ -1,0 +1,9 @@
+**
+!target/backend/backend.jar
+!target/backend/lib/*.jar
+!target/backend/classes/server/admin/HostMonitor*.class
+!web_client/build/web/**
+!media/video/*.go
+!media/video/go.mod
+!media/video/go.sum
+media/video/*_test.go

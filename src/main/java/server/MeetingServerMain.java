@@ -26,12 +26,9 @@ public final class MeetingServerMain {
         try {
             MeetingSecrets secrets = MeetingSecrets.load();
             AtomicReference<SignalingServer> signalingReference = new AtomicReference<>();
-            AtomicReference<server.media.VideoCoordinator> videoReference = new AtomicReference<>();
+            AtomicReference<server.media.MediaCluster> videoReference = new AtomicReference<>();
             AtomicReference<MeetingHandler> handlerReference = new AtomicReference<>();
             Gson json = new Gson();
-            int maxParticipants = ServerConfig.getInt("meeting.maxParticipants", 20);
-            if (maxParticipants < 2 || maxParticipants > 50)
-                throw new IllegalArgumentException("MEETING_CAPACITY_LIMIT");
             RoomRepository roomRepository = new RoomRepository();
             try (RoomService rooms =
                     new RoomService(
@@ -39,7 +36,6 @@ public final class MeetingServerMain {
                             Clock.systemUTC(),
                             secrets.instanceId(),
                             secrets.receiptKey(),
-                            maxParticipants,
                             event -> {
                                 SignalingServer server = signalingReference.get();
                                 var video = videoReference.get();
@@ -86,8 +82,7 @@ public final class MeetingServerMain {
                 } finally {
                     java.util.Arrays.fill(password, '\0');
                 }
-                try (var media = server.media.VideoServiceProcess.start();
-                        var video = new server.media.VideoCoordinator(rooms, media.client());
+                try (var video = new server.media.MediaCluster(rooms);
                         var meetingHandler = new MeetingHandler(rooms, video);
                         SignalingServer signaling =
                                 new SignalingServer(
@@ -100,17 +95,15 @@ public final class MeetingServerMain {
                                         rooms.serverEpoch(),
                                         new SignalingServer.Options(
                                                 ServerConfig.getInt(
-                                                        "signaling.maxConnections", 256),
-                                                ServerConfig.getInt(
                                                         "signaling.maxBytes",
                                                         common.signaling.SignalWire
                                                                 .DEFAULT_MAX_BYTES),
                                                 ServerConfig.getInt(
-                                                        "signaling.requestsPerSecond", 50),
-                                                maxParticipants))) {
+                                                        "signaling.requestsPerSecond", 50)))) {
                     signalingReference.set(signaling);
                     videoReference.set(video);
                     handlerReference.set(meetingHandler);
+                    meetingHandler.startAdmin(signaling, ServerConfig.get("monitor.alert.email", ""));
                     AuthService auth =
                             new AuthService(
                                     hash -> {
@@ -167,7 +160,6 @@ public final class MeetingServerMain {
                                                     } finally {
                                                         rooms.close();
                                                         video.close();
-                                                        media.close();
                                                         server.database.DatabaseConnection.close();
                                                     }
                                                 }

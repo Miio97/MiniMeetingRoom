@@ -26,6 +26,139 @@ public class WebRoomInteropTest {
     @TempDir Path directory;
     private static final Gson JSON = new Gson();
 
+    @Test void sfuPagesRequireCurrentAdminRightsAndDesktopTransport() throws Exception {
+        String url = "jdbc:h2:mem:sfu_" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_UPPER=false;DB_CLOSE_DELAY=-1";
+        ConnectionProvider connections = () -> DriverManager.getConnection(url);
+        schema(connections);
+        try (var db = connections.getConnection(); var sql = db.createStatement()) {
+            server.admin.AdminEffectsTest.schema(db);
+            sql.execute("CREATE TABLE Quan_Tri_Vien(Ma_Nguoi_Dung BIGINT PRIMARY KEY)");
+            sql.execute("INSERT INTO Quan_Tri_Vien VALUES (1), (2)");
+            sql.execute("CREATE TABLE MMR_Admin_Settings(Id INT PRIMARY KEY,Revision BIGINT,Data_Json TEXT)");
+            sql.execute("INSERT INTO MMR_Admin_Settings VALUES (1,0,'{}')");
+            sql.execute("CREATE TABLE MMR_Admin_Log(Actor BIGINT,Action_Name VARCHAR(64),Detail VARCHAR(700))");
+            sql.execute("CREATE TABLE MMR_Server_Control(Node_ID VARCHAR(64) PRIMARY KEY,Paused BOOLEAN,Revision BIGINT)");
+            sql.execute("INSERT INTO MMR_Server_Control VALUES ('backend',false,0)");
+            sql.execute("""
+                    CREATE TABLE MMR_Feedback(Id BIGINT AUTO_INCREMENT PRIMARY KEY,Owner_Id BIGINT,Kind VARCHAR(20),
+                        Detail VARCHAR(1500),Image_Data TEXT,State VARCHAR(16) DEFAULT 'OPEN',Reply VARCHAR(600),
+                        Created_At TIMESTAMP DEFAULT CURRENT_TIMESTAMP)
+                    """);
+            sql.execute("""
+                    CREATE TABLE May_Chu_SFU(Ma_SFU VARCHAR(64) PRIMARY KEY, Ten_SFU VARCHAR(100),
+                        Dia_Chi_Noi_Bo VARCHAR(253), Cong_Dieu_Khien INT, Dia_Chi_Public VARCHAR(253),
+                        Trang_Thai VARCHAR(20), Bang_Thong_Toi_Da_Mbps INT, Lan_Kiem_Tra_Cuoi TIMESTAMP)
+                    """);
+            sql.execute("INSERT INTO May_Chu_SFU(Ma_SFU,Ten_SFU) VALUES ('a','A'), ('b','B')");
+            sql.execute("""
+                    CREATE TABLE Phan_Bo_Phong_SFU(Ma_Phan_Bo BIGINT PRIMARY KEY, Ma_Phong BIGINT,
+                        Ma_SFU VARCHAR(64), Thoi_Gian_Bat_Dau TIMESTAMP, Thoi_Gian_Ket_Thuc TIMESTAMP)
+                    """);
+            sql.execute("INSERT INTO Phong_Hop(Ma_Phong,Ten_Phong) VALUES (1,'Room')");
+            sql.execute("""
+                    INSERT INTO Phan_Bo_Phong_SFU SELECT X, 1, 'a', CURRENT_TIMESTAMP,
+                        CASE WHEN X < 52 THEN CURRENT_TIMESTAMP END FROM SYSTEM_RANGE(1,52)
+                    """);
+        }
+        support.FxTestSupport.start();
+        var tls = WebTestSupport.serverTls(directory);
+        var clientTls = WebTestSupport.clientTls();
+        try (var rooms = new RoomService(new RoomRepository(connections), Clock.systemUTC(), "sfu-test",
+                    new byte[32], event -> {});
+             var handler = new MeetingHandler(rooms);
+             var signaling = new SignalingServer(tls, new InetSocketAddress("127.0.0.1", 0),
+                     new SessionValidator(connections, Clock.systemUTC()), handler, rooms.serverEpoch(), SignalingServer.Options.defaults());
+             var wss = new WebSignalServer(tls, new InetSocketAddress("127.0.0.1", 0), signaling,
+                     new WebOrigins("https://meeting.test"), SignalWire.DEFAULT_MAX_BYTES);
+             var http = HttpClient.newBuilder().sslContext(clientTls).build()) {
+            rooms.start();
+            handler.startAdmin(signaling);
+            signaling.start();
+            wss.startAndAwait();
+            try (var web = new Browser(http, wss.getPort(), token(1));
+                 var desktop = new client.meeting.MeetingSession(token(2), java.time.Instant.now().plusSeconds(120),
+                         listener -> new SignalingClient(new SignalingClient.Settings("localhost", signaling.port(),
+                                 directory.resolve("unused.cer"), SignalWire.DEFAULT_MAX_BYTES), clientTls, listener))) {
+                assertEquals("ADMIN_REQUIRED", assertThrows(SignalException.class,
+                        () -> web.request("ADMIN_SFU_LIST", null, obj())).code());
+                assertEquals("ADMIN_REQUIRED", assertThrows(SignalException.class,
+                        () -> web.request("ADMIN_PURGE", null, obj())).code());
+                assertFalse(web.request("APP_PROFILE", null, obj()).has("admin"));
+                var pause = obj("id", "backend", "paused", true, "revision", 0);
+                assertEquals("ADMIN_REQUIRED", assertThrows(SignalException.class,
+                        () -> web.request("ADMIN_ADMISSION", null, pause)).code());
+                var paused = desktop.applicationRequest("ADMIN_ADMISSION", pause).get(8, TimeUnit.SECONDS);
+                assertTrue(paused.getAsJsonObject("hosts").getAsJsonObject("backend").get("manual").getAsBoolean());
+                assertEquals("BACKEND_DRAINING", assertThrows(RoomException.class,
+                        () -> rooms.fleet().requireJoin("room")).code());
+                assertThrows(java.util.concurrent.ExecutionException.class,
+                        () -> desktop.applicationRequest("ADMIN_ADMISSION", pause).get(8, TimeUnit.SECONDS));
+                var resumed = desktop.applicationRequest("ADMIN_ADMISSION", obj("id", "backend", "paused", false, "revision", 1))
+                        .get(8, TimeUnit.SECONDS).getAsJsonObject("hosts").getAsJsonObject("backend");
+                assertFalse(resumed.get("manual").getAsBoolean());
+                assertEquals(2, resumed.get("revision").getAsInt());
+                assertTrue(desktop.applicationRequest("APP_PROFILE", obj()).get(8, TimeUnit.SECONDS).get("admin").getAsBoolean());
+                var filterPage = obj("kind", "FILTER", "offset", 0);
+                assertEquals("ADMIN_REQUIRED", assertThrows(SignalException.class,
+                        () -> web.request("ADMIN_EFFECT_LIST", null, filterPage)).code());
+                var empty = desktop.applicationRequest("ADMIN_EFFECT_LIST", filterPage).get(8, TimeUnit.SECONDS);
+                assertTrue(empty.getAsJsonArray("items").isEmpty());
+                desktop.applicationRequest("ADMIN_EFFECT_CHANGE", obj("op", "SAVE", "kind", "FILTER",
+                        "name", "Nắng", "visible", true, "revision", empty.get("revision"),
+                        "options", obj("warmth", 52))).get(8, TimeUnit.SECONDS);
+                var filters = desktop.applicationRequest("ADMIN_EFFECT_LIST", filterPage).get(8, TimeUnit.SECONDS);
+                assertEquals("Nắng", filters.getAsJsonArray("items").get(0).getAsJsonObject().get("name").getAsString());
+                int size = empty.get("chunkBytes").getAsInt();
+                var chunk = obj("offset", 0, "data", Base64.getEncoder().encodeToString(new byte[size]));
+                assertEquals("ADMIN_REQUIRED", assertThrows(SignalException.class,
+                        () -> web.request("ADMIN_EFFECT_CHUNK", null, obj("offset", 0, "data", "YQ=="))).code());
+                var ack = desktop.applicationRequest("ADMIN_EFFECT_CHUNK", chunk).get(8, TimeUnit.SECONDS);
+                assertEquals(36, ack.get("upload").getAsString().length());
+                web.request("FEEDBACK_NEW", null, obj("kind", "HELP", "detail", "Question"));
+                var response = obj("id", 1, "state", "DONE", "reply", "Answer");
+                desktop.applicationRequest("ADMIN_REPLY", response).get(8, TimeUnit.SECONDS);
+                desktop.applicationRequest("ADMIN_REPLY", response).get(8, TimeUnit.SECONDS);
+                assertEquals("Answer", web.request("MY_FEEDBACK", null, obj()).getAsJsonArray("items")
+                        .get(0).getAsJsonObject().get("reply").getAsString());
+                try (var db = connections.getConnection(); var sql = db.createStatement();
+                        var notices = sql.executeQuery("SELECT COUNT(*) FROM MMR_Thong_Bao WHERE Owner_Id=1 AND Kind='SUPPORT'")) {
+                    assertTrue(notices.next());
+                    assertEquals(1, notices.getInt(1));
+                }
+                var nodes = desktop.adminSfuList(null).get(8, TimeUnit.SECONDS).getAsJsonArray("items");
+                assertEquals(2, nodes.size());
+                assertEquals(1, nodes.get(0).getAsJsonObject().get("activeRooms").getAsInt());
+                assertEquals(0, nodes.get(1).getAsJsonObject().get("activeRooms").getAsInt());
+                assertEquals(1, desktop.adminSfuList("a").get(8, TimeUnit.SECONDS).getAsJsonArray("items").size());
+                var active = desktop.adminSfuAllocations(null, true, null).get(8, TimeUnit.SECONDS);
+                assertEquals(1, active.getAsJsonArray("items").size());
+                assertFalse(active.get("hasMore").getAsBoolean());
+                var first = desktop.adminSfuAllocations("a", false, null).get(8, TimeUnit.SECONDS);
+                assertTrue(first.get("hasMore").getAsBoolean());
+                assertEquals(50, first.getAsJsonArray("items").size());
+                long cursor = first.getAsJsonArray("items").get(49).getAsJsonObject().get("allocationId").getAsLong();
+                assertEquals(3, cursor);
+                var last = desktop.adminSfuAllocations("a", false, cursor).get(8, TimeUnit.SECONDS);
+                assertFalse(last.get("hasMore").getAsBoolean());
+                assertEquals(2, last.getAsJsonArray("items").size());
+                assertEquals(2, last.getAsJsonArray("items").get(0).getAsJsonObject().get("allocationId").getAsLong());
+                assertTrue(desktop.adminSfuAllocations("b", true, null).get(8, TimeUnit.SECONDS).getAsJsonArray("items").isEmpty());
+                try (var db = connections.getConnection(); var sql = db.createStatement()) {
+                    sql.execute("DELETE FROM Quan_Tri_Vien WHERE Ma_Nguoi_Dung = 2");
+                }
+                var revoked = assertThrows(ExecutionException.class,
+                        () -> desktop.applicationRequest("ADMIN_LIVE", obj()).get(8, TimeUnit.SECONDS));
+                assertEquals("ADMIN_REQUIRED", assertInstanceOf(SignalException.class, revoked.getCause()).code());
+                var revokedEffects = assertThrows(ExecutionException.class,
+                        () -> desktop.applicationRequest("ADMIN_EFFECT_LIST", filterPage).get(8, TimeUnit.SECONDS));
+                assertEquals("ADMIN_REQUIRED", assertInstanceOf(SignalException.class, revokedEffects.getCause()).code());
+                var denied = assertThrows(ExecutionException.class,
+                        () -> desktop.adminSfuAllocations(null, false, null).get(8, TimeUnit.SECONDS));
+                assertEquals("ADMIN_REQUIRED", assertInstanceOf(SignalException.class, denied.getCause()).code());
+            }
+        }
+    }
+
     @Test void mixedClientsJoinChatApproveRecoverAndTransferHost() throws Exception {
         String url = "jdbc:h2:mem:webrooms_" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_UPPER=false;DB_CLOSE_DELAY=-1";
         ConnectionProvider connections = () -> DriverManager.getConnection(url);
@@ -35,7 +168,7 @@ public class WebRoomInteropTest {
         var tls = WebTestSupport.serverTls(directory);
         var clientTls = WebTestSupport.clientTls();
         try (var rooms = new RoomService(new RoomRepository(connections), Clock.systemUTC(), "web-test",
-                    new byte[32], 20, event -> {
+                    new byte[32], event -> {
                         var server = current.get();
                         if (server != null) server.event(event.recipientConnectionId(), event.type(), event.roomId(),
                                 event.revision(), JSON.toJsonTree(event.body()).getAsJsonObject());

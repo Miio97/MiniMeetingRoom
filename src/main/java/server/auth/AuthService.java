@@ -245,11 +245,30 @@ public final class AuthService {
                 Instant expiry = now.plus(sessionLifetime);
                 String clientInfo = normalizeClientInfo(request.clientInfo());
                 boolean deviceColumn = clientInfo != null && hasClientInfoColumn(connection);
+                int sessionLimit = server.admin.AdminPolicy.value(common.admin.Limit.SESSIONS);
+                if (sessionLimit > 0) {
+                    try (var lock = connection.prepareStatement("SELECT Ma_Nguoi_Dung FROM Nguoi_Dung WHERE Ma_Nguoi_Dung=? FOR UPDATE")) {
+                        lock.setLong(1, account.user().id());
+                        lock.executeQuery().close();
+                    }
+                }
                 List<String> revoked =
                         deviceColumn
                                 ? revokeDeviceSessions(
                                         connection, account.user().id(), clientInfo, now)
                                 : List.of();
+                if (sessionLimit > 0) {
+                    try (var count = connection.prepareStatement("SELECT Ma_Phien FROM Phien_Dang_Nhap WHERE Ma_Nguoi_Dung=? AND Thu_Hoi_Luc IS NULL AND Het_Han_Luc>? FOR UPDATE")) {
+                        count.setLong(1, account.user().id());
+                        count.setTimestamp(2, java.sql.Timestamp.from(now), utc());
+                        try (var rows = count.executeQuery()) {
+                            while (rows.next()) if (--sessionLimit == 0) {
+                                connection.rollback();
+                                return AuthResponse.error("SESSION_LIMIT", "Đã đạt giới hạn phiên đăng nhập.");
+                            }
+                        }
+                    }
+                }
                 try (PreparedStatement statement =
                         connection.prepareStatement(
                                 deviceColumn

@@ -59,8 +59,20 @@ public final class Inbox {
 
     private void insert(long owner, String kind, String detail, String key)
             throws SQLException {
-        try (var connection = connections.getConnection();
-                var query = connection.prepareStatement("""
+        Runnable afterCommit;
+        try (var connection = connections.getConnection()) {
+            afterCommit = enqueue(connection, owner, kind, detail, key);
+        } catch (SQLException e) {
+            if (key != null && (e.getErrorCode() == 1062 || "23505".equals(e.getSQLState()))) return;
+            throw e;
+        }
+        afterCommit.run();
+    }
+
+    /** Save in the caller's transaction. Only push the notification after a successful commit. */
+    public Runnable enqueue(java.sql.Connection connection, long owner, String kind, String detail, String key)
+            throws SQLException {
+        try (var query = connection.prepareStatement("""
                         INSERT INTO MMR_Thong_Bao
                         (Owner_Id, Kind, Detail, Created_Ms, Event_Key)
                         VALUES (?, ?, ?, ?, ?)
@@ -71,11 +83,8 @@ public final class Inbox {
             query.setLong(4, System.currentTimeMillis());
             query.setString(5, key);
             query.executeUpdate();
-        } catch (SQLException e) {
-            if (key != null && (e.getErrorCode() == 1062 || "23505".equals(e.getSQLState()))) return;
-            throw e;
         }
-        announce(owner, kind, detail);
+        return () -> announce(owner, kind, detail);
     }
 
     private void announce(long owner, String kind, String detail) {

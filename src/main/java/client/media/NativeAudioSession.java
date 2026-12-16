@@ -20,6 +20,13 @@ public final class NativeAudioSession implements AutoCloseable {
     private final CustomAudioSource source;
     private final AudioTrack track;
     private final Set<Peer> peers = ConcurrentHashMap.newKeySet();
+    private VideoCallController.Signaling signaling;
+
+    NativeAudioSession ice(VideoCallController.Signaling signaling) {
+        this.signaling = signaling;
+        return this;
+    }
+
     private final AtomicBoolean closed = new AtomicBoolean();
     private final boolean physicalPlayback;
     private final AudioDevice playbackDevice;
@@ -155,7 +162,7 @@ public final class NativeAudioSession implements AutoCloseable {
                         }
                     };
             sending = publisher;
-            connection = factory.createPeerConnection(new RTCConfiguration(), this);
+            connection = factory.createPeerConnection(DirectMedia.configuration(signaling), this);
             if (connection == null) throw new IllegalStateException("VIDEO_PEER_FAILED");
             try {
                 RTCRtpTransceiverInit init = new RTCRtpTransceiverInit();
@@ -313,8 +320,7 @@ public final class NativeAudioSession implements AutoCloseable {
             else connection.createOffer(new RTCOfferOptions(), observer);
             try {
                 set(offer.get(10, TimeUnit.SECONDS), false);
-                gathered.get(10, TimeUnit.SECONDS);
-                return connection.getLocalDescription().sdp;
+                return DirectMedia.description(connection, gathered);
             } finally {
                 pending.remove(offer);
             }
@@ -383,6 +389,17 @@ public final class NativeAudioSession implements AutoCloseable {
         }
 
         private final SingleFlightStats statsFlight = new SingleFlightStats();
+
+        @Override
+        public void turnLimit() {
+            synchronized (statsLifecycle) {
+                if (closing.get() || sender == null) return;
+                var parameters = sender.getParameters();
+                for (var encoding : parameters.encodings)
+                    encoding.maxBitrate = encoding.maxBitrate == null ? 48000 : Math.min(48000, encoding.maxBitrate);
+                sender.setParameters(parameters);
+            }
+        }
 
         public CompletableFuture<RTCStatsReport> statsAsync() {
             return statsFlight.request(

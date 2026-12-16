@@ -59,21 +59,23 @@ class SchedulePinTest {
                 assertEquals(protectedRoom, repo.schedules(1, "test", now).get(i-1).hasPin());
                 assertEquals("TEAM", repo.schedules(1, "test", now).get(i-1).roomType());
                 assertEquals("SCHEDULE_TOO_EARLY", assertThrows(RoomException.class,
-                        () -> repo.activateSchedule(owner, "test", "live", code, true, now)).code());
+                        () -> repo.activateSchedule(owner, "test", "live", code,
+                                hash -> service.matchesPin(pin, hash), true, service.fleet().opening(), now)).code());
                 assertEquals("SCHEDULE_NOT_FOUND", assertThrows(RoomException.class,
-                        () -> repo.activateSchedule(guest, "test", "live", code, true, start)).code());
+                        () -> repo.activateSchedule(guest, "test", "live", code,
+                                hash -> true, true, service.fleet().opening(), start)).code());
+                String openPin;
                 if (!protectedRoom) {
                     assertEquals("HOST_REQUIRED", assertThrows(RoomException.class,
                             () -> service.resetSchedulePin(guest, code)).code());
                     service.resetSchedulePin(owner, code);
                     String added = service.viewRoomPin(owner, code);
+                    openPin = added;
                     assertTrue(added.matches("[0-9]{6}"));
                     assertTrue(repo.schedules(1, "test", now).get(0).hasPin());
                     assertEquals("\nPIN phòng: " + added,
                             service.reminderPin(code, repo.hostPinRecord(owner, "test", code, now)));
-                }
-                String generated = null;
-                if (protectedRoom) {
+                } else {
                     String legacy = "custom:" + new PasswordHasher().hash("5078");
                     try (var update = connection.prepareStatement(
                             "UPDATE Phong_Hop SET Ma_PIN_Bam=? WHERE Ma_Phong_Tham_Gia=?")) {
@@ -86,7 +88,8 @@ class SchedulePinTest {
                     assertEquals("HOST_REQUIRED", assertThrows(RoomException.class,
                             () -> service.resetSchedulePin(guest, code)).code());
                     service.resetSchedulePin(owner, code);
-                    generated = service.viewRoomPin(owner, code);
+                    String generated = service.viewRoomPin(owner, code);
+                    openPin = generated;
                     assertTrue(generated.matches("[0-9]{6}"));
                     assertEquals("\nPIN phòng: " + generated,
                             service.reminderPin(code, repo.hostPinRecord(owner, "test", code, now)));
@@ -104,22 +107,31 @@ class SchedulePinTest {
                             INSERT INTO MMR_Yeu_Cau_Phong (Ma_Phien,Request_ID,Operation,Result_Code,Het_Han_Luc)
                             VALUES (99,'other-room','JOIN_ROOM','OK',TIMESTAMP '2099-01-01 00:00:00')
                             """);
-                    assertEquals(generated, service.viewRoomPin(owner, code));
+                    assertEquals(openPin, service.viewRoomPin(owner, code));
                     assertEquals("DEVICE_REPLACED", assertThrows(RoomException.class,
-                            () -> repo.activateSchedule(owner, "test", "live", code, true, start)).code());
+                            () -> repo.activateSchedule(owner, "test", "live", code,
+                                hash -> true, true, service.fleet().opening(), start)).code());
                     openingSession = new SessionValidator(connections, Clock.systemUTC()).validate(token).orElseThrow();
                     sql.execute("UPDATE Phien_Dang_Nhap SET Thu_Hoi_Luc=CURRENT_TIMESTAMP WHERE Ma_Phien=1");
                     assertEquals("SESSION_INVALID", assertThrows(RoomException.class,
                             () -> service.viewRoomPin(owner, code)).code());
                 }
-                var opened = repo.activateSchedule(openingSession, "test", "live", code, true, start);
+                var current = openingSession;
+                assertEquals("WRONG_PIN", assertThrows(RoomException.class,
+                        () -> repo.activateSchedule(current, "test", "live", code,
+                                hash -> service.matchesPin("", hash), true, service.fleet().opening(), start)).code());
+                assertEquals("WRONG_PIN", assertThrows(RoomException.class,
+                        () -> repo.activateSchedule(current, "test", "live", code,
+                                hash -> service.matchesPin("1234", hash), true, service.fleet().opening(), start)).code());
+                var opened = repo.activateSchedule(current, "test", "live", code,
+                        hash -> service.matchesPin(openPin, hash), true, service.fleet().opening(), start);
                 if (protectedRoom) {
                     assertTrue(service.matchesPin(service.viewRoomPin(openingSession, code), opened.pinHash()));
                     assertFalse(service.matchesPin("", opened.pinHash()));
                 }
                 assertEquals(code, opened.joinCode());
                 assertEquals(type, opened.roomType());
-                assertEquals(protectedRoom ? 2 : 20, opened.capacity());
+                assertEquals(protectedRoom ? 2 : 0, opened.capacity());
                 assertNotEquals(pin, opened.pinHash());
             }
             service.close();

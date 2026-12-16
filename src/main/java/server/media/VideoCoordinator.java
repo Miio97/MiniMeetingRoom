@@ -15,7 +15,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * Grants are connection-owned, expire in Go, and are renewed only after authoritative validation.
  */
-public final class VideoCoordinator implements AutoCloseable {
+public final class VideoCoordinator implements MediaControl, AutoCloseable {
+    boolean healthy() { return sourceSnapshot != null && !closed.get(); }
+
     private record Owner(SignalingServer.Connection connection, MemberAuthorization member) {}
 
     private final RoomService rooms;
@@ -30,6 +32,7 @@ public final class VideoCoordinator implements AutoCloseable {
             Executors.newSingleThreadExecutor(
                     Thread.ofPlatform().daemon().name("media-source-watch").factory());
     private volatile JsonObject sourceSnapshot;
+    private final java.util.concurrent.atomic.AtomicLong sourceSequence = new java.util.concurrent.atomic.AtomicLong();
     private final ThreadPoolExecutor controls;
     private final AtomicBoolean closed = new AtomicBoolean();
 
@@ -113,17 +116,10 @@ public final class VideoCoordinator implements AutoCloseable {
                                 ? "AUDIO"
                                 : request.type().startsWith("SCREEN_") ? "SCREEN" : "VIDEO";
         switch (request.type()) {
-            case "DIRECT_ANSWER", "DIRECT_RELAY" -> {
-                boolean answer = request.type().equals("DIRECT_ANSWER");
-                rooms.directSignal(connection.id(), member.roomId(),
-                        answer ? text(request.body(), "publication", 96) : null,
-                        answer ? text(request.body(), "sdp", 110000) : null);
-                return new JsonObject();
-            }
             case "MEDIA_WATCH" -> {
                 watching.add(connection.id());
                 JsonObject snapshot = sourceSnapshot;
-                if (snapshot == null) snapshot = engine.sources(0);
+                if (snapshot == null) snapshot = sequence(engine.sources(0));
                 JsonObject reply = recipientSnapshot(owner, snapshot);
                 lastPushed.put(connection.id(), snapshotContent(reply));
                 return reply;
@@ -248,11 +244,7 @@ public final class VideoCoordinator implements AutoCloseable {
                                 request.type().endsWith("_PUBLISH") ? "publish" : "subscribe",
                                 member);
                 body.addProperty("kind", kind);
-                boolean direct = request.type().endsWith("_PUBLISH")
-                        && request.body().has("direct") && request.body().get("direct").getAsBoolean()
-                        && rooms.directAllowed(connection.id(), member.roomId());
-                body.addProperty("transport", (direct ? "d_" : "") + request.requestId());
-                if (direct) body.addProperty("direct", true);
+                body.addProperty("transport", request.requestId());
                 body.addProperty("sdp", text(request.body(), "sdp", 110000));
                 if (request.body().has("simulcast")) body.addProperty("simulcast", request.body().get("simulcast").getAsBoolean());
                 if (request.body().has("layer")) body.addProperty("layer", text(request.body(), "layer", 8));
@@ -375,6 +367,13 @@ public final class VideoCoordinator implements AutoCloseable {
                         == owner.member().generation();
     }
 
+    // An independent SFU may restart and reset its counter while clients keep their last revision.
+    private JsonObject sequence(JsonObject snapshot) {
+        long raw = snapshot.get("revision").getAsLong();
+        snapshot.addProperty("revision", sourceSequence.updateAndGet(last -> Math.max(last + 1, raw)));
+        return snapshot;
+    }
+
     private void watchSources() {
         long revision = 0, backoff = 250;
         while (!closed.get() && !Thread.currentThread().isInterrupted()) {
@@ -382,7 +381,7 @@ public final class VideoCoordinator implements AutoCloseable {
                 JsonObject snapshot = engine.sources(revision);
                 long next = snapshot.get("revision").getAsLong();
                 if (next != revision || sourceSnapshot == null) {
-                    sourceSnapshot = snapshot;
+                    sourceSnapshot = sequence(snapshot);
                     revision = next;
                     confirmSources(snapshot);
                     for (String id : watching) {
@@ -400,7 +399,7 @@ public final class VideoCoordinator implements AutoCloseable {
                                         .event(
                                                 "MEDIA_SOURCES",
                                                 owner.member().roomId(),
-                                                revision,
+                                                body.get("revision").getAsLong(),
                                                 body);
                         } catch (RuntimeException | SignalException ended) {
                             watching.remove(id);
@@ -414,6 +413,8 @@ public final class VideoCoordinator implements AutoCloseable {
                 return;
             } catch (Exception failure) {
                 if (closed.get()) return;
+                revision = 0;
+                sourceSnapshot = null;
                 try {
                     Thread.sleep(backoff);
                 } catch (InterruptedException ended) {

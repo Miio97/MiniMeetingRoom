@@ -100,10 +100,8 @@ public final class LegacyRoomService implements AutoCloseable {
         if (name.isBlank()
                 || name.length() > 100
                 || request.pin() == null
-                || !request.pin().matches("\\d{4,6}")
-                || request.capacity() < 2
-                || request.capacity() > 50)
-            return error("VALIDATION_ERROR", "Nhập tên phòng, PIN 4–6 số và sức chứa 2–50 người.");
+                || !request.pin().matches("\\d{4,6}"))
+            return error("VALIDATION_ERROR", "Nhập tên phòng và PIN 4–6 số.");
         if (!latestRoomLogin(connection, user)) return replacedDevice();
         if (present(user.id()))
             return error("ALREADY_IN_ROOM", "Tài khoản đang ở trong một phòng khác.");
@@ -117,7 +115,6 @@ public final class LegacyRoomService implements AutoCloseable {
                                 .substring(0, 10)
                                 .toUpperCase(Locale.ROOT);
         room.pin = pins.hash(request.pin());
-        room.capacity = request.capacity();
         room.host = user.id();
         try (PreparedStatement sql =
                 connection.prepareStatement(
@@ -129,7 +126,7 @@ public final class LegacyRoomService implements AutoCloseable {
             sql.setString(2, name);
             sql.setString(3, room.pin);
             sql.setLong(4, room.host);
-            sql.setInt(5, room.capacity);
+            sql.setNull(5, java.sql.Types.SMALLINT);
             sql.executeUpdate();
             try (ResultSet keys = sql.getGeneratedKeys()) {
                 if (!keys.next()) throw new SQLException("Missing room ID");
@@ -178,7 +175,6 @@ public final class LegacyRoomService implements AutoCloseable {
         if (present(user.id()))
             return error("ALREADY_IN_ROOM", "Tài khoản đã tham gia hoặc đang chờ ở phòng khác.");
         if (room.locked && room.host != user.id()) return error("ROOM_LOCKED", "Phòng đang khóa.");
-        if (room.members.size() >= room.capacity) return error("ROOM_FULL", "Phòng đã đủ người.");
         Member member = new Member(user, UUID.randomUUID().toString(), now());
         if (room.approval && !room.members.isEmpty() && room.host != user.id()) {
             if (room.waiting.size() >= 20) return error("QUEUE_FULL", "Danh sách chờ đã đầy.");
@@ -247,7 +243,6 @@ public final class LegacyRoomService implements AutoCloseable {
                 }
                 if (!room.approval && !room.locked) {
                     for (Member candidate : List.copyOf(room.waiting.values())) {
-                        if (room.members.size() >= room.capacity) break;
                         if (authenticateHash(connection, candidate.user.sessionHash()) != null)
                             admit(connection, room, candidate);
                         room.waiting.remove(candidate.user.id());
@@ -274,8 +269,6 @@ public final class LegacyRoomService implements AutoCloseable {
                     return error("SESSION_INVALID", "Người chờ đã đăng xuất hoặc hết phiên.");
                 }
                 if (room.locked) return error("ROOM_LOCKED", "Mở khóa phòng trước khi duyệt.");
-                if (room.members.size() >= room.capacity)
-                    return error("ROOM_FULL", "Phòng đã đủ người.");
                 admit(connection, room, pending);
                 room.waiting.remove(pending.user.id());
                 return view(room, user.id(), false);

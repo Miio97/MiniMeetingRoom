@@ -213,17 +213,15 @@ public final class FileMetadataRepository {
         throw denied();
     }
 
-    public RoomInfo createRoom(long userId, String name, String pin, int capacity)
+    public RoomInfo createRoom(long userId, String name, String pin)
             throws SQLException, TransferException {
         String roomName = name == null ? "" : name.strip();
         String cleanPin = pin == null ? "" : pin;
         if (roomName.isEmpty()
                 || roomName.length() > 100
                 || hasControl(roomName)
-                || capacity < 2
-                || capacity > 50
                 || (!cleanPin.isEmpty() && !cleanPin.matches("[0-9]{4,6}"))) {
-            throw invalid("Tên phòng, PIN hoặc số người tối đa không hợp lệ.");
+            throw invalid("Tên phòng hoặc PIN không hợp lệ.");
         }
         String pinHash = cleanPin.isEmpty() ? null : passwords.hash(cleanPin);
         for (int attempt = 0; attempt < 5; attempt++) {
@@ -245,7 +243,7 @@ VALUES (?, ?, ?, ?, 'DANG_HOAT_DONG', ?)
                         statement.setString(2, roomName);
                         statement.setString(3, pinHash);
                         statement.setLong(4, userId);
-                        statement.setInt(5, capacity);
+                        statement.setNull(5, java.sql.Types.SMALLINT);
                         statement.executeUpdate();
                         roomId = generatedId(statement);
                     }
@@ -254,7 +252,7 @@ VALUES (?, ?, ?, ?, 'DANG_HOAT_DONG', ?)
                                 connection, roomId, legacyOwner, clock.instant());
                     addMembership(connection, roomId, userId, "CHU_PHONG");
                     connection.commit();
-                    return new RoomInfo(roomId, code, roomName, capacity, userId);
+                    return new RoomInfo(roomId, code, roomName, 0, userId);
                 } catch (SQLException | TransferException | RuntimeException error) {
                     rollback(connection, error);
                     // The only generated unique field is the room code. Retry a rare collision.
@@ -290,20 +288,6 @@ VALUES (?, ?, ?, ?, 'DANG_HOAT_DONG', ?)
                     if (room.locked()) throw new TransferException("ROOM_LOCKED", "Phòng đã khóa.");
                     if (room.pinHash() != null && !passwords.verify(pin, room.pinHash())) {
                         throw new TransferException("PERMISSION_DENIED", "PIN phòng không đúng.");
-                    }
-                    try (PreparedStatement statement =
-                            connection.prepareStatement(
-                                    """
-                                    SELECT COUNT(DISTINCT Ma_Nguoi_Dung) FROM Thanh_Vien_Phong
-                                    WHERE Ma_Phong = ? AND Roi_Phong_Luc IS NULL
-                                    """)) {
-                        statement.setLong(1, room.info().id());
-                        try (ResultSet result = statement.executeQuery()) {
-                            result.next();
-                            if (result.getLong(1) >= Math.min(50, room.info().capacity())) {
-                                throw new TransferException("ROOM_FULL", "Phòng đã đủ người.");
-                            }
-                        }
                     }
                     addMembership(
                             connection,
@@ -624,6 +608,19 @@ ORDER BY f.Ma_Tep LIMIT 100
                             storageKey);
                     connection.commit();
                     return existing.metadata();
+                }
+                if (server.admin.AdminPolicy.enabled()) {
+                    try (var count = connection.prepareStatement("""
+                            SELECT COUNT(*) FROM Tep_Dinh_Kem f JOIN Tin_Nhan m ON m.Ma_Tin_Nhan=f.Ma_Tin_Nhan
+                            WHERE m.Ma_Phong=? AND m.Ngay_Xoa IS NULL
+                            """)) {
+                        count.setLong(1, roomId);
+                        try (var rows = count.executeQuery()) {
+                            rows.next();
+                            if (rows.getLong(1) >= server.admin.AdminPolicy.value(common.admin.Limit.FILES))
+                                throw new TransferException("QUOTA_EXCEEDED", "Phòng đã đạt giới hạn số tệp.");
+                        }
+                    }
                 }
                 Timestamp timestamp = now();
                 long messageId;

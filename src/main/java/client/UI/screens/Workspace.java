@@ -91,7 +91,7 @@ public abstract class Workspace extends StackPane {
         if (manager.usesSignalingRooms() && manager.sessionToken() != null)
             right.getChildren().addFirst(InboxView.dropdown(manager, this));
         right.setAlignment(Pos.CENTER_RIGHT);
-        var brand = Ui.row(10, logo, Ui.label("MiniMeeting", "brand-text"));
+        var brand = Ui.row(10, logo, Sidebar.brandLabel(manager, logo, "brand-text"));
         right.setPrefWidth(194);
         brand.setPrefWidth(194);
         var bar = Ui.row(8, brand, Ui.spacer(), tabs, Ui.spacer(), right);

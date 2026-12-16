@@ -575,7 +575,7 @@ class _MeetingState extends State<_Meeting> {
                                         if (!narrow) ...[
                                           if (!shareInHeader) const Spacer(),
                                           Text(
-                                            '${app.participants.length}/${app.room!['capacity'] ?? 10} người',
+                                            '${app.participants.length} người',
                                             style: TextStyle(
                                               fontSize: 12,
                                               color: _muted(context),
@@ -1783,7 +1783,7 @@ class _MeetingState extends State<_Meeting> {
             Expanded(
               child: TextField(
                 controller: chat,
-                maxLength: 2000,
+                maxLength: app.application['CHAT'] as int? ?? 2000,
                 minLines: 1,
                 maxLines: 4,
                 decoration: const InputDecoration(

@@ -13,6 +13,7 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
   final titleFocus = FocusNode();
   String? slot, code, failure, titleError;
   bool protected = true;
+  String openingPin = '';
   _RoomType type = _RoomType.meeting;
   Timer? boundary;
 
@@ -86,7 +87,8 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
     final scheme = Theme.of(context).colorScheme;
     final kind = _RoomType.of(app, m);
     final start = DateTime.parse(m['startsAt']);
-    final end = start.add(const Duration(minutes: 10));
+    final window = app.schedule?['openWindowMinutes'] as int? ?? 10;
+    final end = start.add(Duration(minutes: window));
     final day = _vietnamDay(start);
     final date = [
       day.day,
@@ -98,6 +100,7 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
     final early = reserved && now.isBefore(start);
     final expired = reserved && !now.isBefore(end);
     final value = m['joinCode'] as String;
+    final needsPin = m['hasPin'] == true;
     boundary?.cancel();
     if (reserved && !expired) {
       boundary = Timer((early ? start : end).difference(now), () {
@@ -117,7 +120,11 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
       onPressed: busy || early || expired
           ? null
           : () => _run(() async {
-              await app.openSchedule(value);
+              if (needsPin && !RegExp(r'^\d{4,6}$').hasMatch(openingPin)) {
+                setState(() => failure = 'Nhập PIN phòng gồm 4–6 chữ số.');
+                return;
+              }
+              await app.openSchedule(value, needsPin ? openingPin : '');
               if (mounted) Navigator.pop(context);
             }),
       child: Text(m['reserved'] == false ? 'Vào phòng' : 'Mở phòng'),
@@ -213,6 +220,22 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
                 )
               else if (m['hasPin'] == false)
                 const Text('Phòng không có PIN'),
+              if (needsPin && !early && !expired) ...[
+                const SizedBox(height: 12),
+                TextField(
+                  key: const ValueKey('schedule-open-pin'),
+                  enabled: !busy,
+                  obscureText: true,
+                  keyboardType: TextInputType.number,
+                  maxLength: 6,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: const InputDecoration(
+                    labelText: 'Nhập PIN phòng',
+                    counterText: '',
+                  ),
+                  onChanged: (v) => openingPin = v,
+                ),
+              ],
               if (reserved) ...[
                 const SizedBox(height: 12),
                 Text(

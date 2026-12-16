@@ -126,7 +126,7 @@ public final class RoomService {
         try (Connection connection = connections.getConnection()) {
             boolean readOnly = "LIST_ROOMS".equals(action) || "GET_ROOM".equals(action);
             // Session validation must not establish a stale MySQL REPEATABLE READ snapshot before
-            // the room lock is acquired. READ COMMITTED makes the capacity check see the last join.
+            // the room lock is acquired. READ COMMITTED sees the last join.
             if (!readOnly) {
                 connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
                 connection.setAutoCommit(false);
@@ -136,6 +136,11 @@ public final class RoomService {
                 if (userId == null) {
                     if (!readOnly) connection.rollback();
                     return invalidSession();
+                }
+                if (server.admin.AdminPolicy.maintenance()
+                        && List.of("JOIN_ROOM", "CREATE_ROOM", "REOPEN_ROOM").contains(action)) {
+                    connection.rollback();
+                    return AuthResponse.error("MAINTENANCE", "Hệ thống đang bảo trì.");
                 }
                 AuthResponse response =
                         switch (action) {
@@ -180,7 +185,7 @@ public final class RoomService {
                 statement.setString(2, request.name().strip());
                 statement.setString(3, pinHash);
                 statement.setLong(4, userId);
-                statement.setInt(5, request.capacity());
+                statement.setNull(5, java.sql.Types.SMALLINT);
                 statement.setTimestamp(6, Timestamp.from(createdAt), utc());
                 statement.executeUpdate();
                 try (ResultSet keys = statement.getGeneratedKeys()) {
@@ -238,9 +243,6 @@ public final class RoomService {
             return AuthResponse.error("INVALID_ROOM_PIN", "PIN phòng không đúng.");
         }
         if (!isActiveMember(connection, room.id(), userId)) {
-            if (activeCount(connection, room.id()) >= Math.min(50, room.capacity())) {
-                return AuthResponse.error("ROOM_FULL", "Phòng đã đủ số người tham gia.");
-            }
             addMember(
                     connection,
                     room.id(),
@@ -275,10 +277,6 @@ public final class RoomService {
             return AuthResponse.error(
                     "ROOM_ALREADY_ACTIVE", "Phòng chưa kết thúc hoặc đã được mở lại.");
         }
-        if (room.capacity() > 50)
-            return AuthResponse.error(
-                    "ROOM_CAPACITY_POLICY",
-                    "Phòng cũ vượt giới hạn 50 người. Cần điều chỉnh sức chứa trước khi mở lại.");
         Instant now = clock.instant();
         // Keep every previous attendance record ended, including stale active rows from an older
         // server.
@@ -326,7 +324,8 @@ public final class RoomService {
                                 + " t WHERE t.Ma_Phong = p.Ma_Phong AND t.Roi_Phong_Luc IS NULL) AS"
                                 + " So_Thanh_Vien FROM Phong_Hop p WHERE (p.Ma_Chu_Phong = ? OR"
                                 + " EXISTS (SELECT 1 FROM Thanh_Vien_Phong h WHERE h.Ma_Phong ="
-                                + " p.Ma_Phong AND h.Ma_Nguoi_Dung = ?)) ORDER BY p.Ngay_Tao DESC,"
+                                + " p.Ma_Phong AND h.Ma_Nguoi_Dung = ?)) " + server.admin.AdminPolicy.excludeTrash("p")
+                                + " ORDER BY p.Ngay_Tao DESC,"
                                 + " p.Ma_Phong DESC LIMIT ? OFFSET ?")) {
             statement.setLong(1, userId);
             statement.setLong(2, userId);
@@ -422,7 +421,6 @@ public final class RoomService {
         if ("CREATE_ROOM".equals(action)) {
             error = RoomValidation.nameError(request.name());
             if (error == null) error = RoomValidation.pinError(request.pin());
-            if (error == null) error = RoomValidation.capacityError(request.capacity());
         } else {
             error =
                     "JOIN_ROOM".equals(action)

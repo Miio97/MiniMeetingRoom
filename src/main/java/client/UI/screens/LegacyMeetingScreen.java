@@ -333,7 +333,7 @@ public final class LegacyMeetingScreen extends BorderPane {
         tiles.forEach(VideoTile::dispose);
         tiles.clear();
         videoContent.getChildren().clear();
-        participantCount.setText(people.size() + "/" + manager.room().capacity() + " người");
+        participantCount.setText(people.size() + " người");
         int pages = Math.max(1, (people.size() + PAGE_SIZE - 1) / PAGE_SIZE);
         page = Math.max(0, Math.min(page, pages - 1));
         int start = page * PAGE_SIZE, end = Math.min(start + PAGE_SIZE, people.size());

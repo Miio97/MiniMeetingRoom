@@ -115,8 +115,7 @@ public final class FileTransferService {
                             repository.createRoom(
                                     user,
                                     string(request.header(), "name", 100),
-                                    optional(request.header(), "pin", 128),
-                                    Math.toIntExact(number(request.header(), "capacity"))));
+                                    optional(request.header(), "pin", 128)));
             case ROOM_JOIN ->
                     send(
                             output,

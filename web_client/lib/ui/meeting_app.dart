@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -17,6 +18,7 @@ import '../state/app_controller.dart';
 
 part 'auth_view.dart';
 part 'account_features.dart';
+part 'support_view.dart';
 part 'auth_art.dart';
 part 'workspace_view.dart';
 part 'room_type.dart';
@@ -290,7 +292,7 @@ class MeetingApp extends StatelessWidget {
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: controller,
     builder: (context, _) => MaterialApp(
-      title: 'MiniMeeting',
+      title: controller.applicationName,
       debugShowCheckedModeBanner: false,
       theme: _lightTheme,
       darkTheme: _darkTheme,
@@ -342,6 +344,22 @@ class _Home extends StatelessWidget {
           children: [
             Column(
               children: [
+                if (app.user != null && app.application['maintenance'] == true)
+                  ColoredBox(
+                    color: Theme.of(context).colorScheme.tertiaryContainer,
+                    child: ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.campaign_outlined),
+                      title: Text('Bảo trì · ${app.application['notice']}',
+                          maxLines: 2, overflow: TextOverflow.ellipsis),
+                    ),
+                  ),
+                if (!inMeeting && app.user != null && _webUpdate(app.application))
+                  ListTile(
+                    title: Text('Đã có phiên bản ${app.application['webVersion']}'),
+                    trailing: TextButton(
+                      onPressed: refreshApplication, child: const Text('Tải lại')),
+                  ),
                 if (!inMeeting && (app.busy || app.recovering))
                   const LinearProgressIndicator(minHeight: 2),
                 Expanded(

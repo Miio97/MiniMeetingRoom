@@ -32,15 +32,149 @@ Khi tạo phòng hoặc đặt lịch, chọn một trong năm loại. Mở lạ
 
 | Loại | Bố cục khi không chia sẻ | Đường truyền |
 | --- | --- | --- |
-| Cá nhân | Hai ô bằng nhau, tự xếp ngang hoặc dọc | P2P, tự chuyển sang SFU khi cần |
+| Cá nhân | Hai ô bằng nhau, tự xếp ngang hoặc dọc | WebRTC trực tiếp hoặc qua TURN |
 | Giải trí | Lưới tối đa 12 ô, vượt 12 thì ô cuối mở danh sách người còn lại | SFU |
 | Họp nhóm | Ô chính và một ô nổi | SFU |
 | Giảng dạy | Ô chính và ba ô bên phải | SFU |
 | Hội thảo | Ô chính và năm ô phía trên | SFU |
 
-Phòng Cá nhân giới hạn hai người tính cả chủ phòng. Phòng thường mặc định
-10 người, có thể chọn tối đa theo `meeting.maxParticipants` (mặc định 20, trần 50).
+Phòng Cá nhân giới hạn hai người tính cả chủ phòng. Các loại khác tiếp nhận theo
+tải của máy chủ. Số ô hiển thị phụ thuộc bố cục, độc lập với số người được tham gia.
 Xem [quy tắc chất lượng và chia sẻ](WEB_CLIENT.md#bố-cục-simulcast-và-đồng-bộ-theo-sự-kiện).
+
+### Chạy riêng theo vai trò
+
+Xem [hướng dẫn cho bốn VPS](deployment/README.md) để chọn lớp khởi chạy trong NetBeans,
+đóng gói image riêng, cấu hình ICE, HTTPS và theo dõi VPS trên Admin Desktop.
+Hai máy SFU dùng cùng phần mềm Go. Backend chọn SFU khi mở phòng và giữ nguyên đến lúc đóng.
+Sau bản 016, sao lưu MySQL, dừng backend và chạy [017-resource-routing.sql](scripts/017-resource-routing.sql)
+trên database ứng dụng trước khi chạy backend mới. Bản này giữ các procedure cũ,
+thêm thủ tục tạo phòng v3, vào phòng v2 và bảng lưu lệnh ngừng nhận mới của Admin.
+
+### Tra cứu SFU cho Admin Desktop
+
+Sau bản 012, chạy [013-sfu-admin.sql](scripts/013-sfu-admin.sql) rồi
+[014-sfu-admin-indexes.sql](scripts/014-sfu-admin-indexes.sql) trên cùng database.
+Hai script có thể chạy lại. Quyền quản trị gắn với mã tài khoản trong
+`Quan_Tri_Vien`. Server kiểm tra quyền ở mỗi yêu cầu qua kênh TLS của Desktop.
+
+`MeetingSession.adminSfuList(null)` lấy danh sách máy cùng số phòng đang phân bổ.
+`adminSfuAllocations(sfuId, activeOnly, null)` lấy phân bổ mới nhất trước.
+Để `sfuId` là `null` để xem tất cả máy. Khi `activeOnly` bằng `false`, kết quả
+bao gồm cả các lần phân bổ đã kết thúc. Mỗi trang trả về tối đa 50 phần tử
+trong `items`. Nếu `hasMore` bằng `true`, truyền `sfuId` hoặc `allocationId`
+của phần tử cuối làm mốc cho trang tiếp theo của danh sách tương ứng.
+
+Các truy vấn chỉ đọc dữ liệu đã lưu. Hai máy mẫu ở trạng thái chưa cấu hình
+cho đến khi triển khai cơ chế phân bổ phòng trên nhiều SFU.
+
+### Bảng quản trị JavaFX
+
+Sau 014, áp dụng [015-desktop-admin.sql](scripts/015-desktop-admin.sql) trên MySQL 8.
+Khởi động lại server, mở Desktop mới và đăng nhập với tài khoản có trong
+`Quan_Tri_Vien`. Bản Web chỉ hiển thị các chức năng cho người dùng.
+Người dùng gửi yêu cầu trong **Trợ giúp và phản hồi** trên Web và Desktop.
+
+- Dashboard lấy số tài khoản trực tuyến, số người đang họp, số phòng mở và số đo máy chủ mỗi 5 giây khi đang xem. Mỗi tài khoản trực tuyến chỉ tính một lần. Biểu đồ dùng giờ Việt Nam, tuần bắt đầu vào thứ Hai. Server lưu số đăng ký theo ngày và dùng lại kết quả thống kê tối đa 5 phút.
+- Cấu hình cho phép thay đổi tên, logo, chủ đề, giới hạn, lịch bảo trì và thông tin bản phát hành. Chế độ chặn khi bảo trì giữ cuộc họp hiện có. Xem nhật ký trong cùng mục.
+- Tác vụ chạy lần đầu sau khoảng 5 giây, sau đó mỗi phút, tối đa 50 phòng mỗi lượt. Với phòng đã mở, kể cả phòng đặt lịch, thời hạn lưu tính từ lần đóng gần nhất (mặc định 30 ngày). Lịch chưa từng mở và phòng giữ chỗ tương ứng vào thùng rác khi hết hạn mở (mặc định 10 phút sau giờ bắt đầu). Phòng đang họp, đang có người hoặc đang phân bổ cho SFU được giữ lại.
+- Cài SQL chỉ chuẩn bị cấu trúc dữ liệu. Từ khi chạy server mới, mục trong thùng rác không thể mở lại hay khôi phục. Chỉ Admin có thể xác nhận xóa vĩnh viễn. Server kiểm tra lại và khóa các bản ghi trong giao dịch trước khi xóa.
+
+#### Khám phá
+
+Sau 015, chọn database `mini_meeting_room` và chạy [016-admin-effects.sql](scripts/016-admin-effects.sql)
+trên MySQL 8. Script tạo danh mục trong database đang chọn. Lần đầu có 3 sticker,
+16 filter và mục phông nền trống. Chạy lại giữ nguyên thay đổi của Admin, kể cả mẫu đã xóa.
+
+Khởi động lại server và mở bản Desktop mới bằng tài khoản Admin. Trong **Khám phá**,
+chọn Sticker, Filter hoặc Phông nền để tìm, thêm, sửa, ẩn/hiện, sắp xếp hoặc xóa vĩnh viễn.
+Xóa bộ lọc tìm kiếm trước khi đổi thứ tự. Nếu danh mục vừa được Admin khác sửa, tải lại
+để lấy bản mới trước khi lưu. Các thao tác được ghi vào nhật ký quản trị.
+
+Ảnh PNG/JPEG tối đa 4 MiB, 16 triệu điểm ảnh và 8192 px mỗi chiều. Server nén lại,
+giới hạn cạnh dài của sticker ở 512 px và phông nền ở 1600 px. Sao lưu cả thư mục
+`storage/effects/` trong thư mục chạy server cùng với database. Xóa mẫu sẽ dọn ảnh
+riêng của mẫu trên server. Mẫu đã xóa không qua thùng rác.
+
+Danh mục này dành cho việc chuẩn bị bản phát hành. Thay đổi chưa được đồng bộ đến
+Desktop và Web. Hiệu ứng đi kèm bản đã cài và thư viện cá nhân được giữ nguyên.
+Chưa bật thử hiệu ứng với camera. Bảo trì vẫn cho cuộc họp hiện tại tiếp tục.
+
+#### Theo dõi VPS
+
+Backend tự đo tài nguyên trên máy đang chạy. Để bổ sung máy ngoài, cấu hình một
+khóa ngẫu nhiên riêng dài ít nhất 32 ký tự cho mỗi máy ở backend, qua
+`MMR_MONITOR_KEY_SFU_01`, `MMR_MONITOR_KEY_SFU_02`, `MMR_MONITOR_KEY_STUN`
+hoặc các khóa `monitor.key.sfu-01`, `monitor.key.sfu-02`, `monitor.key.stun`
+trong `config/auth-server.properties`. Trên từng VPS đặt biến `MMR_AGENT_KEY`
+trùng khóa tương ứng. Giữ các khóa ngoài Git.
+
+Build bằng JDK của dự án. Chép phần mã đã biên dịch và thư viện sang VPS.
+Ví dụ trên Linux với chứng chỉ HTTPS tin cậy, thay tên miền và mã máy tương ứng.
+
+```sh
+mvn compile dependency:copy-dependencies -DincludeScope=runtime -DoutputDirectory=target/dependency
+java -cp "target/classes:target/dependency/*" server.admin.HostMonitor https://meeting.example.com:9443 sfu-01
+```
+
+Trên Windows dùng `target/classes;target/dependency/*`. Chương trình gửi mẫu mỗi
+5 giây. Sau 20 giây mất tín hiệu, Dashboard báo mất kết nối. CPU, RAM, phần trăm
+dung lượng ổ chứa thư mục chạy và Mbps gửi/nhận là số liệu cấp máy. Phân bổ
+phòng lấy từ cơ sở dữ liệu SFU.
+
+#### Email cảnh báo tài nguyên
+
+Trên backend đã áp dụng bản 015, đặt `MMR_MONITOR_ALERT_EMAIL` hoặc
+`monitor.alert.email` trong `config/auth-server.properties` thành một địa chỉ
+nhận cảnh báo, rồi khởi động lại backend. Để trống để tắt. Backend dùng chung
+cấu hình SMTP gửi OTP và nhắc lịch. Chỉ cấu hình SMTP và địa chỉ nhận ở backend.
+
+Khi bật, backend kiểm tra tài nguyên mỗi 5 giây kể cả khi Admin đã đóng ứng dụng.
+Để tính phần trăm mạng, đặt tốc độ đường truyền gửi và nhận thực tế của từng VPS
+theo Mbps. Ví dụ cho máy `sfu-01` có đường truyền 1 Gbps mỗi chiều
+
+```properties
+monitor.sfu-01.up.mbps=1000
+monitor.sfu-01.down.mbps=1000
+```
+
+Thay `sfu-01` bằng `backend`, `sfu-02` hoặc `stun` cho các máy khác. Biến môi trường
+tương ứng có dạng `MMR_MONITOR_SFU_01_UP_MBPS`. Mỗi chiều thiếu tốc độ hợp lệ
+sẽ được bỏ qua khi tính cảnh báo mạng. CPU, RAM và ổ đĩa vẫn được kiểm tra.
+
+Backend gửi email khi từng chỉ số đạt 90%, tăng lên 92% hoặc giảm về mức
+80% trở xuống ổn định 30 giây. Các thay đổi cùng máy trong một lần kiểm tra
+được gộp chung. Mẫu đầu tiên từ 92% chỉ tạo một cảnh báo. Khi SMTP lỗi,
+backend thử lại sau một phút nếu tình trạng vẫn còn. Trạng thái cảnh báo nằm
+trong RAM và được tính lại khi khởi động. Email không thực thi lệnh điều khiển
+máy chủ. Cần giám sát từ bên ngoài nếu muốn phát hiện chính backend mất kết nối.
+
+#### Công bố bản cập nhật
+
+Với Web, build trong `web_client` bằng
+`flutter build web --release --no-web-resources-cdn --dart-define=MMR_WEB_VERSION=1.0.1`.
+Triển khai bản build trước, dùng `-SkipWebBuild` nếu khởi động bằng script và đã có
+bản build. Công bố số phiên bản tương ứng tại **Cấu hình và cập nhật → Bản cập nhật**.
+
+Với Desktop, tạo cặp khóa Ed25519 một lần ở thư mục gốc dự án. Đặt khóa riêng
+trong thư mục bảo mật đã tồn tại bên ngoài dự án. Đóng gói khóa công khai
+`update-public.der` cùng bản Desktop đầu tiên và các bản về sau.
+
+```powershell
+java scripts/SignDesktopUpdate.java init D:/Keys/mmr-private.der src/main/resources/update-public.der
+```
+
+Dùng `-AppVersion 1.0.1` khi chạy `scripts/package-client-exe.ps1`. Script tạo thư
+mục ứng dụng, cần đóng gói cả thư mục thành bộ cài độc lập trước khi ký.
+Tệp EXE khởi chạy trong thư mục này cần các thư viện đi kèm.
+
+```powershell
+java scripts/SignDesktopUpdate.java sign D:/Keys/mmr-private.der 1.0.1 D:/Releases/MMR-Setup.exe
+```
+
+Đưa đúng bộ cài đã ký lên HTTPS. Nhập phiên bản, URL và chữ ký Base64 mà lệnh
+in ra vào trang phát hành. Desktop kiểm tra chữ ký của phiên bản và mã SHA-256
+khi tải, lưu bộ cài đã xác minh trong Downloads để người dùng tự chạy.
 
 ## Chạy nhanh
 
@@ -90,7 +224,7 @@ Mỗi người chỉ được đặt một lịch tại cùng một thời đi�
 Lịch hẹn không giới hạn thời lượng cuộc họp.
 Lịch Cá nhân giữ hai chỗ; các loại khác giữ tối đa 20 chỗ theo cấu hình server. Người đặt cần có email đã xác thực. Khi
 tạo phòng hoặc đặt lịch, chọn **Yêu cầu PIN** nếu muốn đặt mã từ 4 đến
-6 chữ số. Ghi nhớ mã đã chọn để mở phòng trong 10 phút đầu. Nếu không
+6 chữ số. Ghi nhớ mã đã chọn để mở phòng trong thời hạn do quản trị viên đặt (mặc định 10 phút). Nếu không
 đặt PIN, chỉ cần chọn lịch và bấm **Mở phòng**. Hệ thống nhắc trước
 10 phút qua chuông và email. Lịch cũ vẫn dùng PIN tự sinh trong email.
 

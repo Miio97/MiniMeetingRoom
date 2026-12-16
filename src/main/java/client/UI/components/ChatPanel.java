@@ -271,8 +271,8 @@ public final class ChatPanel extends BorderPane {
         if (session != null) {
             if (disposed || input.getText().isBlank() || pending.size() >= 8) return;
             String content = input.getText().strip();
-            if (content.length() > 2000) {
-                status.setText("Tin nhắn tối đa 2000 ký tự.");
+            if (content.length() > chatLimit()) {
+                status.setText("Tin nhắn tối đa " + chatLimit() + " ký tự.");
                 return;
             }
             var row =
@@ -293,8 +293,8 @@ public final class ChatPanel extends BorderPane {
         if (disposed || sending || input.getText().isBlank()) return;
         if (!manager.hasVideoRoom() && !connected) return;
         String draft = input.getText();
-        if (draft.strip().length() > 2000) {
-            status.setText("Tin nhắn tối đa 2000 ký tự.");
+        if (draft.strip().length() > chatLimit()) {
+            status.setText("Tin nhắn tối đa " + chatLimit() + " ký tự.");
             return;
         }
 
@@ -555,4 +555,9 @@ public final class ChatPanel extends BorderPane {
         if (chatListener != null && session != null) session.removeChatListener(chatListener);
         if (connection != null) connection.close();
     }
+    private int chatLimit() {
+        var app = manager.appProfile().get();
+        return app.has("CHAT") ? app.get("CHAT").getAsInt() : 2000;
+    }
+
 }

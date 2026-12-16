@@ -23,6 +23,7 @@ class WebTransportTest {
 
     @Test void tcpAndWssShareAuthenticationEventsAndRevocation() throws Exception {
         var valid = new AtomicBoolean(true);
+        var reads = new java.util.concurrent.atomic.AtomicInteger();
         var tls = WebTestSupport.serverTls(directory);
         var clientTls = WebTestSupport.clientTls();
         SignalingServer.Handler handler = new SignalingServer.Handler() {
@@ -32,7 +33,7 @@ class WebTransportTest {
             public void disconnected(SignalingServer.Connection connection, String reason) {}
         };
         try (var signaling = new SignalingServer(tls, new InetSocketAddress("127.0.0.1", 0),
-                WebTestSupport.validator(valid), handler, "test-epoch", SignalingServer.Options.defaults());
+                WebTestSupport.validator(valid, reads), handler, "test-epoch", SignalingServer.Options.defaults());
              var wss = new WebSignalServer(tls, new InetSocketAddress("127.0.0.1", 0), signaling,
                      new WebOrigins("https://meeting.test"), SignalWire.DEFAULT_MAX_BYTES);
              var client = HttpClient.newBuilder().sslContext(clientTls).connectTimeout(Duration.ofSeconds(5)).build()) {
@@ -48,6 +49,13 @@ class WebTransportTest {
             var credentials = new JsonObject(); credentials.addProperty("token", WebTestSupport.TOKEN);
             send(socket, welcome, "AUTHENTICATE", "auth", credentials);
             assertEquals("AUTHENTICATED", listener.next().type());
+            int authenticatedReads = reads.get();
+            assertTrue(authenticatedReads > 0);
+            for (int i = 0; i < 6; i++) {
+                send(socket, welcome, "VIDEO_STATE", "media-" + i, empty);
+                assertEquals("TEST_REPLY", listener.next().type());
+            }
+            assertEquals(authenticatedReads, reads.get(), "media reuses the verified live session");
             send(socket, welcome, "GET_ROOM", "read", empty);
             assertEquals("TEST_REPLY", listener.next().type());
             signaling.event(welcome.connectionId(), "ROOM_STATE", "shared-room", 2L, empty);

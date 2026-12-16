@@ -59,6 +59,7 @@ Desktop.ini
 
 # Local configuration, documentation and database files
 /config/
+/deployment/*/config/
 /docs/
 /database/
 

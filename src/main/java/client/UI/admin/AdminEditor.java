@@ -1,0 +1,529 @@
+package client.UI.admin;
+
+import static client.UI.admin.Glass.*;
+
+import com.google.gson.*;
+
+import common.admin.Limit;
+
+import javafx.scene.control.*;
+import javafx.scene.image.*;
+import javafx.scene.layout.*;
+import javafx.stage.FileChooser;
+
+import java.time.*;
+import java.util.*;
+
+final class AdminEditor {
+    private final AdminScreen screen;
+    private final VBox body;
+    private final JsonObject filter = new JsonObject();
+    private final Set<Long> selected = new TreeSet<>();
+    private final VBox rows = new VBox(6);
+    private final Button next = button("Xem thêm", "soft", () -> {});
+    private final Button delete = button("Xóa vĩnh viễn", "danger", this::purge);
+    private int queryId;
+    private final CheckBox all = new CheckBox("Chọn toàn bộ trang");
+
+    AdminEditor(AdminScreen screen, VBox body) {
+        this.screen = screen;
+        this.body = body;
+    }
+
+    void settings(int tab, JsonObject p) {
+        var fields = card();
+        var patch = new JsonObject();
+        patch.add("revision", p.get("revision"));
+        var readers = new ArrayList<Runnable>();
+        var save =
+                button(
+                        "Lưu thay đổi",
+                        "ink",
+                        () -> {
+                            try {
+                                readers.forEach(Runnable::run);
+                                if (tab == 2
+                                        && str(patch, "mode").equals("BLOCK")
+                                        && !confirm(
+                                                screen,
+                                                "Bật chế độ bảo trì?",
+                                                "Trong thời gian bảo trì, hệ thống sẽ chặn tạo, mở"
+                                                    + " và tham gia phòng mới."))
+                                    return;
+                                if (tab == 3
+                                        && !confirm(
+                                                screen,
+                                                "Công bố phiên bản?",
+                                                "Thông tin phiên bản sẽ được gửi tới các thiết bị"
+                                                    + " đang kết nối."))
+                                    return;
+                                screen.load("ADMIN_SAVE", patch.deepCopy(), r -> screen.saved());
+                            } catch (RuntimeException invalid) {
+                                screen.notifyUser(
+                                        "Giá trị không hợp lệ. Kiểm tra giới hạn và định dạng thời"
+                                            + " gian.");
+                            }
+                        });
+        switch (tab) {
+            case 0 -> {
+                var title = field(str(p, "name"), "Mini Meeting Room");
+                var theme = new ComboBox<String>();
+                theme.getItems().addAll("Theo người dùng", "Sáng", "Tối");
+                var keys = List.of("SYSTEM", "LIGHT", "DARK");
+                theme.getSelectionModel().select(Math.max(0, keys.indexOf(str(p, "theme"))));
+                var logo = new ImageView();
+                logo.setFitWidth(64);
+                logo.setFitHeight(64);
+                logo.setPreserveRatio(true);
+                if (!str(p, "logo").isEmpty()) logo.setImage(image(str(p, "logo")));
+                fields.getChildren()
+                        .addAll(
+                                label("Nhận diện ứng dụng", "section"),
+                                label("Tên hiển thị", "strong"),
+                                title,
+                                label("Giao diện mặc định", "strong"),
+                                theme,
+                                row(
+                                        logo,
+                                        button(
+                                                "Chọn logo",
+                                                "soft",
+                                                () -> {
+                                                    try {
+                                                        var encoded = choose(screen, 30000);
+                                                        if (encoded != null) {
+                                                            patch.addProperty("logo", encoded);
+                                                            logo.setImage(image(encoded));
+                                                        }
+                                                    } catch (Exception invalid) {
+                                                        screen.notifyUser(invalid.getMessage());
+                                                    }
+                                                }),
+                                        button(
+                                                "Bỏ logo",
+                                                "soft",
+                                                () -> {
+                                                    patch.addProperty("logo", "");
+                                                    logo.setImage(null);
+                                                })),
+                                label(
+                                        "PNG hoặc JPEG · tối đa 30 KB · cạnh dài nhất 1.600 px",
+                                        "muted"));
+                readers.add(
+                        () -> {
+                            patch.addProperty("name", title.getText().strip());
+                            patch.addProperty(
+                                    "theme",
+                                    keys.get(theme.getSelectionModel().getSelectedIndex()));
+                        });
+            }
+            case 1 -> {
+                fields.getChildren()
+                        .addAll(
+                                label("Giới hạn hệ thống", "section"),
+                                wrap(
+                                        "Hệ thống chọn SFU theo tải khi mở phòng. Phòng Cá nhân luôn dành cho hai người.",
+                                        "muted"));
+                var grid = new GridPane();
+                grid.setHgap(18);
+                grid.setVgap(10);
+                var reset = new ArrayList<Runnable>();
+                int i = 0;
+                for (var k : Limit.values()) {
+                    int def = k.initial;
+                    var f = field(p.has(k.name()) ? str(p, k.name()) : "" + def, "");
+                    f.setPrefColumnCount(6);
+                    var title = wrap(k.title, "strong");
+                    title.setMinHeight(36);
+                    grid.add(
+                            new VBox(4, title, row(f, label(k.min + " – " + k.max, "muted"))),
+                            i % 2,
+                            i / 2);
+                    reset.add(() -> f.setText("" + def));
+                    readers.add(
+                            () -> {
+                                int v = Integer.parseInt(f.getText().strip());
+                                if (v < k.min || v > k.max) {
+                                    f.requestFocus();
+                                    throw new IllegalArgumentException();
+                                }
+                                patch.addProperty(k.name(), v);
+                            });
+                    i++;
+                }
+                for (int j = 0; j < 2; j++) {
+                    var c = new ColumnConstraints();
+                    c.setPercentWidth(50);
+                    grid.getColumnConstraints().add(c);
+                }
+                fields.getChildren()
+                        .addAll(
+                                grid,
+                                button(
+                                        "Đặt lại mặc định",
+                                        "soft",
+                                        () -> reset.forEach(Runnable::run)));
+            }
+            case 2 -> {
+                var mode = new ComboBox<String>();
+                mode.getItems().addAll("Tắt", "Chỉ thông báo", "Thông báo và chặn vào phòng mới");
+                var keys = List.of("OFF", "NOTICE", "BLOCK");
+                mode.getSelectionModel().select(Math.max(0, keys.indexOf(str(p, "mode"))));
+                var msg = new TextArea(str(p, "notice"));
+                msg.setWrapText(true);
+                msg.setPrefRowCount(3);
+                var start = field(local(str(p, "start")), "Bắt đầu ngay");
+                var end = field(local(str(p, "end")), "Đến khi tắt");
+                fields.getChildren()
+                        .addAll(
+                                label("Thông báo bảo trì", "section"),
+                                mode,
+                                label("Nội dung · tối đa 500 ký tự", "strong"),
+                                msg,
+                                wrap(
+                                        "Giờ Việt Nam · nhập theo dạng 2026-12-20 22:30 hoặc để"
+                                            + " trống.",
+                                        "muted"),
+                                row(
+                                        grow(new VBox(6, label("Bắt đầu", "strong"), start)),
+                                        grow(new VBox(6, label("Kết thúc", "strong"), end))));
+                readers.add(
+                        () -> {
+                            patch.addProperty(
+                                    "mode", keys.get(mode.getSelectionModel().getSelectedIndex()));
+                            patch.addProperty("notice", msg.getText().strip());
+                            patch.addProperty("start", instant(start));
+                            patch.addProperty("end", instant(end));
+                        });
+            }
+            case 3 -> {
+                fields.getChildren()
+                        .addAll(
+                                label("Phát hành phiên bản", "section"),
+                                wrap(
+                                        "Chỉ công bố sau khi triển khai Web hoặc tải bộ cài Desktop"
+                                            + " đã ký lên HTTPS. Để trống phiên bản để dừng thông"
+                                            + " báo.",
+                                        "muted"));
+                String[] names = {
+                    "Desktop · phiên bản x.y.z",
+                    "Đường dẫn HTTPS đến bộ cài",
+                    "Chữ ký Ed25519 (Base64)",
+                    "Web · phiên bản x.y.z",
+                    "Nội dung cập nhật"
+                };
+                int i = 0;
+                for (String key : List.of("version", "url", "signature", "webVersion", "notes")) {
+                    var input = field(str(p, key), names[i]);
+                    fields.getChildren().addAll(label(names[i++], "strong"), input);
+                    readers.add(() -> patch.addProperty(key, input.getText().strip()));
+                }
+                save.setText("Công bố phiên bản");
+            }
+        }
+        fields.getChildren().add(row(gap(), save));
+        body.getChildren().setAll(fields);
+    }
+
+    private static String local(String iso) {
+        return iso.isBlank()
+                ? ""
+                : Instant.parse(iso)
+                        .atOffset(ZoneOffset.ofHours(7))
+                        .toLocalDateTime()
+                        .toString()
+                        .substring(0, 16)
+                        .replace('T', ' ');
+    }
+
+    private static String instant(TextField field) {
+        return field.getText().isBlank()
+                ? ""
+                : LocalDateTime.parse(field.getText().strip().replace(' ', 'T'))
+                        .toInstant(ZoneOffset.ofHours(7))
+                        .toString();
+    }
+
+    static Image image(String s) {
+        return new Image(new java.io.ByteArrayInputStream(Base64.getDecoder().decode(s)));
+    }
+
+    static String choose(javafx.scene.Node owner, int max) throws Exception {
+        var chooser = new FileChooser();
+        chooser.getExtensionFilters()
+                .add(new FileChooser.ExtensionFilter("PNG / JPEG", "*.png", "*.jpg", "*.jpeg"));
+        var file = chooser.showOpenDialog(owner.getScene().getWindow());
+        if (file == null) return null;
+        if (file.length() > max)
+            throw new IllegalArgumentException("Ảnh vượt quá " + max / 1000 + " KB.");
+        String data =
+                Base64.getEncoder().encodeToString(java.nio.file.Files.readAllBytes(file.toPath()));
+        if (image(data).isError()) throw new IllegalArgumentException("Ảnh không hợp lệ.");
+        return data;
+    }
+
+    void support() {
+        var keyword = field("", "Tìm tên hoặc nội dung");
+        var state = new ComboBox<String>();
+        state.getItems().addAll("Mọi trạng thái", "Chưa xử lý", "Đang xử lý", "Đã giải quyết");
+        state.getSelectionModel().selectFirst();
+        var type = new ComboBox<String>();
+        type.getItems().addAll("Mọi loại", "Báo lỗi", "Đề xuất", "Trợ giúp");
+        type.getSelectionModel().selectFirst();
+        Runnable find =
+                () -> {
+                    filter.addProperty("search", keyword.getText());
+                    filter.addProperty(
+                            "state",
+                            List.of("", "OPEN", "WORKING", "DONE")
+                                    .get(state.getSelectionModel().getSelectedIndex()));
+                    filter.addProperty(
+                            "kind",
+                            List.of("", "BUG", "IDEA", "HELP")
+                                    .get(type.getSelectionModel().getSelectedIndex()));
+                    list("ADMIN_FEEDBACK", 0);
+                };
+        keyword.setOnAction(e -> find.run());
+        body.getChildren()
+                .addAll(card(row(keyword, type, state, button("Lọc", "ink", find))), rows, next);
+        list("ADMIN_FEEDBACK", 0);
+        screen.load(
+                "APP_PROFILE",
+                new JsonObject(),
+                p -> {
+                    var faq = new TextArea(str(p, "faq"));
+                    faq.setWrapText(true);
+                    faq.setPrefRowCount(4);
+                    var box =
+                            new TitledPane(
+                                    "Hướng dẫn và câu hỏi thường gặp",
+                                    card(
+                                            faq,
+                                            button(
+                                                    "Lưu hướng dẫn",
+                                                    "ink",
+                                                    () -> {
+                                                        var b = new JsonObject();
+                                                        b.add("revision", p.get("revision"));
+                                                        b.addProperty("faq", faq.getText());
+                                                        screen.load(
+                                                                "ADMIN_SAVE",
+                                                                b,
+                                                                r -> screen.saved());
+                                                    })));
+                    box.setExpanded(false);
+                    body.getChildren().add(0, box);
+                });
+    }
+
+    void list(String type, long cursor) {
+        int current = ++queryId;
+        if (cursor == 0) {
+            rows.getChildren().clear();
+            selected.clear();
+            delete.setDisable(true);
+            if (type.equals("ADMIN_TRASH")) {
+                delete.setText("Xóa vĩnh viễn");
+                all.setSelected(false);
+                all.setOnAction(
+                        e ->
+                                rows.getChildren()
+                                        .forEach(
+                                                n -> {
+                                                    if (n instanceof HBox line
+                                                            && line.getChildren().get(0)
+                                                                    instanceof CheckBox box)
+                                                        box.setSelected(all.isSelected());
+                                                }));
+                body.getChildren()
+                        .setAll(
+                                card(
+                                        wrap(
+                                                "Chỉ xóa vĩnh viễn. Lịch hẹn và phòng liên kết sẽ"
+                                                    + " bị xóa cùng nhau. Không thể khôi phục.",
+                                                "strong"),
+                                        row(all, gap(), delete),
+                                        rows,
+                                        next));
+            } else if (type.equals("ADMIN_LOG"))
+                body.getChildren().setAll(card(label("Nhật ký quản trị", "section"), rows, next));
+        }
+        filter.addProperty("before", cursor == 0 ? Long.MAX_VALUE : cursor);
+        next.setVisible(false);
+        next.setManaged(false);
+        screen.load(
+                type,
+                filter.deepCopy(),
+                r -> {
+                    if (current != queryId) return;
+                    var items = r.getAsJsonArray("items");
+                    if (items.isEmpty()) rows.getChildren().add(label("Chưa có dữ liệu.", "muted"));
+                    for (var item : items) {
+                        var v = item.getAsJsonObject();
+                        if (type.equals("ADMIN_FEEDBACK")) {
+                            feedback(v);
+                            continue;
+                        }
+                        boolean trash = type.equals("ADMIN_TRASH");
+                        var title = str(v, "title");
+                        String info =
+                                trash
+                                        ? (str(v, "detail").isEmpty()
+                                                ? "Phòng"
+                                                : "Phòng và lịch hẹn #" + str(v, "detail"))
+                                        : str(v, "detail");
+                        var line =
+                                row(
+                                        grow(
+                                                new VBox(
+                                                        4,
+                                                        wrap(title, "strong"),
+                                                        wrap(
+                                                                info + "  ·  " + str(v, "owner"),
+                                                                "muted"))),
+                                        label(str(v, "date"), "muted"));
+                        if (trash) {
+                            var mark = new CheckBox();
+                            long id = v.get("id").getAsLong();
+                            mark.selectedProperty()
+                                    .addListener(
+                                            (o, a, b) -> {
+                                                if (b) selected.add(id);
+                                                else selected.remove(id);
+                                                delete.setDisable(selected.isEmpty());
+                                                delete.setText(
+                                                        "Xóa vĩnh viễn (" + selected.size() + ")");
+                                            });
+                            line.getChildren().add(0, mark);
+                        }
+                        line.getStyleClass().add("line");
+                        rows.getChildren().add(line);
+                    }
+                    if (yes(r, "more")) {
+                        next.setText(type.equals("ADMIN_TRASH") ? "Trang sau" : "Xem thêm");
+                        next.setVisible(true);
+                        next.setManaged(true);
+                        next.setOnAction(
+                                e -> {
+                                    if (type.equals("ADMIN_TRASH")) {
+                                        all.setSelected(false);
+                                        selected.clear();
+                                        rows.getChildren().clear();
+                                        delete.setText("Xóa vĩnh viễn");
+                                        delete.setDisable(true);
+                                    }
+                                    list(
+                                            type,
+                                            items.get(items.size() - 1)
+                                                    .getAsJsonObject()
+                                                    .get("id")
+                                                    .getAsLong());
+                                });
+                    }
+                });
+    }
+
+    private void purge() {
+        if (selected.isEmpty()
+                || !confirm(
+                        screen,
+                        "Xóa vĩnh viễn " + selected.size() + " mục?",
+                        "Dữ liệu phòng và lịch liên kết sẽ bị xóa. Không thể hoàn tác.")) return;
+        var request = new JsonObject();
+        request.add("ids", new Gson().toJsonTree(selected));
+        screen.load(
+                "ADMIN_PURGE",
+                request,
+                r -> {
+                    screen.notifyUser("Đã xóa các mục đã chọn.");
+                    list("ADMIN_TRASH", 0);
+                });
+    }
+
+    static String kind(String v) {
+        return switch (v) {
+            case "BUG" -> "Báo lỗi";
+            case "IDEA" -> "Đề xuất";
+            default -> "Trợ giúp";
+        };
+    }
+
+    static String state(String v) {
+        return switch (v) {
+            case "DONE" -> "Đã giải quyết";
+            case "WORKING" -> "Đang xử lý";
+            default -> "Chưa xử lý";
+        };
+    }
+
+    private void feedback(JsonObject item) {
+        var status = new ComboBox<String>();
+        status.getItems().addAll("Chưa xử lý", "Đang xử lý", "Đã giải quyết");
+        status.setValue(state(str(item, "state")));
+        var answer = field(str(item, "reply"), "Trả lời người dùng");
+        var id = new JsonObject();
+        id.add("id", item.get("id"));
+        var top =
+                row(
+                        label(kind(str(item, "title")), "tag"),
+                        label(str(item, "owner"), "strong"),
+                        gap(),
+                        label(str(item, "date"), "muted"));
+        if (yes(item, "image"))
+            top.getChildren()
+                    .add(
+                            button(
+                                    "Xem ảnh",
+                                    "small",
+                                    () ->
+                                            screen.load(
+                                                    "ADMIN_IMAGE",
+                                                    id,
+                                                    r -> {
+                                                        var dialog = new Dialog<Void>();
+                                                        dialog.initOwner(
+                                                                screen.getScene().getWindow());
+                                                        dialog.setTitle("Ảnh đính kèm");
+                                                        var img =
+                                                                new ImageView(
+                                                                        image(str(r, "image")));
+                                                        img.setPreserveRatio(true);
+                                                        img.setFitWidth(650);
+                                                        img.setFitHeight(450);
+                                                        dialog.getDialogPane().setContent(img);
+                                                        dialog.getDialogPane()
+                                                                .getButtonTypes()
+                                                                .add(ButtonType.CLOSE);
+                                                        dialog.show();
+                                                    })));
+        rows.getChildren()
+                .add(
+                        card(
+                                top,
+                                wrap(str(item, "detail"), "normal"),
+                                row(
+                                        status,
+                                        answer,
+                                        button(
+                                                "Lưu và gửi",
+                                                "ink",
+                                                () -> {
+                                                    var q = id.deepCopy();
+                                                    q.addProperty(
+                                                            "state",
+                                                            List.of("OPEN", "WORKING", "DONE")
+                                                                    .get(
+                                                                            status.getSelectionModel()
+                                                                                    .getSelectedIndex()));
+                                                    q.addProperty("reply", answer.getText());
+                                                    screen.load(
+                                                            "ADMIN_REPLY",
+                                                            q,
+                                                            r -> {
+                                                                screen.notifyUser(
+                                                                        "Đã cập nhật phản hồi.");
+                                                                list("ADMIN_FEEDBACK", 0);
+                                                            });
+                                                }))));
+    }
+}

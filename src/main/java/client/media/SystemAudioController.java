@@ -197,7 +197,7 @@ final class SystemAudioController implements AutoCloseable {
         ui(() -> pending.set(true));
         try {
             capture = new NativeAudioSession(true, true, null, null);
-            publisher = capture.publisher();
+            publisher = capture.ice(signaling).publisher();
             var body = new JsonObject();
             body.addProperty("sdp", publisher.offer());
             body.addProperty("publication", parent);
@@ -316,7 +316,7 @@ final class SystemAudioController implements AutoCloseable {
                         new NativeAudioSession(
                                 headless, false, null, headless ? null : speaker.get());
             var peer =
-                    receive.subscriber(
+                    receive.ice(signaling).subscriber(
                             count ->
                                     received.computeIfAbsent(target, ignored -> new AtomicLong())
                                             .addAndGet(count));

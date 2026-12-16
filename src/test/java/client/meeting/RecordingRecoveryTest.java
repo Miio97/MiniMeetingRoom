@@ -100,7 +100,7 @@ class RecordingRecoveryTest {
         var link = new AtomicReference<SignalingClient>();
         var offline = new AtomicBoolean();
         var json = new Gson();
-        try (var rooms = new RoomService(new RoomRepository(db), clock, "rec-test", new byte[32], 20,
+        try (var rooms = new RoomService(new RoomRepository(db), clock, "rec-test", new byte[32],
                      e -> server.get().event(e.recipientConnectionId(), e.type(), e.roomId(), e.revision(),
                              json.toJsonTree(e.body()).getAsJsonObject()));
              var handler = new MeetingHandler(rooms, null, db, null);

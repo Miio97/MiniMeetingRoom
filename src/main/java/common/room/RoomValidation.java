@@ -3,9 +3,6 @@ package common.room;
 import java.util.Locale;
 
 public final class RoomValidation {
-    public static final int MIN_CAPACITY = 2;
-    public static final int MAX_CAPACITY = 50;
-    public static final int DEFAULT_CAPACITY = 10;
 
     private RoomValidation() {}
 
@@ -38,11 +35,5 @@ public final class RoomValidation {
             }
         } else if (value.toUpperCase(Locale.ROOT).matches("MMR-[A-Z0-9]{4,16}")) return null;
         return "Thông tin phòng không hợp lệ. Vui lòng chọn phòng lại.";
-    }
-
-    public static String capacityError(int capacity) {
-        return capacity < MIN_CAPACITY || capacity > MAX_CAPACITY
-                ? "Số người tối đa phải từ " + MIN_CAPACITY + " đến " + MAX_CAPACITY + "."
-                : null;
     }
 }

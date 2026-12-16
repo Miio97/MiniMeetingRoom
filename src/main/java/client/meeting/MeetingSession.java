@@ -207,7 +207,7 @@ public final class MeetingSession implements AutoCloseable {
                         "VIDEO_RESUME",
                         "AUDIO_PAUSE",
                         "AUDIO_RESUME",
-                        "DIRECT_ANSWER", "DIRECT_RELAY", "MEDIA_WATCH")
+                        "ICE_CONFIG", "DIRECT_ANSWER", "DIRECT_FAILED", "DIRECT_TURN", "MEDIA_WATCH")
                 .contains(type))
             return CompletableFuture.failedFuture(new SignalException("INVALID_REQUEST"));
         final RoomSnapshot expected = snapshot;
@@ -330,11 +330,6 @@ public final class MeetingSession implements AutoCloseable {
         return video;
     }
 
-    public int maxRoomCapacity() {
-        SignalingClient c = client;
-        return c != null ? c.serverMaxParticipants() : 20;
-    }
-
     private synchronized void closeVideo() {
         if (video != null) {
             video.close();
@@ -383,6 +378,30 @@ public final class MeetingSession implements AutoCloseable {
                     }
                     inbox.set(result);
                 }));
+    }
+
+    private volatile java.util.function.Consumer<JsonObject> applicationChange = body -> {};
+
+    public void onApplicationChange(java.util.function.Consumer<JsonObject> listener) { applicationChange = listener; }
+
+    public CompletableFuture<JsonObject> applicationRequest(String type, JsonObject body) {
+        return submit(() -> command(type, null, body, UUID.randomUUID().toString()).body());
+    }
+
+    /** Pass the last sfuId from the previous page, or null for the first page. */
+    public CompletableFuture<JsonObject> adminSfuList(String after) {
+        var body = new JsonObject();
+        if (after != null) body.addProperty("after", after);
+        return submit(() -> command("ADMIN_SFU_LIST", null, body, UUID.randomUUID().toString()).body());
+    }
+
+    /** A null sfuId includes all servers. Use the last allocationId as the next cursor. */
+    public CompletableFuture<JsonObject> adminSfuAllocations(String sfuId, boolean activeOnly, Long before) {
+        var body = new JsonObject();
+        if (sfuId != null) body.addProperty("sfuId", sfuId);
+        body.addProperty("activeOnly", activeOnly);
+        if (before != null) body.addProperty("before", before);
+        return submit(() -> command("ADMIN_SFU_ALLOCATIONS", null, body, UUID.randomUUID().toString()).body());
     }
 
     public CompletableFuture<Void> updateInbox(long id, boolean delete) {
@@ -1028,16 +1047,17 @@ public final class MeetingSession implements AutoCloseable {
         });
     }
 
-    public CompletableFuture<RoomPreview> openSchedule(String code) {
+    public CompletableFuture<RoomPreview> openSchedule(String code, String suppliedPin) {
         return submit(() -> {
             JsonObject body = new JsonObject();
             body.addProperty("joinCode", code);
+            body.addProperty("pin", suppliedPin);
             RoomSnapshot opened = decode(command(
                     "SCHEDULE_OPEN", null, body, UUID.randomUUID().toString()), "room", RoomSnapshot.class);
             RoomPreview found = new RoomPreview(
                     opened.roomId(), opened.joinCode(), opened.name(), opened.status(),
                     opened.locked(), opened.capacity(), opened.participants().size());
-            prepare(found, "");
+            prepare(found, suppliedPin);
             return found;
         });
     }
@@ -1787,6 +1807,10 @@ public final class MeetingSession implements AutoCloseable {
                 || connection == null
                 || !Objects.equals(message.connectionId(), connection.connectionId())
                 || message.generation() != connection.generation()) return;
+        if ("APP_CHANGED".equals(message.type())) {
+            Platform.runLater(() -> { if (!closed.get() && client == connection) applicationChange.accept(message.body()); });
+            return;
+        }
         if ("INBOX_CHANGED".equals(message.type())) {
             if (message.body().has("detail")) Platform.runLater(() -> {
                 if (!closed.get() && client == connection) {
@@ -1805,11 +1829,12 @@ public final class MeetingSession implements AutoCloseable {
             applyStage(connection, message.roomId(), message.body());
             return;
         }
-        if ("DIRECT_ANSWER".equals(message.type()) || "DIRECT_RELAY".equals(message.type())) {
+        if (java.util.Set.of("DIRECT_ANSWER", "DIRECT_FAILED", "DIRECT_TURN", "DIRECT_RESET").contains(message.type())) {
             var current = snapshot;
             var controller = video;
-            if (current != null && controller != null && connection == client && current.roomId().equals(message.roomId()))
+            if (current != null && controller != null && connection == client && current.roomId().equals(message.roomId())) {
                 controller.directEvent(message.type(), message.body());
+            }
             return;
         }
         if ("MEDIA_SOURCES".equals(message.type())) {

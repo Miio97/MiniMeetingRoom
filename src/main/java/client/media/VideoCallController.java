@@ -31,8 +31,22 @@ public final class VideoCallController implements AutoCloseable {
 
     private final DirectMedia signaling;
 
+    private final ReadOnlyStringWrapper directNotice = new ReadOnlyStringWrapper("");
+
+    public ReadOnlyStringProperty directNoticeProperty() {
+        return directNotice.getReadOnlyProperty();
+    }
+
     public void directEvent(String type, JsonObject body) {
         signaling.event(type, body);
+        if (!"DIRECT_ANSWER".equals(type)) {
+            String message = switch (type) {
+                case "DIRECT_TURN" -> "Đang truyền qua TURN. Chất lượng camera sẽ giảm để tiết kiệm băng thông.";
+                case "DIRECT_FAILED" -> "Không thể kết nối âm thanh hoặc hình ảnh. Hãy rời phòng rồi vào lại để thử lại.";
+                default -> "";
+            };
+            Platform.runLater(() -> { if (!closed.get()) directNotice.set(message); });
+        }
         roomChanged();
     }
     private final AudioCallController audio;
@@ -689,7 +703,7 @@ public final class VideoCallController implements AutoCloseable {
                     publisherTransport = null;
                 }
             }
-            if (publisher == null) publisher = nativeSession.publisher(input, frames(self.get()), 2500000, Math.min(30, input.fps()), room.get().roomType() != common.meeting.RoomType.PERSONAL);
+            if (publisher == null) publisher = nativeSession.ice(signaling).publisher(input, frames(self.get()), 2500000, Math.min(30, input.fps()), room.get().roomType() != common.meeting.RoomType.PERSONAL);
             if (!inputStarted) {
                 requireWanted(wanted);
                 long before = frames(self.get()).receivedFrames();
@@ -706,7 +720,7 @@ public final class VideoCallController implements AutoCloseable {
                 } catch (SignalException expired) {
                     if (!"MEDIA_REUSE_EXPIRED".equals(expired.code())) throw expired;
                     publisher.close();
-                    publisher = nativeSession.publisher(input, frames(self.get()), 2500000, Math.min(30, input.fps()), room.get().roomType() != common.meeting.RoomType.PERSONAL);
+                    publisher = nativeSession.ice(signaling).publisher(input, frames(self.get()), 2500000, Math.min(30, input.fps()), room.get().roomType() != common.meeting.RoomType.PERSONAL);
                     publisherTransport = null;
                     reused = false;
                 }
@@ -923,7 +937,7 @@ public final class VideoCallController implements AutoCloseable {
             cameraRequestConfirmed |= requested;
             if (activeCamera && requested && DirectMedia.migrate(signaling, "VIDEO", publisher)) {
                 publisher.close();
-                publisher = nativeSession.publisher(input, frames(own), 2500000, Math.min(30, input.fps()), false);
+                publisher = nativeSession.ice(signaling).publisher(input, frames(own), 2500000, Math.min(30, input.fps()), false);
                 var body = new JsonObject();
                 body.addProperty("sdp", publisher.offer());
                 body.addProperty("simulcast", publisher.simulcast());
@@ -1051,7 +1065,7 @@ public final class VideoCallController implements AutoCloseable {
                     || current.participants().stream()
                             .noneMatch(p -> p.participantId().equals(target))) continue;
             if (receiveSession == null) receiveSession = new NativeVideoSession();
-            NativeVideoSession.Peer peer = receiveSession.subscriber(frames(target));
+            NativeVideoSession.Peer peer = receiveSession.ice(signaling).subscriber(frames(target));
             try {
                 JsonObject body = new JsonObject();
                 body.addProperty("source", target);

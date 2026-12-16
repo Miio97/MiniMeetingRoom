@@ -26,9 +26,19 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
 
     private static final Gson JSON = new Gson();
     private final RoomService rooms;
-    private final server.media.VideoCoordinator video;
+    private final server.media.MediaControl video;
     private final ConnectionProvider connections;
     private final server.meeting.RoomCatalog catalog;
+
+    private final server.admin.AdminConsole admin;
+
+    public void startAdmin(SignalingServer server) throws java.sql.SQLException {
+        startAdmin(server, "");
+    }
+
+    public void startAdmin(SignalingServer server, String alertRecipient) throws java.sql.SQLException {
+        admin.start(server, alertRecipient);
+    }
 
     public void catalogChanged() {
         catalog.invalidate();
@@ -102,7 +112,6 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
 
     private static final class ChatRateLimiter {
         private final double capacity = 10.0;
-        private final double refillRate = 5.0; // 5 per second
         private double tokens = 10.0;
         private long lastNanos = System.nanoTime();
 
@@ -110,7 +119,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
             long now = System.nanoTime();
             double elapsed = (now - lastNanos) / 1_000_000_000.0;
             lastNanos = now;
-            tokens = Math.min(capacity, tokens + elapsed * refillRate);
+            tokens = Math.min(capacity, tokens + elapsed * server.admin.AdminPolicy.value(common.admin.Limit.RATE));
             if (tokens >= 1.0) {
                 tokens -= 1.0;
                 return true;
@@ -123,13 +132,13 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
         this(rooms, null, null, null);
     }
 
-    public MeetingHandler(RoomService rooms, server.media.VideoCoordinator video) {
+    public MeetingHandler(RoomService rooms, server.media.MediaControl video) {
         this(rooms, video, null, null);
     }
 
     public MeetingHandler(
             RoomService rooms,
-            server.media.VideoCoordinator video,
+            server.media.MediaControl video,
             ConnectionProvider connections,
             ChatDispatcher dispatcher) {
         this.rooms = rooms;
@@ -138,6 +147,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
         this.dispatcher = dispatcher;
         this.catalog = new server.meeting.RoomCatalog(this.connections);
         rooms.setPreviewAccess(catalog::avatarVisible);
+        this.admin = new server.admin.AdminConsole(rooms, this::catalogChanged);
         this.removeChatListener = rooms.onLiveRoomClosed(chat::removeRoom);
         this.removeInteractionListener = rooms.onLiveRoomClosed(room -> {
             interactions.removeRoom(room);
@@ -191,13 +201,63 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
         String type;
         try {
             switch (request.type()) {
+                case "ADMIN_EFFECT_LIST", "ADMIN_EFFECT_CHUNK", "ADMIN_EFFECT_CHANGE" -> {
+                    if (!connection.desktopTransport()) throw new SignalException("ADMIN_REQUIRED");
+                    var actor = connection.principal();
+                    try {
+                        try (var db = connections.getConnection()) {
+                            SfuAdminQueries.requireAdmin(db, actor.userId());
+                        }
+                        response = admin.effectRequest(request.type(), body, actor,
+                                connection.id(), connection.maxFrameBytes());
+                        type = "APP_RESULT";
+                    } catch (java.sql.SQLException failure) {
+                        System.err.println("ADMIN_EFFECT_FAILED " + failure.getSQLState());
+                        throw new SignalException("DATABASE_UNAVAILABLE");
+                    }
+                }
+                case "APP_PROFILE", "MY_FEEDBACK", "FEEDBACK_NEW", "ADMIN_LIVE", "ADMIN_OVERVIEW", "ADMIN_ADMISSION",
+                        "ADMIN_TRASH", "ADMIN_PURGE", "ADMIN_SAVE", "ADMIN_LOG",
+                        "ADMIN_FEEDBACK", "ADMIN_REPLY", "ADMIN_IMAGE" -> {
+                    boolean privileged = request.type().startsWith("ADMIN_");
+                    if (privileged && !connection.desktopTransport()) throw new SignalException("ADMIN_REQUIRED");
+                    long user = connection.principal().userId();
+                    try (var db = connections.getConnection()) {
+                        if (privileged) SfuAdminQueries.requireAdmin(db, user);
+                        response = admin.request(db, user, request.type(), body);
+                        if (!connection.desktopTransport()) response.remove("admin");
+                        type = "APP_RESULT";
+                    } catch (java.sql.SQLException unavailable) {
+                        System.err.println("ADMIN_QUERY_FAILED " + unavailable.getSQLState());
+                        throw new SignalException("DATABASE_UNAVAILABLE");
+                    }
+                }
+                case "ADMIN_SFU_LIST", "ADMIN_SFU_ALLOCATIONS" -> {
+                    if (!connection.desktopTransport()) throw new SignalException("ADMIN_REQUIRED");
+                    long userId = connection.principal().userId();
+                    try (var db = connections.getConnection()) {
+                        SfuAdminQueries.requireAdmin(db, userId);
+                        if (request.type().equals("ADMIN_SFU_LIST")) {
+                            response = SfuAdminQueries.servers(db, body.has("after") ? text(body, "after", 64) : "");
+                            type = "ADMIN_SFU_PAGE";
+                        } else {
+                            response = SfuAdminQueries.allocations(db,
+                                    body.has("sfuId") ? text(body, "sfuId", 64) : "",
+                                    bool(body, "activeOnly", true),
+                                    body.has("before") ? positiveId(body, "before") : Long.MAX_VALUE);
+                            type = "ADMIN_SFU_ALLOCATION_PAGE";
+                        }
+                    } catch (java.sql.SQLException unavailable) {
+                        throw new SignalException("DATABASE_UNAVAILABLE");
+                    }
+                }
                 case "INBOX_SYNC" -> {
                     response = rooms.inbox().page(connection.principal().userId(),
                             body.has("before") ? body.get("before").getAsLong() : 0);
                     type = "INBOX_PAGE";
                 }
                 case "INBOX_READ", "INBOX_DELETE" -> {
-                    long id = bool(body, "all", false) ? 0 : positiveId(body);
+                    long id = bool(body, "all", false) ? 0 : positiveId(body, "id");
                     rooms.inbox().update(connection.principal().userId(), id, request.type().equals("INBOX_DELETE"));
                     type = "INBOX_UPDATED";
                 }
@@ -236,7 +296,12 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                     response.addProperty("ok", true);
                     type = "ROOM_CATALOG_UNWATCHED";
                 }
-                case "DIRECT_ANSWER", "DIRECT_RELAY", "VIDEO_PUBLISH",
+                case "ICE_CONFIG" -> {
+                    rooms.assertMember(connection.id(), request.roomId());
+                    response = server.media.IceServers.forUser(connection.principal().userId(), rooms.fleet().iceAllowed());
+                    type = "ICE_REPLY";
+                }
+                case "DIRECT_ANSWER", "DIRECT_FAILED", "DIRECT_TURN", "VIDEO_PUBLISH",
                         "VIDEO_SUBSCRIBE",
                         "VIDEO_UNSUBSCRIBE",
                         "VIDEO_STOP",
@@ -261,9 +326,14 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                         "VIDEO_RESUME",
                         "AUDIO_PAUSE",
                         "AUDIO_RESUME" -> {
-                    rooms.assertMember(connection.id(), request.roomId());
-                    if (video == null) throw new SignalException("MEDIA_NOT_READY");
-                    response = video.handle(connection, request);
+                    var member = rooms.assertMember(connection.id(), request.roomId());
+                    if (member.roomType() == common.meeting.RoomType.PERSONAL) {
+                        response = rooms.personalMedia(connection.id(), request);
+                    } else {
+                        if (request.type().startsWith("DIRECT_")) throw new SignalException("INVALID_ROOM");
+                        if (video == null) throw new SignalException("MEDIA_NOT_READY");
+                        response = video.handle(connection, request);
+                    }
                     if ("SCREEN_PUBLISH".equals(request.type())) {
                         rooms.withChatMember(connection.id(), request.roomId(), () -> {
                             interactions.clear(request.roomId(), "screen");
@@ -300,7 +370,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                             new CreateRoomParams(
                                     text(body, "name", 100),
                                     text(body, "pin", 6),
-                                    integer(body, "capacity"),
+                                    body.has("capacity") ? integer(body, "capacity") : 0,
                                     bool(body, "locked", false),
                                     body.has("roomType") ? text(body, "roomType", 30) : null);
                     var room = rooms.create(connection.principal(), request.requestId(), params);
@@ -337,7 +407,8 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                     type = cancel ? "SCHEDULE_CANCELLED" : "SCHEDULE_EDITED";
                 }
                 case "SCHEDULE_OPEN" -> {
-                    var room = rooms.openSchedule(connection.principal(), text(body, "joinCode", 20));
+                    var room = rooms.openSchedule(connection.principal(), text(body, "joinCode", 20),
+                            body.has("pin") ? text(body, "pin", 6) : "");
                     response.add("room", JSON.toJsonTree(room));
                     type = "SCHEDULE_OPENED";
                 }
@@ -608,7 +679,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                                             text(request.body(), "content", 4000)
                                                     .replaceAll("[\\p{Cntrl}&&[^\\r\\n\\t]]", "")
                                                     .strip();
-                                    if (content.isEmpty() || content.length() > 2000)
+                                    if (content.isEmpty() || content.length() > server.admin.AdminPolicy.value(common.admin.Limit.CHAT))
                                         throw new SignalException("INVALID_REQUEST");
                                     String nonce =
                                             request.body().has("clientMessageId")
@@ -714,6 +785,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
 
     @Override
     public void disconnected(SignalingServer.Connection connection, String reason) {
+        admin.discardUpload(connection.id());
         boardViews.remove(connection.id());
         catalog.unsubscribe(connection.id());
         catalog.invalidate();
@@ -736,6 +808,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
     @Override
     public void close() {
         stageTimer.shutdownNow();
+        admin.close();
         catalog.close();
         chat.close();
         interactions.close();
@@ -980,9 +1053,9 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
         });
     }
 
-    private static long positiveId(JsonObject body) throws SignalException {
+    private static long positiveId(JsonObject body, String field) throws SignalException {
         try {
-            long id = body.getAsJsonPrimitive("id").getAsBigDecimal().longValueExact();
+            long id = body.getAsJsonPrimitive(field).getAsBigDecimal().longValueExact();
             if (id > 0) return id;
         } catch (RuntimeException invalid) {
             throw new SignalException("INVALID_REQUEST");

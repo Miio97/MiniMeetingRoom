@@ -1,5 +1,7 @@
 package server.meeting;
 
+import server.admin.AdminPolicy;
+
 import com.google.gson.*;
 
 import common.room.RoomInfo;
@@ -227,7 +229,8 @@ public final class RoomCatalog implements AutoCloseable {
                                     + " Thanh_Vien_Phong h WHERE h.Ma_Phong=p.Ma_Phong AND"
                                     + " h.Ma_Nguoi_Dung=?)) AND NOT EXISTS (SELECT 1 FROM"
                                     + " MMR_Phong_Van_Hanh y WHERE y.Ma_Phong=p.Ma_Phong AND"
-                                    + " y.Server_Epoch='reserved') ORDER BY "
+                                    + " y.Server_Epoch='reserved') "
+                                    + AdminPolicy.excludeTrash("p") + " ORDER BY "
                                         + priority
                                         + (watch.recent ? "recentAt DESC," : "")
                                         + "p.Ngay_Tao DESC,p.Ma_Phong DESC LIMIT ?")) {

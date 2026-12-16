@@ -26,6 +26,7 @@ public final class ScheduleScreen extends Workspace {
     private final String token;
     private LocalDate date = VietnamTime.today();
     private List<ScheduledMeeting> meetings = List.of();
+    private int openWindowMinutes = 10;
     private boolean list, disposed, pending;
     private int revision;
     private String loadState;
@@ -110,6 +111,7 @@ public final class ScheduleScreen extends Workspace {
                 return;
             }
             loadState = null;
+            openWindowMinutes = board.openWindowMinutes();
             meetings = board.meetings().stream().sorted(java.util.Comparator.comparing(m -> Instant.parse(m.startsAt()))).toList();
             form.slots(board.slots().stream().filter(slot ->
                     Instant.parse(slot).atZone(VietnamTime.ZONE).toLocalDate().equals(date)).toList());
@@ -251,8 +253,9 @@ public final class ScheduleScreen extends Workspace {
                 Ui.label(VietnamTime.formatDateTime(m.startsAt()), "strong"), Ui.spacer(), state);
         dateRow.getStyleClass().add("meeting-details-time");
         var info = Ui.column(12, copy, dateRow);
+        var hasPin = new javafx.beans.property.SimpleBooleanProperty(m.hasPin());
         if (m.hasPin() || m.reserved()) info.getChildren().add(RoomPinView.detailsRow(manager, m.joinCode(),
-                m.reserved() ? Instant.parse(m.startsAt()) : null, m.hasPin()));
+                m.reserved() ? Instant.parse(m.startsAt()) : null, hasPin));
         info.setId("meeting-details");
         info.getStyleClass().add("sheet");
         info.setAccessibleText("Chi tiết lịch họp");
@@ -269,7 +272,7 @@ public final class ScheduleScreen extends Workspace {
         enter.getStyleClass().add("primary");
         enter.setDefaultButton(true);
         var start = Instant.parse(m.startsAt());
-        var end = start.plus(ScheduledMeeting.OPEN_WINDOW);
+        var end = start.plus(java.time.Duration.ofMinutes(openWindowMinutes));
         var available = new javafx.beans.property.SimpleBooleanProperty();
         enter.disableProperty().bind(available.not());
         Runnable update = () -> {
@@ -314,10 +317,12 @@ public final class ScheduleScreen extends Workspace {
                         form.editing != null && form.editing.joinCode().equals(m.joinCode()));
         });
         enter.setOnAction(e -> {
+            String pin = RoomPinView.prompt(manager.stage(), hasPin.get());
+            if (pin == null) return;
             dismiss.run();
             if (!active()) return;
             busy(true);
-            manager.requestOpenSchedule(m.joinCode(), room -> {
+            manager.requestOpenSchedule(m.joinCode(), pin, room -> {
                 if (active()) manager.preJoin(room);
             }, failure -> {
                 if (active()) {

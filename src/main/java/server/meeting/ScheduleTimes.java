@@ -9,7 +9,6 @@ import java.util.List;
 
 final class ScheduleTimes {
     static final Duration REMINDER_LEAD = Duration.ofMinutes(10);
-    static final Duration OPEN_WINDOW = common.meeting.ScheduledMeeting.OPEN_WINDOW;
     private static final Duration MINIMUM_LEAD = Duration.ofMinutes(15);
     private static final ZoneId VIETNAM = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final long SLOT_SECONDS = Duration.ofMinutes(15).toSeconds();
@@ -48,7 +47,11 @@ final class ScheduleTimes {
         return floor.isBefore(earliest) ? floor.plusSeconds(SLOT_SECONDS) : floor;
     }
 
+    static Duration openWindow() {
+        return Duration.ofMinutes(server.admin.AdminPolicy.value(common.admin.Limit.WINDOW));
+    }
+
     static boolean canOpen(Instant start, Instant now) {
-        return !now.isBefore(start) && now.isBefore(start.plus(OPEN_WINDOW));
+        return !now.isBefore(start) && now.isBefore(start.plus(openWindow()));
     }
 }
