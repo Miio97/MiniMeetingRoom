@@ -66,12 +66,6 @@ public final class RoomRepository {
     private final ConnectionProvider connections;
     private final boolean routines;
     private final RoomRoutineClient routineClient;
-    private int participantPolicy = 50;
-
-    void participantPolicy(int maximum) {
-        participantPolicy = maximum;
-    }
-
     private volatile RoomReopenGuard reopenGuard = RoomReopenGuard::requireEmpty;
 
     public void setReopenGuard(RoomReopenGuard guard) {
@@ -245,16 +239,20 @@ public final class RoomRepository {
                                 + " Ma_Phong, Ma_Thanh_Vien_Phong, Participant_Opaque_ID, Ngay_Tao,"
                                 + " Het_Han_Luc FROM MMR_Yeu_Cau_Phong WHERE 1=0")
                     .close();
-            if (routines)
+            if (routines) {
+                try (var rows = statement.executeQuery("SELECT COUNT(*) FROM MMR_Server_Control WHERE Node_ID IN ('backend','sfu-01','sfu-02','stun')")) {
+                    if (!rows.next() || rows.getInt(1) != 4) throw new SQLException("SERVER_CONTROL_NOT_READY");
+                }
                 try (ResultSet rows =
                         statement.executeQuery(
                                 "SELECT COUNT(*) FROM information_schema.ROUTINES WHERE"
                                     + " ROUTINE_SCHEMA=DATABASE() AND ROUTINE_TYPE='PROCEDURE' AND"
                                     + " ROUTINE_NAME IN"
-                                    + " ('mmr_create_room_v2','mmr_join_room_v1','mmr_exit_room_v1','mmr_internal_session_v1','mmr_internal_receipt_v1','mmr_internal_result_v1')")) {
+                                    + " ('mmr_create_room_v3','mmr_join_room_v2','mmr_exit_room_v1','mmr_internal_session_v1','mmr_internal_receipt_v1','mmr_internal_result_v1')")) {
                     if (!rows.next() || rows.getInt(1) != 6)
                         throw new SQLException("ROOM_ROUTINES_NOT_READY");
                 }
+            }
         }
     }
 
@@ -301,6 +299,34 @@ public final class RoomRepository {
         });
     }
 
+    private static void capacity(PreparedStatement statement, int index, RoomType type) throws SQLException {
+        if (type == RoomType.PERSONAL) statement.setInt(index, 2);
+        else statement.setNull(index, java.sql.Types.SMALLINT);
+    }
+
+    private void assign(Connection db, long id, String session, String sfu) throws SQLException {
+        if (!routines || sfu == null) return;
+        try (var q = db.prepareStatement("INSERT INTO Phan_Bo_Phong_SFU(Ma_Phong,Room_Opaque_ID,Ma_SFU) VALUES(?,?,?)")) {
+            q.setLong(1,id);
+            q.setString(2,session);
+            q.setString(3,sfu);
+            q.executeUpdate();
+        }
+    }
+
+    void restoreRoute(StoredRoom room, server.admin.ServerFleet.Opening opening) throws SQLException {
+        if (!routines || room == null || room.roomType() == RoomType.PERSONAL || room.status() == RoomStatus.CLOSED)
+            return;
+        try (var db = connections.getConnection();
+                var q = db.prepareStatement("SELECT Ma_SFU FROM Phan_Bo_Phong_SFU WHERE Room_Opaque_ID=? AND Dang_Phan_Bo=1")) {
+            q.setString(1,room.roomId());
+            try (var row = q.executeQuery()) {
+                if (!row.next()) throw new RoomException("REQUEST_ALREADY_ENDED");
+                opening.restore(row.getString(1));
+            }
+        }
+    }
+
     CreateResult create(
             SessionPrincipal principal,
             String requestId,
@@ -311,7 +337,7 @@ public final class RoomRepository {
             String code,
             String name,
             String pinHash,
-            int capacity,
+            String sfu,
             boolean locked,
             RoomType roomType,
             boolean admissionAllowed,
@@ -320,7 +346,7 @@ public final class RoomRepository {
         if (routines) {
             var reply =
                     routineClient.invoke(
-                            "mmr_create_room_v2",
+                            "mmr_create_room_v3",
                             principal.sessionId(),
                             principal.userId(),
                             principal.tokenHash(),
@@ -332,10 +358,7 @@ public final class RoomRepository {
                             code,
                             name,
                             pinHash,
-                            capacity,
-                            locked,
-                            participantPolicy,
-                            admissionAllowed, roomType.id);
+                            locked, admissionAllowed, roomType.id, sfu);
             var stored = RoomRoutineClient.room(reply.result(), roomType);
             if (stored != null) try (var connection = connections.getConnection()) { roomTypes.store(connection, stored.id(), displayType); }
             return new CreateResult(stored, reply.replay());
@@ -362,7 +385,7 @@ public final class RoomRepository {
                         statement.setString(3, pinHash);
                         statement.setLong(4, principal.userId());
                         statement.setBoolean(5, locked);
-                        statement.setInt(6, capacity);
+                        capacity(statement, 6, roomType);
                         timestamp(statement, 7, now);
                         statement.setInt(8, roomType.id);
                         statement.executeUpdate();
@@ -408,7 +431,7 @@ public final class RoomRepository {
             String epoch,
             String roomId,
             String identifier,
-            int maxParticipants,
+            server.admin.ServerFleet.Opening opening,
             boolean admissionAllowed,
             java.util.function.LongPredicate historyReady,
             Instant now)
@@ -431,8 +454,6 @@ public final class RoomRepository {
                             throw new RoomException("REQUEST_ALREADY_ENDED");
                         if (previous.hostId() != principal.userId())
                             throw new RoomException("HOST_REQUIRED");
-                        if (previous.capacity() > maxParticipants)
-                            throw new RoomException("ROOM_CAPACITY_POLICY");
                         return new CreateResult(previous, true);
                     }
                     StoredRoom previous;
@@ -462,14 +483,13 @@ public final class RoomRepository {
                     if (previous == null) throw new RoomException("ROOM_NOT_FOUND");
                     if (previous.hostId() != principal.userId())
                         throw new RoomException("HOST_REQUIRED");
-                    if (previous.capacity() > maxParticipants)
-                        throw new RoomException("ROOM_CAPACITY_POLICY");
                     if (!historyReady.test(previous.id()))
                         throw new RoomException("HISTORY_UNAVAILABLE");
                     if (previous.status() != RoomStatus.CLOSED)
                         throw new RoomException("ROOM_ALREADY_ACTIVE");
                     reopenGuard.check(connection, previous.id());
                     if (!admissionAllowed) throw new RoomException("SERVER_CAPACITY");
+                    String sfu = opening.choose(previous.roomType());
                     // End any stale history row defensively; a reopen never resurrects old
                     // membership.
                     try (PreparedStatement statement =
@@ -509,6 +529,7 @@ public final class RoomRepository {
                             null,
                             roomId,
                             now);
+                    assign(connection, previous.id(), roomId, sfu);
                     return new CreateResult(
                             new StoredRoom(
                                     previous.id(),
@@ -563,7 +584,7 @@ public final class RoomRepository {
         if (routines) {
             var reply =
                     routineClient.invoke(
-                            "mmr_join_room_v1",
+                            "mmr_join_room_v2",
                             principal.sessionId(),
                             principal.userId(),
                             principal.tokenHash(),
@@ -574,8 +595,7 @@ public final class RoomRepository {
                             roomId,
                             expectedOpaqueId,
                             participantId,
-                            true,
-                            participantPolicy);
+                            true);
             var value = reply.result();
             return new JoinResult(
                     RoomRoutineClient.room(value, type),
@@ -625,7 +645,7 @@ public final class RoomRepository {
                             }
                         }
                     }
-                    if (count >= Math.min(50, room.capacity()))
+                    if (room.roomType() == RoomType.PERSONAL && count >= 2)
                         throw new RoomException("ROOM_FULL");
                     long membership;
                     try (PreparedStatement statement =
@@ -974,7 +994,7 @@ public final class RoomRepository {
                 rows.getLong(6),
                 status,
                 rows.getBoolean(8),
-                rows.getInt(9),
+                rows.getInt(13) == RoomType.PERSONAL.id ? 2 : 0,
                 rows.getString(10),
                 rows.getString(11),
                 rows.getTimestamp(12, utc()).toInstant().toString(), RoomType.byId(rows.getInt(13)));
@@ -1005,7 +1025,7 @@ public final class RoomRepository {
                         """.formatted(roomTypes.available(connection) ? "x.Loai_Phong" : "NULL"))) {
             query.setLong(1, owner);
             query.setString(2, instance);
-            timestamp(query, 3, now.minus(ScheduleTimes.OPEN_WINDOW));
+            timestamp(query, 3, now.minus(ScheduleTimes.openWindow()));
             try (var rows = query.executeQuery()) {
                 var meetings = new ArrayList<ScheduledMeeting>();
                 while (rows.next()) {
@@ -1082,10 +1102,10 @@ public final class RoomRepository {
                     """)) {
                 timestamp(query, 1, start);
                 query.setLong(2, principal.userId());
-                timestamp(query, 3, now.minus(ScheduleTimes.OPEN_WINDOW));
+                timestamp(query, 3, now.minus(ScheduleTimes.openWindow()));
                 try (var rows = query.executeQuery()) {
                     rows.next();
-                    if (rows.getInt(1) >= 200) throw new RoomException("SCHEDULE_LIMIT_EXCEEDED");
+                    if (rows.getInt(1) >= server.admin.AdminPolicy.value(common.admin.Limit.BOOKINGS)) throw new RoomException("SCHEDULE_LIMIT_EXCEEDED");
                     if (rows.getInt(2) != 0) throw new RoomException("SCHEDULE_TIME_CONFLICT");
                 }
             }
@@ -1099,7 +1119,7 @@ public final class RoomRepository {
                 insert.setString(2, title);
                 insert.setString(3, pinHash);
                 insert.setLong(4, principal.userId());
-                insert.setInt(5, roomType == RoomType.PERSONAL ? 2 : Math.min(20, participantPolicy));
+                capacity(insert, 5, roomType);
                 timestamp(insert, 6, now);
                 insert.setInt(7, roomType.id);
                 insert.executeUpdate();
@@ -1231,7 +1251,7 @@ public final class RoomRepository {
             roomTypes.store(connection, room, roomType);
             if (roomType != null) try (var updateType=connection.prepareStatement("UPDATE Phong_Hop SET Ma_Loai_Phong=?,So_Nguoi_Toi_Da=? WHERE Ma_Phong=?")) {
                 var type=RoomService.type(roomType);
-                updateType.setInt(1,type.id); updateType.setInt(2,type == RoomType.PERSONAL ? 2 : Math.min(20,participantPolicy));
+                updateType.setInt(1,type.id); capacity(updateType, 2, type);
                 updateType.setLong(3,room); updateType.executeUpdate();
             }
             try (var query = connection.prepareStatement("UPDATE Phong_Hop SET Ten_Phong=? WHERE Ma_Phong=?")) {
@@ -1251,7 +1271,7 @@ public final class RoomRepository {
 
     StoredRoom activateSchedule(
             SessionPrincipal principal, String instance, String epoch, String code,
-            boolean admissionAllowed, Instant now) throws SQLException {
+            java.util.function.Predicate<String> pinMatches, boolean admissionAllowed, server.admin.ServerFleet.Opening opening, Instant now) throws SQLException {
         return transaction(connection -> {
             lockSession(connection, principal, now);
             requireCurrentJoinSession(connection, principal, now);
@@ -1276,11 +1296,12 @@ public final class RoomRepository {
             StoredRoom room = loadRoomForUpdate(connection, roomId);
             if (room == null || room.hostId() != principal.userId())
                 throw new RoomException("HOST_REQUIRED");
+            if (room.pinHash() != null && !pinMatches.test(room.pinHash())) throw new RoomException("WRONG_PIN");
             if (epoch.equals(room.epoch()) && room.status() != RoomStatus.CLOSED) return room;
             if (!"reserved".equals(room.epoch())) throw new RoomException("SCHEDULE_ALREADY_OPENED");
             if (now.isBefore(start)) throw new RoomException("SCHEDULE_TOO_EARLY");
             if (!ScheduleTimes.canOpen(start, now)) throw new RoomException("SCHEDULE_EXPIRED");
-            if (room.capacity() > participantPolicy) throw new RoomException("ROOM_CAPACITY_POLICY");
+            String sfu = opening.choose(room.roomType());
             if (!admissionAllowed) throw new RoomException("SERVER_CAPACITY");
 
             try (var update = connection.prepareStatement(
@@ -1294,6 +1315,7 @@ public final class RoomRepository {
                 update.setLong(1, room.id());
                 update.executeUpdate();
             }
+            assign(connection, room.id(), room.roomId(), sfu);
             return loadRoom(connection, room.id());
         });
     }

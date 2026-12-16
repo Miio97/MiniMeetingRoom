@@ -17,6 +17,10 @@ part 'browser_files.dart';
 
 @JS('mmrEffects.camera')
 external JSPromise<web.MediaStream> _cameraWithEffects(web.MediaStream stream);
+@JS('mmrUsesTurn')
+external JSPromise<JSBoolean> _usesTurn(web.RTCPeerConnection peer);
+@JS('mmrTurnLimit')
+external JSPromise<JSAny?> _turnLimit(web.RTCPeerConnection peer);
 @JS('mmrEffects.stop')
 external void _stopEffects(web.MediaStream stream);
 @JS('mmrEffects.permission')
@@ -76,6 +80,10 @@ class _EffectStudioState extends State<_EffectStudio> {
     super.dispose();
   }
 }
+
+@JS('mmrCameraPolicy')
+external void applyCameraPolicy(int kbps, int fps, int height);
+void refreshApplication() => web.window.location.reload();
 
 @JS('mmrInboxSound')
 external void playInboxSound();
@@ -285,7 +293,13 @@ Future<String> gatherOffer(
     peer.addEventListener('icegatheringstatechange', listener);
     try {
       if (peer.iceGatheringState == 'complete') ready.complete();
-      await ready.future.timeout(const Duration(seconds: 12));
+      try {
+        await ready.future.timeout(const Duration(milliseconds: 3500));
+      } on TimeoutException {
+        if (!(peer.localDescription?.sdp.contains('a=candidate:') ?? false)) {
+          await ready.future.timeout(const Duration(seconds: 6));
+        }
+      }
     } finally {
       peer.removeEventListener('icegatheringstatechange', listener);
     }
@@ -303,6 +317,7 @@ class _Peer {
   bool get direct => publication.startsWith('d_');
   int waiting = 0;
   bool simulcast = false;
+  bool checking = false, limited = false;
   String layer = 'low';
   JSFunction? monitor;
   _Peer(
@@ -443,10 +458,10 @@ class BrowserMedia extends MeetingMedia {
   String? _notice;
   bool _disposed = false;
   BrowserMedia(this.signal, this.api);
-  bool _personal = false, _paired = false, _sharing = false, _relay = false;
+  bool _personal = false, _paired = false, _sharing = false;
+  bool _turn = false, _failed = false;
   Timer? _watchdog;
   final _earlyAnswers = <String, String>{};
-  bool get _direct => _personal && !_relay;
 
   @override
   void personalRoom(bool enabled, bool paired, bool sharing) {
@@ -472,15 +487,20 @@ class BrowserMedia extends MeetingMedia {
 
   void _watch(_Peer peer) {
     if (!peer.direct) return;
+    _failed = false;
     final early = _earlyAnswers.remove(peer.publication);
     if (early != null) unawaited(_answer(peer, early));
     _watchdog ??= Timer.periodic(const Duration(seconds: 1), (_) {
       for (final sender in _publishers.values.where((p) => p.direct)) {
         if (!_paired || sender.connection.connectionState == 'connected') {
           sender.waiting = 0;
-        } else if (++sender.waiting >= 5) {
+          if (_paired && !sender.checking && !sender.limited &&
+              (_turn || _watchdog!.tick % 3 == 0)) {
+            unawaited(_checkTurn(sender));
+          }
+        } else if (++sender.waiting >= 15) {
           sender.waiting = 0;
-          unawaited(_requestRelay());
+          unawaited(_reportFailure());
           return;
         }
       }
@@ -497,18 +517,37 @@ class BrowserMedia extends MeetingMedia {
           .toDart;
       sender.waiting = 0;
     } catch (_) {
-      if (_publishers[sender.kind] == sender) await _requestRelay();
+      if (_publishers[sender.kind] == sender) await _reportFailure();
     }
   }
 
-  Future<void> _requestRelay() async {
-    if (!_direct || !signal.connected) return;
+  Future<void> _checkTurn(_Peer sender) async {
+    sender.checking = true;
+    try {
+      if (!_turn) {
+        final relay = (await _usesTurn(sender.connection).toDart).toDart;
+        if (!relay || _turn || _publishers[sender.kind] != sender) return;
+        await signal.request('DIRECT_TURN', {});
+        if (_publishers[sender.kind] != sender) return;
+        _turn = true;
+      }
+      await _turnLimit(sender.connection).toDart;
+      sender.limited = true;
+    } catch (_) {
+      // ICE may change while querying stats. Retry on the next sample.
+    } finally {
+      sender.checking = false;
+    }
+  }
+
+  Future<void> _reportFailure() async {
+    if (!_personal || !signal.connected || _failed || !_paired) return;
+    _failed = true;
     final epoch = _epoch;
     try {
-      await signal.request('DIRECT_RELAY', {});
-      if (epoch == _epoch) await directEvent('DIRECT_RELAY', {});
+      await signal.request('DIRECT_FAILED', {});
     } catch (_) {
-      // Retry on the next watchdog tick if signaling is still live.
+      if (epoch == _epoch) _failed = false;
     }
   }
 
@@ -527,8 +566,20 @@ class BrowserMedia extends MeetingMedia {
       }
       return;
     }
-    if (_relay && !_publishers.values.any((p) => p.direct)) return;
-    _relay = true;
+    if (type == 'DIRECT_TURN' || type == 'DIRECT_FAILED') {
+      if (type == 'DIRECT_TURN') {
+        _turn = true;
+        _notice = 'Đang truyền qua TURN. Chất lượng camera sẽ giảm để tiết kiệm băng thông.';
+      } else {
+        _failed = true;
+        _notice = 'Không thể kết nối âm thanh hoặc hình ảnh. Hãy rời phòng rồi vào lại để thử lại.';
+      }
+      notifyListeners();
+      return;
+    }
+    if (type != 'DIRECT_RESET') return;
+    _earlyAnswers.clear();
+    _turn = _failed = false;
     _watchdog?.cancel();
     _watchdog = null;
     // Reuse the original tracks, especially the user-authorized display stream.
@@ -547,7 +598,7 @@ class BrowserMedia extends MeetingMedia {
         await _publish(kind, stream);
       } catch (_) {
         _feeds.remove('local-$kind');
-        _notice = 'Không thể chuyển luồng sang SFU. Hãy thử bật lại thiết bị.';
+        _notice = 'Không thể tạo lại kết nối trực tiếp. Hãy thử bật lại thiết bị.';
         notifyListeners();
       }
     }
@@ -583,8 +634,22 @@ class BrowserMedia extends MeetingMedia {
     super.dispose();
   }
 
+  Future<JsonMap>? _ice;
+  DateTime _iceUntil = DateTime.fromMillisecondsSinceEpoch(0);
+
   Future<web.RTCPeerConnection> _createPeer() async {
-    final config = await api.request('ice');
+    if (_ice == null || DateTime.now().isAfter(_iceUntil)) {
+      _iceUntil = DateTime.now().add(const Duration(minutes: 45));
+      _ice = api.request('ice');
+    }
+    final pending = _ice!;
+    late JsonMap config;
+    try {
+      config = await pending;
+    } catch (_) {
+      if (_ice == pending) _ice = null;
+      rethrow;
+    }
     return web.RTCPeerConnection(
       ({
             'iceServers': config['iceServers'],
@@ -674,7 +739,7 @@ class BrowserMedia extends MeetingMedia {
       final answer = await signal.request('${kind}_PUBLISH', {
         'sdp': sdp,
         if (simulcast) 'simulcast': true,
-        if (_direct) 'direct': true,
+        if (_personal) 'direct': true,
       }, id: id);
       if (epoch != _epoch) throw const MeetingException('MEDIA_CLOSED');
       if (answer['direct'] != true) {
@@ -688,7 +753,6 @@ class BrowserMedia extends MeetingMedia {
             .toDart;
       }
       final transport = answer['transport'] as String? ?? id;
-      final serverRelayed = _direct && answer['direct'] != true;
       final owned = _Peer(peer, transport, transport, 'self', kind, stream);
       owned.simulcast = simulcast;
       _publishers[kind] = owned;
@@ -753,10 +817,6 @@ class BrowserMedia extends MeetingMedia {
             unawaited(stop(kind).catchError((Object _) {}));
           }
         }).toJS;
-      }
-      // A relay event may have arrived while this publication was in flight.
-      if (serverRelayed || (_relay && owned.direct)) {
-        await directEvent('DIRECT_RELAY', {});
       }
       notifyListeners();
     } catch (error) {
@@ -1115,7 +1175,8 @@ class BrowserMedia extends MeetingMedia {
     _watchdog?.cancel();
     _watchdog = null;
     _earlyAnswers.clear();
-    _personal = _relay = _sharing = _paired = false;
+    _personal = _turn = _failed = _sharing = _paired = false;
+    _ice = null;
     _layerPolicy = {};
     _visible = null;
     _focus = null;

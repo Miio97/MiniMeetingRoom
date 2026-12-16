@@ -87,7 +87,7 @@ public final class LegacyLobbyScreen extends BorderPane {
                                                                 token,
                                                                 result.room().name(),
                                                                 secret,
-                                                                result.room().capacity()),
+                                                                0),
                                                         response -> {
                                                             busy = false;
                                                             if (disposed)

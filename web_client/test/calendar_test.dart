@@ -26,6 +26,8 @@ class CalendarController extends AppController {
   final items = <JsonMap>[];
   bool? bookedPin;
   String? openedCode;
+  String? openedPin;
+  int openWindowMinutes = 10;
   String? requestedPinCode;
   String? savedPin = '012345';
   @override
@@ -44,6 +46,7 @@ class CalendarController extends AppController {
   bool fail = false;
   Completer<JsonMap>? pending;
   JsonMap data(String? day) => {
+    'openWindowMinutes': openWindowMinutes,
     'date': day ?? keyDay(vietnamDay(DateTime.now())),
     'earliestDate': keyDay(vietnamDay(DateTime.now())),
     'slots': ['${day ?? keyDay(vietnamDay(DateTime.now()))}T03:00:00Z'],
@@ -100,8 +103,9 @@ class CalendarController extends AppController {
   }
 
   @override
-  Future<void> openSchedule(String code) async {
+  Future<void> openSchedule(String code, String pin) async {
     openedCode = code;
+    openedPin = pin;
   }
 }
 
@@ -206,15 +210,22 @@ void main() {
     expect(app.bookedPin, isFalse);
     await t.pumpWidget(const SizedBox());
   });
-  testWidgets('Instant room creation uses the same type picker', (t) async {
+  testWidgets('Instant room type changes without a participant limit field', (
+    t,
+  ) async {
     await render(t, const Size(1440, 900));
     await tap(t, find.text('Tạo phòng mới').first);
     expect(find.textContaining('Một ô nổi'), findsNothing);
     await tap(t, find.byKey(const ValueKey('room-type-PERSONAL')));
-    expect(find.text('2 người').hitTestable(), findsOneWidget);
+    expect(find.text('Cá nhân'), findsOneWidget);
+    expect(find.textContaining('Số người tối đa'), findsNothing);
     await tap(t, find.byKey(const ValueKey('room-type-CLASSROOM')));
-    expect(find.text('10 người').hitTestable(), findsOneWidget);
+    expect(find.textContaining('Số người tối đa'), findsNothing);
     expect(find.text('Giảng dạy'), findsOneWidget);
+    await tap(t, find.text('Yêu cầu PIN'));
+    expect(find.text('PIN gồm 4–6 chữ số'), findsOneWidget);
+    await tap(t, find.text('Yêu cầu PIN'));
+    expect(find.text('PIN gồm 4–6 chữ số'), findsNothing);
     await tap(t, find.text('Hủy'));
     await t.pump(const Duration(milliseconds: 300));
     await t.pumpWidget(const SizedBox());
@@ -485,29 +496,48 @@ void main() {
     },
   );
   testWidgets(
-    'Host opens a PIN-protected scheduled room without entering the PIN',
+    'Host must enter PIN within the opening window configured by Admin',
     (t) async {
+      app.openWindowMinutes = 20;
       app.items.add({
         'title': 'Họp nhóm',
         'joinCode': 'existing',
         'hasPin': true,
         'reserved': true,
-        'startsAt': DateTime.now().toUtc().toIso8601String(),
+        'startsAt': DateTime.now()
+            .toUtc()
+            .subtract(const Duration(minutes: 12))
+            .toIso8601String(),
       });
       await render(t, const Size(390, 844));
       await tap(t, find.byKey(const ValueKey('schedule-meeting-existing')));
-      expect(
-        find.descendant(
-          of: find.byType(AlertDialog),
-          matching: find.byType(TextField),
-        ),
-        findsNothing,
-      );
+      final field = find.byKey(const ValueKey('schedule-open-pin'));
+      expect(field, findsOneWidget);
+      await tap(t, find.widgetWithText(FilledButton, 'Mở phòng'));
+      expect(app.openedCode, isNull);
+      await t.enterText(field, '012345');
       await tap(t, find.widgetWithText(FilledButton, 'Mở phòng'));
       expect(app.openedCode, 'existing');
+      expect(app.openedPin, '012345');
       await t.pumpWidget(const SizedBox());
     },
   );
+  testWidgets('Unprotected schedule opens without a PIN prompt', (t) async {
+    app.items.add({
+      'title': 'Họp nhóm',
+      'joinCode': 'public',
+      'hasPin': false,
+      'reserved': true,
+      'startsAt': DateTime.now().toUtc().toIso8601String(),
+    });
+    await render(t, const Size(390, 844));
+    await tap(t, find.byKey(const ValueKey('schedule-meeting-public')));
+    expect(find.byKey(const ValueKey('schedule-open-pin')), findsNothing);
+    await tap(t, find.widgetWithText(FilledButton, 'Mở phòng'));
+    expect(app.openedCode, 'public');
+    expect(app.openedPin, '');
+    await t.pumpWidget(const SizedBox());
+  });
   testWidgets(
     'Loading, failure, retry and offline cannot look like an empty calendar',
     (t) async {

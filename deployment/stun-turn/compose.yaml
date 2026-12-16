@@ -1,0 +1,16 @@
+name: mmr-stun-turn
+services:
+  coturn:
+    image: ${COTURN_IMAGE:?set COTURN_IMAGE}
+    command: ["-c", "/etc/coturn/turnserver.conf"]
+    volumes: ["./config:/etc/coturn:ro"]
+    network_mode: host
+    restart: unless-stopped
+  monitor:
+    image: mmr/monitor:${VERSION:?set VERSION}
+    command: ["${BACKEND:?set BACKEND}", "stun"]
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      MMR_AGENT_KEY: ${AGENT_KEY:?set AGENT_KEY}
+      MMR_MONITOR_INTERFACE: ${INTERFACE:?set INTERFACE}

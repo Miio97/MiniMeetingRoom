@@ -220,7 +220,11 @@ public final class AuthServer implements AutoCloseable {
                 AuthRequest request = new Gson().fromJson(envelope, AuthRequest.class);
                 action = safeAction(request.action());
 
-                response = handler.handle(request);
+                if (rooms != null && ("CREATE_ROOM".equals(action) || "JOIN_ROOM".equals(action)
+                        || "REOPEN_ROOM".equals(action)) && !rooms.fleet().backendAllowed()) {
+                    response = AuthResponse.error("BACKEND_DRAINING",
+                            "Máy chủ đang tạm ngừng mở phòng và nhận người mới.");
+                } else response = handler.handle(request);
             } catch (ChatException e) {
                 response = AuthResponse.error(e.code(), e.getMessage());
             } catch (SQLException e) {

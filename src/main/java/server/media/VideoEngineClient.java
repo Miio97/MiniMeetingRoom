@@ -8,11 +8,18 @@ import common.signaling.SignalException;
 import java.net.URI;
 import java.net.http.*;
 import java.time.Duration;
+import javax.net.ssl.SSLContext;
 
-/** Server-only loopback control. No login token, PIN or DB credential crosses this boundary. */
+/** Local or private HTTPS control. No login token, PIN or DB credential crosses this boundary. */
 public final class VideoEngineClient implements AutoCloseable {
-    private final HttpClient client =
-            HttpClient.newBuilder()
+    private final HttpClient client;
+    private final URI base;
+    private final String secret;
+    private volatile String instance;
+    private long processId;
+
+    private static HttpClient httpClient(SSLContext tls) {
+        var builder = HttpClient.newBuilder()
                     .connectTimeout(Duration.ofSeconds(3))
                     .proxy(
                             new java.net.ProxySelector() {
@@ -24,43 +31,76 @@ public final class VideoEngineClient implements AutoCloseable {
                                         URI uri,
                                         java.net.SocketAddress address,
                                         java.io.IOException error) {}
-                            })
-                    .build();
-    private final URI base;
-    private final String secret;
-    private final String instance;
-    private final long processId;
+                            });
+        if (tls != null) builder.sslContext(tls);
+        return builder.build();
+    }
 
     public VideoEngineClient(int port, String secret) throws Exception {
-        this.base = URI.create("http://127.0.0.1:" + port);
-        this.secret = secret;
-        JsonObject health;
+        this(URI.create("http://127.0.0.1:" + port), secret);
         try {
-            health = request("GET", "/health", null);
+            ensureConnected();
         } catch (Exception failure) {
             client.close();
             throw failure;
         }
-        instance = health.get("instance").getAsString();
-        processId = health.get("pid").getAsLong();
-        if (!instance.matches("[a-f0-9]{32}")) throw new SignalException("ENGINE_UNAVAILABLE");
     }
+
+    public VideoEngineClient(URI base, String secret) {
+        this(base, secret, null);
+    }
+
+    VideoEngineClient(URI base, String secret, SSLContext tls) {
+        if (base.getHost() == null
+                || base.getUserInfo() != null
+                || base.getQuery() != null
+                || base.getFragment() != null
+                || !base.getPath().matches("/?")
+                || !("https".equals(base.getScheme())
+                        || ("http".equals(base.getScheme()) && "127.0.0.1".equals(base.getHost())))
+                || !secret.matches("[A-Za-z0-9_-]{43,128}"))
+            throw new IllegalArgumentException("INVALID_MEDIA_ENDPOINT");
+        this.client = httpClient(tls);
+        this.base = base;
+        this.secret = secret;
+    }
+
+    private synchronized String ensureConnected() throws Exception {
+        if (instance == null) {
+            JsonObject health = request("GET", "/health", null);
+            String id = health.get("instance").getAsString();
+            if (!id.matches("[a-f0-9]{32}")) throw new SignalException("ENGINE_UNAVAILABLE");
+            processId = health.get("pid").getAsLong();
+            instance = id;
+        }
+        return instance;
+    }
+
+    boolean local() { return "127.0.0.1".equals(base.getHost()); }
 
     public long processId() {
         return processId;
     }
 
+    boolean ownsProcess(long pid) throws Exception {
+        ensureConnected();
+        return processId == pid;
+    }
+
     /** One Java adapter long poll, independent of client count and session SQL. */
     public JsonObject sources(long afterRevision) throws Exception {
+        String expected = ensureConnected();
         JsonObject result = request("GET", "/v1/sources?after=" + Math.max(0, afterRevision), null);
-        if (!instance.equals(result.get("instance").getAsString()))
+        if (!expected.equals(result.get("instance").getAsString())) {
+            instance = null;
             throw new SignalException("ENGINE_CHANGED");
+        }
         return result;
     }
 
     public JsonObject control(JsonObject body) throws Exception {
         body = body.deepCopy();
-        body.addProperty("instance", instance);
+        body.addProperty("instance", ensureConnected());
         return request("POST", "/v1/control", body);
     }
 
@@ -108,6 +148,7 @@ public final class VideoEngineClient implements AutoCloseable {
                                 "MEDIA_CLOSED",
                                 "MEDIA_REUSE_EXPIRED")
                         .contains(code)) code = "MEDIA_CONTROL_FAILED";
+                if ("ENGINE_CHANGED".equals(code)) instance = null;
                 throw new SignalException(code);
             }
             return result;

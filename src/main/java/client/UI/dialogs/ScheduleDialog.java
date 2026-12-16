@@ -137,10 +137,11 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
         open.disableProperty().bind(meetings.getSelectionModel().selectedItemProperty().isNull());
         var openRow = Ui.row(12, open);
         meetings.getSelectionModel().selectedItemProperty().addListener((o, old, selected) -> {
+            selectedHasPin = new javafx.beans.property.SimpleBooleanProperty(selected != null && selected.hasPin());
             openRow.getChildren().setAll(open);
             if (selected != null && (selected.hasPin() || selected.reserved()))
                 openRow.getChildren().add(client.UI.components.RoomPinView.button(manager, selected.joinCode(),
-                        selected.reserved() ? java.time.Instant.parse(selected.startsAt()) : null, selected.hasPin()));
+                        selected.reserved() ? java.time.Instant.parse(selected.startsAt()) : null, selectedHasPin));
         });
         openRow.setAlignment(javafx.geometry.Pos.BOTTOM_LEFT);
         var refresh = Ui.button("Làm mới", "secondary", () -> load(null, true));
@@ -281,12 +282,16 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
         }));
     }
 
+    private javafx.beans.property.BooleanProperty selectedHasPin = new javafx.beans.property.SimpleBooleanProperty();
+
     private void open() {
         ScheduledMeeting selected = meetings.getSelectionModel().getSelectedItem();
         if (selected == null) return;
+        String pin = client.UI.components.RoomPinView.prompt(getDialogPane().getScene().getWindow(), selectedHasPin.get());
+        if (pin == null) return;
         busy(true);
         status.setText("Đang mở phòng…");
-        manager.requestOpenSchedule(selected.joinCode(),
+        manager.requestOpenSchedule(selected.joinCode(), pin,
                 room -> {
                     busy(false);
                     setResult(room);

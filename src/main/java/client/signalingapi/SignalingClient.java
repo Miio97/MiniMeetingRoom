@@ -65,7 +65,6 @@ public final class SignalingClient implements AutoCloseable {
     }
     private SignalMessage welcome;
     private volatile int negotiatedMaxBytes;
-    private volatile int serverMaxParticipants = 20;
 
     public SignalingClient(Consumer<SignalMessage> listener) throws IOException {
         this(Settings.load(), null, listener);
@@ -92,10 +91,6 @@ public final class SignalingClient implements AutoCloseable {
 
     public String connectionId() {
         return welcome == null ? null : welcome.connectionId();
-    }
-
-    public int serverMaxParticipants() {
-        return serverMaxParticipants;
     }
 
     public boolean rtcFiles() { return welcome != null && welcome.body().has("rtcFiles") && welcome.body().get("rtcFiles").getAsBoolean(); }
@@ -158,10 +153,6 @@ public final class SignalingClient implements AutoCloseable {
             int remoteLimit = welcome.body().get("maxFrameBytes").getAsBigDecimal().intValueExact();
             if (remoteLimit < 16384 || remoteLimit > 1048576)
                 throw new SignalException("INVALID_WELCOME");
-            if (welcome.body().has("maxParticipants")) {
-                int srvMax = welcome.body().get("maxParticipants").getAsInt();
-                if (srvMax >= 2 && srvMax <= 50) serverMaxParticipants = srvMax;
-            }
             negotiatedMaxBytes = Math.min(remoteLimit, settings.maxBytes());
             state = State.AUTHENTICATING;
             Thread.ofVirtual().name("signal-client-writer").start(() -> writeLoop(output));
@@ -170,11 +161,7 @@ public final class SignalingClient implements AutoCloseable {
             JsonObject body = new JsonObject();
             body.addProperty("token", token);
             body.addProperty("maxFrameBytes", settings.maxBytes());
-            SignalMessage authReply = request("AUTHENTICATE", null, body).get(15, TimeUnit.SECONDS);
-            if (authReply.body() != null && authReply.body().has("maxParticipants")) {
-                int srvMax = authReply.body().get("maxParticipants").getAsInt();
-                if (srvMax >= 2 && srvMax <= 50) serverMaxParticipants = srvMax;
-            }
+            request("AUTHENTICATE", null, body).get(15, TimeUnit.SECONDS);
             synchronized (admission) {
                 if (closed.get()) throw new SignalException("CONNECTION_CLOSED");
                 state = State.CONNECTED;

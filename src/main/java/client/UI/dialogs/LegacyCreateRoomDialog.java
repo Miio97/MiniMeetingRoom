@@ -20,16 +20,11 @@ public final class LegacyCreateRoomDialog extends Dialog<LegacyCreateRoomDialog.
         PasswordField pin = new PasswordField();
         pin.setPromptText("PIN gồm 4–6 chữ số");
         Label error = Ui.label("", "error-text");
-        Spinner<Integer> capacity = new Spinner<>(2, 50, 10);
-        capacity.setEditable(false);
-        capacity.setMaxWidth(Double.MAX_VALUE);
-        capacity.setAccessibleText("Số người tối đa trong phòng");
         VBox content =
                 Ui.column(
                         16,
                         Ui.field("Tên phòng", name),
                         Ui.field("PIN", pin),
-                        Ui.field("Số người tối đa (bao gồm chủ phòng)", capacity),
                         error);
         content.setPrefWidth(400);
         getDialogPane().setContent(content);
@@ -55,8 +50,7 @@ public final class LegacyCreateRoomDialog extends Dialog<LegacyCreateRoomDialog.
                                                 "",
                                                 1,
                                                 "",
-                                                pin.getText(),
-                                                capacity.getValue()),
+                                                pin.getText()),
                                         false)
                                 : null);
     }

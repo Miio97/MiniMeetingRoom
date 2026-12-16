@@ -16,6 +16,13 @@ public final class NativeVideoSession implements AutoCloseable {
     private final CustomVideoSource anchorSource;
     private final VideoTrack anchor;
     private final Set<Peer> peers = ConcurrentHashMap.newKeySet();
+    private VideoCallController.Signaling signaling;
+
+    NativeVideoSession ice(VideoCallController.Signaling signaling) {
+        this.signaling = signaling;
+        return this;
+    }
+
     private final AtomicBoolean closed = new AtomicBoolean();
 
     public NativeVideoSession() {
@@ -55,9 +62,9 @@ public final class NativeVideoSession implements AutoCloseable {
         VideoTrack track = factory.createVideoTrack("camera-video", input.source());
         try {
             Peer peer;
-            try { peer = new Peer(track, true, preview, bitrate, fps, simulcast); }
+            try { peer = new Peer(track, true, preview, bitrate, fps, simulcast, input); }
             catch (RuntimeException unsupported) {
-                peer = new Peer(track, true, preview, bitrate, fps, false);
+                peer = new Peer(track, true, preview, bitrate, fps, false, input);
             }
             peer.screen = input instanceof ScreenVideoInput;
             peer.sourceWidth = input.width();
@@ -153,17 +160,17 @@ public final class NativeVideoSession implements AutoCloseable {
 
         private Peer(
                 VideoTrack track, boolean publisher, VideoFrameMailbox sink, int bitrate, int fps) {
-            this(track, publisher, sink, bitrate, fps, false);
+            this(track, publisher, sink, bitrate, fps, false, null);
         }
 
         private Peer(
-                VideoTrack track, boolean publisher, VideoFrameMailbox sink, int bitrate, int fps, boolean multilayer) {
+                VideoTrack track, boolean publisher, VideoFrameMailbox sink, int bitrate, int fps, boolean multilayer, VideoInput input) {
             if (closed.get()) throw new IllegalStateException("VIDEO_OWNER_CLOSED");
             this.publisher = publisher;
             this.local = track;
             this.sink = sink;
             this.binding = bindOutput();
-            connection = factory.createPeerConnection(new RTCConfiguration(), this);
+            connection = factory.createPeerConnection(DirectMedia.configuration(signaling), this);
             if (connection == null) throw new IllegalStateException("VIDEO_PEER_FAILED");
             try {
                 RTCRtpTransceiverInit init = new RTCRtpTransceiverInit();
@@ -181,6 +188,12 @@ public final class NativeVideoSession implements AutoCloseable {
                         encoding.maxBitrate = i == 0 ? 200000 : i == 1 ? 600000 : bitrate;
                         encoding.maxFramerate = (double) fps;
                         encoding.scaleResolutionDownBy = (double) (1 << (2 - i));
+                        if (!(input instanceof ScreenVideoInput)) {
+                            encoding.maxBitrate = Math.min(encoding.maxBitrate, client.UI.admin.ApplicationProfile.kbps * 1000);
+                            encoding.maxFramerate = Math.min(encoding.maxFramerate, client.UI.admin.ApplicationProfile.fps);
+                            encoding.scaleResolutionDownBy = Math.max(encoding.scaleResolutionDownBy,
+                                    (double) input.height() / client.UI.admin.ApplicationProfile.height);
+                        }
                         encodings.add(encoding);
                     }
                     init.sendEncodings = encodings;
@@ -316,8 +329,7 @@ public final class NativeVideoSession implements AutoCloseable {
             else connection.createOffer(new RTCOfferOptions(), observer);
             try {
                 set(offer.get(10, TimeUnit.SECONDS), false);
-                gathered.get(10, TimeUnit.SECONDS);
-                return connection.getLocalDescription().sdp;
+                return DirectMedia.description(connection, gathered);
             } finally {
                 pending.remove(offer);
             }
@@ -330,6 +342,17 @@ public final class NativeVideoSession implements AutoCloseable {
         private boolean transmissionPaused;
         private boolean screen;
         private AdaptiveVideoPolicy.Profile ceiling = AdaptiveVideoPolicy.Profile.HD;
+
+        private boolean turn;
+
+        @Override
+        public void turnLimit() {
+            synchronized (nativeLifecycle) {
+                if (screen || turn || closing.get()) return;
+                turn = true;
+                quality(budget, budgetReason, budgetConfig);
+            }
+        }
 
         public void cameraCeiling(AdaptiveVideoPolicy.Profile next) {
             synchronized (nativeLifecycle) {
@@ -404,6 +427,18 @@ public final class NativeVideoSession implements AutoCloseable {
                         double base = index < 0 ? 1 : 1 << (2 - index);
                         encoding.scaleResolutionDownBy = Math.max(base, Math.max(
                                 (double) sourceWidth / target.width, (double) sourceHeight / target.height));
+                        if (!screen) {
+                            if (turn) {
+                                encoding.maxBitrate = Math.min(encoding.maxBitrate, 1500000);
+                                encoding.maxFramerate = Math.min(encoding.maxFramerate, 24);
+                                encoding.scaleResolutionDownBy = Math.max(encoding.scaleResolutionDownBy,
+                                        Math.max(sourceWidth / 1280.0, sourceHeight / 720.0));
+                            }
+                            encoding.maxBitrate = Math.min(encoding.maxBitrate, client.UI.admin.ApplicationProfile.kbps * 1000);
+                            encoding.maxFramerate = Math.min(encoding.maxFramerate, client.UI.admin.ApplicationProfile.fps);
+                            encoding.scaleResolutionDownBy = Math.max(encoding.scaleResolutionDownBy,
+                                    (double) sourceHeight / client.UI.admin.ApplicationProfile.height);
+                        }
                     }
                 }
                 sender.setParameters(parameters);

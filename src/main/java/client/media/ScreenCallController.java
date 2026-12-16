@@ -515,7 +515,7 @@ public final class ScreenCallController implements AutoCloseable {
             wanted();
             var settings = ScreenVideoInput.Settings.configured();
             publisher =
-                    nativeSession.publisher(
+                    nativeSession.ice(signaling).publisher(
                             input, frames(self.get()), settings.bitrate(), settings.fps(), room.get().roomType() != common.meeting.RoomType.PERSONAL);
             long before = frames(self.get()).receivedFrames();
             wanted();
@@ -612,7 +612,7 @@ public final class ScreenCallController implements AutoCloseable {
                 if (active && shareRequested && DirectMedia.migrate(signaling, "SCREEN", publisher)) {
                     publisher.close();
                     var settings = ScreenVideoInput.Settings.configured();
-                    publisher = nativeSession.publisher(input, frames(self.get()), settings.bitrate(), settings.fps(), false);
+                    publisher = nativeSession.ice(signaling).publisher(input, frames(self.get()), settings.bitrate(), settings.fps(), false);
                     var body = new JsonObject();
                     body.addProperty("sdp", publisher.offer());
                     body.addProperty("simulcast", publisher.simulcast());
@@ -690,7 +690,7 @@ public final class ScreenCallController implements AutoCloseable {
             String target = source.getKey();
             if (target.equals(self.get()) || subscriptions.containsKey(target)) continue;
             ensureNative();
-            NativeVideoSession.Peer peer = nativeSession.subscriber(frames(target));
+            NativeVideoSession.Peer peer = nativeSession.ice(signaling).subscriber(frames(target));
             String transport = UUID.randomUUID().toString();
             try {
                 JsonObject body = new JsonObject();

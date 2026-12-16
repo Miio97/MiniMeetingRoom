@@ -76,6 +76,14 @@ public final class ImmediateRoomCleanup implements AutoCloseable, RoomReopenGuar
 
     @Override
     public void check(Connection connection, long roomId) throws SQLException {
+        if (server.admin.AdminPolicy.enabled()) {
+            try (var query = connection.prepareStatement("SELECT 1 FROM MMR_Admin_Trash WHERE Room_Id=? FOR UPDATE")) {
+                query.setLong(1, roomId);
+                try (var rows = query.executeQuery()) {
+                    if (rows.next()) throw new RoomException("ROOM_NOT_FOUND");
+                }
+            }
+        }
         if (pending.containsKey(roomId)) throw new RoomException("ROOM_CLEANING");
         try {
             RoomReopenGuard.requireEmpty(connection, roomId);

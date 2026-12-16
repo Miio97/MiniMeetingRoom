@@ -152,6 +152,9 @@ public final class MeetingScreen extends BorderPane {
     private boolean reconnecting;
     private final ReactionLayer reactions = new ReactionLayer();
     private final ToastLayer toasts = new ToastLayer();
+    private final javafx.beans.value.ChangeListener<String> directNotice = (observable, previous, value) -> {
+        if (value != null && !value.isBlank()) toasts.warning(value);
+    };
     private AutoHideMeetingHeader autoHeader;
     private WhiteboardPane whiteboard;
     private boolean whiteboardOpen;
@@ -347,6 +350,7 @@ public final class MeetingScreen extends BorderPane {
         if (videoRoom) {
             connectionStatus.setId("meeting-connection-status");
             connectionStatus.textProperty().bind(mediaSession.noticeProperty());
+            mediaController.directNoticeProperty().addListener(directNotice);
             connectionStatus
                     .visibleProperty()
                     .bind(
@@ -645,11 +649,7 @@ public final class MeetingScreen extends BorderPane {
                     if (response.success() && response.room() != null) {
                         manager.updateRoom(response.room());
                         applyParticipants(response.room());
-                        participantCount.setText(
-                                response.room().people()
-                                        + "/"
-                                        + response.room().capacity()
-                                        + " người");
+                        participantCount.setText(response.room().people() + " người");
                         toasts.error("");
                     } else toasts.error(response.message());
                 },
@@ -774,7 +774,7 @@ public final class MeetingScreen extends BorderPane {
 
     private void renderVideos() {
         bottom.activity(watchingGame != 0 ? "Mini game" : whiteboardOpen ? "Bảng trắng" : documentOpen ? "Tài liệu" : "Trong cuộc họp");
-        participantCount.setText(people.size() + "/" + manager.room().capacity() + " người");
+        participantCount.setText(people.size() + " người");
         if (pinnedIndex >= people.size()) pinnedIndex = -1;
         String screenOwner =
                 displayedRoom != null
@@ -1505,6 +1505,7 @@ public final class MeetingScreen extends BorderPane {
 
     public void dispose() {
         bottom.stopIdle(); if (autoHeader != null) autoHeader.close();
+        if (mediaController != null) mediaController.directNoticeProperty().removeListener(directNotice);
         toasts.dispose();
         if (recordingControls != null) recordingControls.close();
         if (deviceMenus != null) deviceMenus.close();

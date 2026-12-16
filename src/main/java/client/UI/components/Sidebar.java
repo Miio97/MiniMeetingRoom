@@ -47,7 +47,7 @@ public final class Sidebar extends VBox {
         logo.setMinSize(38, 38);
         logo.setMaxSize(38, 38);
 
-        brandLabel = Ui.label("MiniMeeting", "brand-name-small");
+        brandLabel = brandLabel(manager, logo, "brand-name-small");
         brandLabel.setMinWidth(0);
 
         collapseButton = new IconButton("chevron-left", "Thu gọn thanh điều hướng");
@@ -130,6 +130,25 @@ public final class Sidebar extends VBox {
         user.setMaxHeight(54);
         getChildren().add(user);
         setCollapsed(manager.sidebarCollapsed(), false);
+    }
+
+    public static Label brandLabel(SceneManager manager, StackPane logo, String style) {
+        var label = Ui.label("MiniMeeting", style);
+        label.textProperty().bind(Bindings.createStringBinding(() -> {
+            var p = manager.appProfile().get();
+            return p.has("name") && !p.get("name").getAsString().isBlank()
+                    ? p.get("name").getAsString() : "MiniMeeting";
+        }, manager.appProfile()));
+        var p = manager.appProfile().get();
+        if (p.has("logo") && !p.get("logo").getAsString().isBlank()) {
+            var img = new javafx.scene.image.ImageView(new javafx.scene.image.Image(new java.io.ByteArrayInputStream(
+                    java.util.Base64.getDecoder().decode(p.get("logo").getAsString()))));
+            img.setFitWidth(32);
+            img.setFitHeight(32);
+            img.setPreserveRatio(true);
+            logo.getChildren().setAll(img);
+        }
+        return label;
     }
 
     private Button nav(String title, String icon, boolean active, Runnable action) {

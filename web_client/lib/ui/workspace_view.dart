@@ -50,7 +50,18 @@ class _WorkspaceState extends State<_Workspace> {
           title: 'Cài đặt',
           subtitle:
               'Cá nhân hóa giao diện và kiểm tra thiết bị trước khi vào phòng.',
-          children: [_settings(c.maxWidth)],
+          children: [
+            _settings(c.maxWidth),
+            const SizedBox(height: 16),
+            Card(
+              child: ExpansionTile(
+                title: const Text('Trợ giúp và phản hồi'),
+                maintainState: true,
+                childrenPadding: const EdgeInsets.all(16),
+                children: [_SupportView(app: app)],
+              ),
+            ),
+          ],
         ),
         6 => _page(
           title: 'Thiết lập tài khoản',
@@ -134,7 +145,7 @@ class _WorkspaceState extends State<_Workspace> {
                           alignment: Alignment.centerLeft,
                           child: InkWell(
                             onTap: () => open(0),
-                            child: const _Brand(),
+                            child: _applicationBrand(),
                           ),
                         ),
                       ),
@@ -189,6 +200,30 @@ class _WorkspaceState extends State<_Workspace> {
       );
     },
   );
+  Widget _applicationBrand() {
+    final logo = app.application['logo'] as String? ?? '';
+    if (app.applicationName == 'MiniMeeting' && logo.isEmpty) {
+      return const _Brand();
+    }
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (logo.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: Image.memory(base64Decode(logo), width: 30, height: 30),
+          ),
+        Flexible(
+          child: Text(
+            app.applicationName,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _accountMenu() {
     final scheme = Theme.of(context).colorScheme;
     final name = app.user?['displayName'] as String? ?? 'Tài khoản';
@@ -627,7 +662,9 @@ class _WorkspaceState extends State<_Workspace> {
               navigate(4);
             },
             openEdit: (meeting) {
-              final start = DateTime.tryParse(meeting['startsAt'] as String? ?? '');
+              final start = DateTime.tryParse(
+                meeting['startsAt'] as String? ?? '',
+              );
               if (start != null) calendarDate = _vietnamDay(start);
               calendarEdit = meeting;
               navigate(4);
@@ -1337,7 +1374,6 @@ class _WorkspaceState extends State<_Workspace> {
   Future<void> _createRoom() async {
     final name = TextEditingController(), roomPin = TextEditingController();
     final form = GlobalKey<FormState>();
-    var capacity = math.min(10, app.signal.maxParticipants);
     var protected = false;
     final emails = TextEditingController();
     var type = _RoomType.meeting;
@@ -1377,125 +1413,63 @@ class _WorkspaceState extends State<_Workspace> {
                     const SizedBox(height: 16),
                     _inviteField(emails),
                     const SizedBox(height: 16),
-                    IntrinsicHeight(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Expanded(
-                            child: _fieldLabel(
-                              'Số người tối đa (bao gồm chủ phòng)',
-                              DropdownButtonFormField<int>(
-                                key: ValueKey(type == _RoomType.personal),
-                                initialValue: type == _RoomType.personal
-                                    ? 2
-                                    : capacity,
-                                style: Theme.of(context).textTheme.bodyMedium,
-                                items: [
-                                  for (
-                                    var i = 2;
-                                    i <= app.signal.maxParticipants;
-                                    i++
-                                  )
-                                    DropdownMenuItem(
-                                      value: i,
-                                      child: Text('$i người'),
-                                    ),
-                                ],
-                                onChanged: type == _RoomType.personal
-                                    ? null
-                                    : (v) => update(() => capacity = v!),
+                    _fieldLabel(
+                      'Bảo mật',
+                      SizedBox(
+                        height: 48,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () => update(() => protected = !protected),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            decoration: BoxDecoration(
+                              color: protected
+                                  ? (Theme.of(context).brightness ==
+                                            Brightness.dark
+                                        ? Theme.of(context).colorScheme.primary
+                                              .withValues(alpha: 0.24)
+                                        : const Color(0xffe8f5ee))
+                                  : (Theme.of(context).brightness ==
+                                            Brightness.dark
+                                        ? const Color(0xff15271f)
+                                        : const Color(0xfffafbf8)),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: protected
+                                    ? Theme.of(context).colorScheme.primary
+                                    : Theme.of(context).colorScheme.outline,
+                                width: protected ? 1.5 : 1,
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 10),
-                          SizedBox(
-                            width: 140,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                            child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                const Text(
-                                  'Bảo mật',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 13,
-                                  ),
+                                Icon(
+                                  protected
+                                      ? Icons.lock
+                                      : Icons.lock_open_outlined,
+                                  size: 16,
+                                  color: protected
+                                      ? Theme.of(context).colorScheme.primary
+                                      : Theme.of(context).colorScheme.onSurface,
                                 ),
-                                const SizedBox(height: _Layout.gap),
-                                Expanded(
-                                  child: InkWell(
-                                    borderRadius: BorderRadius.circular(12),
-                                    onTap: () =>
-                                        update(() => protected = !protected),
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 12,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: protected
-                                            ? (Theme.of(context).brightness ==
-                                                      Brightness.dark
-                                                  ? Theme.of(context)
-                                                        .colorScheme
-                                                        .primary
-                                                        .withValues(alpha: 0.24)
-                                                  : const Color(0xffe8f5ee))
-                                            : (Theme.of(context).brightness ==
-                                                      Brightness.dark
-                                                  ? const Color(0xff15271f)
-                                                  : const Color(0xfffafbf8)),
-                                        borderRadius: BorderRadius.circular(12),
-                                        border: Border.all(
-                                          color: protected
-                                              ? Theme.of(context)
-                                                    .colorScheme
-                                                    .primary
-                                              : Theme.of(context)
-                                                    .colorScheme
-                                                    .outline,
-                                          width: protected ? 1.5 : 1,
-                                        ),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(
-                                            protected
-                                                ? Icons.lock
-                                                : Icons.lock_open_outlined,
-                                            size: 16,
-                                            color: protected
-                                                ? Theme.of(context)
-                                                      .colorScheme
-                                                      .primary
-                                                : Theme.of(context)
-                                                      .colorScheme
-                                                      .onSurface,
-                                          ),
-                                          const SizedBox(width: 6),
-                                          Text(
-                                            'Yêu cầu PIN',
-                                            style: TextStyle(
-                                              fontSize: 13,
-                                              fontWeight: FontWeight.w600,
-                                              color: protected
-                                                  ? Theme.of(context)
-                                                        .colorScheme
-                                                        .primary
-                                                  : Theme.of(context)
-                                                        .colorScheme
-                                                        .onSurface,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  'Yêu cầu PIN',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: protected
+                                        ? Theme.of(context).colorScheme.primary
+                                        : Theme.of(context)
+                                              .colorScheme
+                                              .onSurface,
                                   ),
                                 ),
                               ],
                             ),
                           ),
-                        ],
+                        ),
                       ),
                     ),
                     if (protected) ...[
@@ -1588,7 +1562,6 @@ class _WorkspaceState extends State<_Workspace> {
         () => app.createRoom(
           roomName,
           secret,
-          capacity,
           roomType: type.code,
           emails: invitees,
         ),

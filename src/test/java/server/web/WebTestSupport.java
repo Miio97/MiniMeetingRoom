@@ -37,9 +37,14 @@ public final class WebTestSupport {
         return context;
     }
     static SessionValidator validator(AtomicBoolean valid) {
+        return validator(valid, new java.util.concurrent.atomic.AtomicInteger());
+    }
+
+    static SessionValidator validator(AtomicBoolean valid, java.util.concurrent.atomic.AtomicInteger reads) {
         ConnectionProvider provider = () -> proxy(Connection.class, (method, args) -> {
             if (method.equals("prepareStatement")) return proxy(PreparedStatement.class, (name, values) -> {
                 if (name.equals("executeQuery")) {
+                    reads.incrementAndGet();
                     AtomicBoolean first = new AtomicBoolean(true);
                     return proxy(ResultSet.class, (columnMethod, columns) -> switch (columnMethod) {
                         case "next" -> first.getAndSet(false) && valid.get();

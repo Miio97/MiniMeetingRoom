@@ -1,0 +1,24 @@
+name: mmr-sfu-02
+services:
+  sfu:
+    image: mmr/sfu:${VERSION:?set VERSION}
+    environment:
+      MMR_MEDIA_CONTROL_BIND: ${PRIVATE_IP:?set PRIVATE_IP}
+      MMR_MEDIA_CONTROL_PORT: "8766"
+      MMR_MEDIA_CONTROL_SECRET: ${MEDIA_KEY:?set MEDIA_KEY}
+      MMR_MEDIA_TLS_CERT: /tls/fullchain.pem
+      MMR_MEDIA_TLS_KEY: /tls/privkey.pem
+      MMR_MEDIA_PUBLIC_IP: ${PUBLIC_IP:?set PUBLIC_IP}
+      MMR_MEDIA_PORT_MIN: "40000"
+      MMR_MEDIA_PORT_MAX: "41999"
+    volumes: ["./config:/tls:ro"]
+    network_mode: host
+    restart: unless-stopped
+  monitor:
+    image: mmr/monitor:${VERSION:?set VERSION}
+    command: ["${BACKEND:?set BACKEND}", "sfu-02"]
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      MMR_AGENT_KEY: ${AGENT_KEY:?set AGENT_KEY}
+      MMR_MONITOR_INTERFACE: ${INTERFACE:?set INTERFACE}

@@ -473,10 +473,7 @@ public final class AuthClient {
                 && room.createdAt() != null
                 && room.status() != null
                 && Set.of("CHO", "DANG_HOAT_DONG", "DA_DONG").contains(room.status())
-                && RoomValidation.capacityError(room.capacity()) == null
                 && room.people() >= 0
-                && room.people() <= room.capacity()
-                && room.participants().size() <= room.capacity()
                 && room.participants().stream()
                         .allMatch(
                                 person ->

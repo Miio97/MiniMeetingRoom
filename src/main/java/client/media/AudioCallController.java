@@ -462,7 +462,7 @@ public final class AudioCallController implements AutoCloseable {
         }
         if (!reused) {
             wanted();
-            publisher = capture.publisher();
+            publisher = capture.ice(signaling).publisher();
             JsonObject body = new JsonObject();
             body.addProperty("sdp", publisher.offer());
             wanted();
@@ -795,7 +795,7 @@ public final class AudioCallController implements AutoCloseable {
                 receive = sessions.create(headless, false, null, selectedSpeaker);
             }
             NativeAudioSession.Peer peer =
-                    receive.subscriber(
+                    receive.ice(signaling).subscriber(
                             count -> {
                                 receivedSamples.addAndGet(count);
                                 samplesBySource

@@ -14,6 +14,9 @@ MeetingMedia createMedia(SignalingClient signal, ApiClient api) =>
 Widget mediaView(MediaFeed feed, {Key? key, String? label}) => const SizedBox();
 Widget effectStudio(String user, String catalog, {bool meeting = false}) => const SizedBox();
 void effectPermission(bool allowed, bool leave) {}
+void applyCameraPolicy(int kbps, int fps, int height) {}
+void refreshApplication() {}
+
 void playInboxSound() {}
 
 Future<PickedFile?> pickFile(int maximum, {String accept = ''}) async => null;

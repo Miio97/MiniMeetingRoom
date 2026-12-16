@@ -21,7 +21,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -80,26 +79,14 @@ public final class SignalingServer implements AutoCloseable {
         }
     }
 
-    public record Options(
-            int maxConnections, int maxFrameBytes, int requestsPerSecond, int maxParticipants) {
-        public Options(int maxConnections, int maxFrameBytes, int requestsPerSecond) {
-            this(maxConnections, maxFrameBytes, requestsPerSecond, 20);
-        }
-
+    public record Options(int maxFrameBytes, int requestsPerSecond) {
         public Options {
-            if (maxConnections < 1
-                    || maxConnections > 512
-                    || maxFrameBytes < 16384
-                    || maxFrameBytes > 1048576
-                    || requestsPerSecond < 1
-                    || requestsPerSecond > 100
-                    || maxParticipants < 2
-                    || maxParticipants > 50) throw new IllegalArgumentException("SIGNALING_LIMITS");
+            if (maxFrameBytes < 16384 || maxFrameBytes > 1048576
+                    || requestsPerSecond < 1 || requestsPerSecond > 100)
+                throw new IllegalArgumentException("SIGNALING_LIMITS");
         }
 
-        public static Options defaults() {
-            return new Options(256, SignalWire.DEFAULT_MAX_BYTES, 50, 20);
-        }
+        public static Options defaults() { return new Options(SignalWire.DEFAULT_MAX_BYTES, 50); }
     }
 
     private final SSLServerSocket listener;
@@ -107,7 +94,6 @@ public final class SignalingServer implements AutoCloseable {
     private final Handler handler;
     private final Options options;
     private final String epoch;
-    private final Semaphore admission;
     private final ConcurrentHashMap<String, Connection> clients = new ConcurrentHashMap<>();
     private final AtomicLong sequence = new AtomicLong();
     private final AtomicBoolean closed = new AtomicBoolean();
@@ -116,7 +102,7 @@ public final class SignalingServer implements AutoCloseable {
     private static final long DATABASE_GRACE_NS = TimeUnit.MINUTES.toNanos(2);
     private static final java.util.Set<String> MEDIA_ACTIONS =
             java.util.Set.of(
-                    "DIRECT_ANSWER", "DIRECT_RELAY", "MEDIA_WATCH",
+                    "ICE_CONFIG", "DIRECT_ANSWER", "DIRECT_FAILED", "DIRECT_TURN", "MEDIA_WATCH",
                     "VIDEO_PUBLISH",
                     "VIDEO_SUBSCRIBE",
                     "VIDEO_UNSUBSCRIBE",
@@ -224,7 +210,6 @@ public final class SignalingServer implements AutoCloseable {
         this.epoch = epoch;
         this.options = options;
         if (handler != null) handler.bindServer(this);
-        admission = new Semaphore(options.maxConnections());
         listener = (SSLServerSocket) tls.getServerSocketFactory().createServerSocket();
         try {
             listener.setEnabledProtocols(new String[] {"TLSv1.3", "TLSv1.2"});
@@ -271,6 +256,21 @@ public final class SignalingServer implements AutoCloseable {
             connection.send(connection.message(type, null, roomId, revision, body));
     }
 
+    public java.util.Set<Long> onlineUsers() {
+        var users = new java.util.HashSet<Long>();
+        for (var client : clients.values()) {
+            var session = client.principal;
+            if (session != null && !client.isClosed()) users.add(session.userId());
+        }
+        return users;
+    }
+
+    public void appChanged() {
+        var settings = server.admin.AdminPolicy.snapshot();
+        settings.addProperty("maintenance", server.admin.AdminPolicy.active(settings));
+        for (var client : clients.values()) event(client.id(), "APP_CHANGED", null, null, settings);
+    }
+
     public void inboxChanged(long owner, JsonObject change) {
         for (var client : clients.values()) {
             var session = client.principal;
@@ -300,7 +300,7 @@ public final class SignalingServer implements AutoCloseable {
     public Connection attach(Transport transport) throws IOException {
         Connection connection;
         synchronized (lifecycle) {
-            if (closed.get() || !admission.tryAcquire()) {
+            if (closed.get()) {
                 transport.close();
                 throw new IOException("SERVER_BUSY");
             }
@@ -333,8 +333,12 @@ public final class SignalingServer implements AutoCloseable {
                     connection.databaseGrace(now);
                 continue;
             }
-            if (now - connection.validatedAt < TimeUnit.SECONDS.toNanos(3)
-                    || !connection.validating.compareAndSet(false, true)) continue;
+            // Session cache is connection-bound. Logout and password changes revoke it immediately.
+            if (now - connection.validatedAt < TimeUnit.SECONDS.toNanos(30)) {
+                connection.notifyValidated();
+                continue;
+            }
+            if (!connection.validating.compareAndSet(false, true)) continue;
             connection.validationStartedAt = now;
             try {
                 work.execute(
@@ -448,6 +452,14 @@ public final class SignalingServer implements AutoCloseable {
             return transport.remoteAddress();
         }
 
+        boolean desktopTransport() {
+            return transport instanceof TlsTransport;
+        }
+
+        int maxFrameBytes() {
+            return outputMaximum;
+        }
+
         public SessionPrincipal principal() throws SignalException {
             if (closed.get() || principal == null) throw new SignalException("SESSION_INVALID");
             return principal;
@@ -470,7 +482,6 @@ public final class SignalingServer implements AutoCloseable {
                 JsonObject body = new JsonObject();
                 body.addProperty("maxFrameBytes", options.maxFrameBytes());
                 body.addProperty("protocolVersion", 1);
-                body.addProperty("maxParticipants", options.maxParticipants());
                 body.addProperty("rtcFiles", true);
                 body.add("effectCatalog", common.meeting.EffectCatalog.defaults());
                 body.addProperty("serverFiles", Boolean.parseBoolean(
@@ -582,9 +593,6 @@ public final class SignalingServer implements AutoCloseable {
                                                         principal.expiresAt().toString());
                                                 authenticated.addProperty(
                                                         "selfDisplayName", principal.displayName());
-                                                authenticated.addProperty(
-                                                        "maxParticipants",
-                                                        options.maxParticipants());
                                                 response =
                                                         message(
                                                                 "AUTHENTICATED",
@@ -598,7 +606,7 @@ public final class SignalingServer implements AutoCloseable {
                                                     throw new SignalException("SESSION_INVALID");
                                                 }
                                                 response = handler.handle(Connection.this, request);
-                                            } else if (RAM_ROOM_ACTIONS.contains(request.type())
+                                            } else if (MEDIA_ACTIONS.contains(request.type()) || RAM_ROOM_ACTIONS.contains(request.type())
                                                     || PeerFileSignals.ACTIONS.contains(request.type())) {
                                                 // The background validator/revocation owns DB
                                                 // checks for these in-memory room actions.
@@ -610,6 +618,9 @@ public final class SignalingServer implements AutoCloseable {
                                                     terminate("SESSION_INVALID");
                                                     throw new SignalException("SESSION_INVALID");
                                                 }
+                                                if (databaseDegraded && MEDIA_ACTIONS.contains(request.type())
+                                                        && !DATABASE_GRACE_ACTIONS.contains(request.type()))
+                                                    throw new SignalException("DATABASE_UNAVAILABLE");
                                                 if (System.nanoTime() - validatedAt
                                                         > DATABASE_GRACE_NS) {
                                                     terminate("DATABASE_GRACE_EXPIRED");
@@ -856,15 +867,12 @@ public final class SignalingServer implements AutoCloseable {
                         } catch (Exception failure) {
                         } finally {
                             clients.remove(id, this);
-                            admission.release();
                         }
                     };
             synchronized (cleanupLifecycle) {
                 try {
                     cleanup.execute(task);
                 } catch (RejectedExecutionException failure) {
-                    // A retained connection permit bounds these final cleanup tasks by
-                    // maxConnections.
                     Thread.ofVirtual().name("meeting-final-cleanup").start(task);
                 }
             }

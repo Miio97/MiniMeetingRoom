@@ -4,7 +4,15 @@ import java.util.List;
 
 public record ScheduledMeeting(String joinCode, String title, String startsAt,
                                boolean reserved, boolean hasPin, String roomType) {
-    public static final java.time.Duration OPEN_WINDOW = java.time.Duration.ofMinutes(10);
+    public record Board(List<String> slots, List<ScheduledMeeting> meetings, String date, String earliestDate,
+                        int openWindowMinutes) {
+        public Board {
+            // Old cached boards have no duration.
+            if (openWindowMinutes <= 0) openWindowMinutes = 10;
+        }
 
-    public record Board(List<String> slots, List<ScheduledMeeting> meetings, String date, String earliestDate) {}
+        public Board(List<String> slots, List<ScheduledMeeting> meetings, String date, String earliestDate) {
+            this(slots, meetings, date, earliestDate, 10);
+        }
+    }
 }

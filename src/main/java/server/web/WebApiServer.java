@@ -104,6 +104,26 @@ public final class WebApiServer implements AutoCloseable {
 
     private void route(HttpExchange exchange) throws Exception {
         String path = exchange.getRequestURI().getPath();
+        if (path.startsWith("/api/monitor/")) {
+            String id = path.substring("/api/monitor/".length());
+            String key = server.config.ServerConfig.get("monitor.key." + id, "");
+            String auth = exchange.getRequestHeaders().getFirst("Authorization");
+            if (!"POST".equals(exchange.getRequestMethod()) || !server.admin.ServerFleet.IDS.contains(id)
+                    || id.equals("backend") || key.length() < 32 || auth == null
+                    || !java.security.MessageDigest.isEqual(("Bearer " + key).getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                            auth.getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
+                exchange.sendResponseHeaders(403, -1);
+                return;
+            }
+            byte[] bytes = exchange.getRequestBody().readNBytes(2049);
+            if (bytes.length > 2048) { exchange.sendResponseHeaders(413, -1); return; }
+            try {
+                rooms.fleet().record(id, com.google.gson.JsonParser.parseString(
+                        new String(bytes, java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject());
+            } catch (RuntimeException invalid) { exchange.sendResponseHeaders(400, -1); return; }
+            exchange.sendResponseHeaders(204, -1);
+            return;
+        }
         String method = exchange.getRequestMethod();
         if (exchange.getRequestURI().getRawQuery() != null && path.startsWith("/api/"))
             throw new ApiError(400, "QUERY_NOT_SUPPORTED");
@@ -143,9 +163,8 @@ public final class WebApiServer implements AutoCloseable {
         SessionPrincipal principal = sessions.validate(bearer(exchange, true))
                 .orElseThrow(() -> new ApiError(401, "SESSION_INVALID"));
         if (path.equals("/api/v1/ice") && method.equals("GET")) {
-            JsonElement servers = JsonParser.parseString(ServerConfig.get("web.ice.servers", "[]"));
-            if (!servers.isJsonArray()) throw new IllegalStateException("WEB_ICE_CONFIG");
-            reply(exchange, 200, Map.of("iceServers", servers)); return;
+            exchange.getResponseHeaders().set("Cache-Control", "no-store");
+            reply(exchange, 200, server.media.IceServers.forUser(principal.userId(), rooms.fleet().iceAllowed())); return;
         }
         if (path.equals("/api/v1/rooms") && method.equals("GET")) {
             reply(exchange, 200, catalog.handle(new AuthRequest("LIST_ROOMS", null, null,

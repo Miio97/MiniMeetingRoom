@@ -211,6 +211,35 @@ class AppController extends ChangeNotifier {
     noticeWarning = true;
   }
 
+  JsonMap application = {};
+  String get applicationName {
+    final name = application['name'] as String? ?? '';
+    return name.isEmpty ? 'MiniMeeting' : name;
+  }
+
+  Future<void> syncApplication([JsonMap? update]) async {
+    final owner = api.token;
+    try {
+      final settings = update ?? await signal.request('APP_PROFILE', {});
+      if (owner != api.token || owner == null) return;
+      application = settings;
+      if (settings['maintenance'] == true) {
+        info = settings['notice'] as String?;
+      }
+      if (room == null) {
+        if (readPreference('darkMode') == null &&
+            const ['LIGHT', 'DARK'].contains(settings['theme'])) {
+          darkMode = settings['theme'] == 'DARK';
+        }
+        applyCameraPolicy(settings['KBPS'] as int? ?? 2500,
+            settings['FPS'] as int? ?? 30, settings['HEIGHT'] as int? ?? 720);
+      }
+      _notify();
+    } catch (_) {
+      // Older backend versions do not offer application settings.
+    }
+  }
+
   bool darkMode = readPreference('darkMode') == 'true';
   bool startMic = false, startCamera = false;
   List<JsonMap> meetingHistory = [];
@@ -337,14 +366,17 @@ class AppController extends ChangeNotifier {
     return response['pin'] as String;
   }
 
-  Future<void> openSchedule(String code) async {
-    final opened = await signal.request('SCHEDULE_OPEN', {'joinCode': code});
+  Future<void> openSchedule(String code, String pin) async {
+    final opened = await signal.request('SCHEDULE_OPEN', {
+      'joinCode': code,
+      'pin': pin,
+    });
     await _lobbyCache?.save('schedule', null);
     pendingRoom = (opened['room'] as JsonMap)['roomId'] as String;
     signal.roomId = pendingRoom;
     await _joinRequest('JOIN_ROOM', {
       'joinCode': code,
-      'pin': '',
+      'pin': pin,
       'mic': false,
       'camera': false,
       ..._boardView,
@@ -1005,6 +1037,7 @@ class AppController extends ChangeNotifier {
 
   String get _sessionKey => 'session-${api.base.origin}';
   void _forgetSession() {
+    application = {};
     writePreference(_sessionKey, '');
     api.token = null;
   }
@@ -1050,6 +1083,7 @@ class AppController extends ChangeNotifier {
     );
     if (uri.scheme != 'wss') throw const MeetingException('WSS_REQUIRED');
     await signal.connect(uri, api.token!);
+    unawaited(syncApplication());
     await watchCatalog();
     unawaited(syncInbox());
     _notify();
@@ -1220,8 +1254,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> createRoom(
     String name,
-    String pin,
-    int capacity, {
+    String pin, {
     String roomType = 'MEETING',
     String emails = '',
   }) async {
@@ -1232,7 +1265,6 @@ class AppController extends ChangeNotifier {
       body: {
         'name': name,
         'pin': pin,
-        'capacity': roomType == 'PERSONAL' ? 2 : capacity,
         'locked': false,
         'roomType': roomType,
       },
@@ -1873,6 +1905,10 @@ class AppController extends ChangeNotifier {
 
   Future<void> _event(JsonMap message) async {
     final type = message['type'] as String, body = message['body'] as JsonMap;
+    if (type == 'APP_CHANGED') {
+      await syncApplication(body);
+      return;
+    }
     if (type == 'INBOX_CHANGED') {
       if (body['detail'] is String) {
         info = body['detail'] as String;
@@ -1960,7 +1996,7 @@ class AppController extends ChangeNotifier {
       _notify();
       return;
     }
-    if (type == 'DIRECT_ANSWER' || type == 'DIRECT_RELAY') {
+    if (type.startsWith('DIRECT_')) {
       await media.directEvent(type, body);
       return;
     }
@@ -2091,12 +2127,18 @@ class AppController extends ChangeNotifier {
                 'Máy chủ chưa cập nhật cơ sở dữ liệu lịch hẹn.',
             'SCHEDULE_NOT_FOUND': 'Không tìm thấy lịch hẹn của bạn.',
             'APPROVAL_PENDING': 'Đang chờ chủ phòng duyệt.',
+            'MAINTENANCE': 'Hệ thống đang bảo trì. Vui lòng thử lại sau.',
+            'SERVER_CAPACITY': 'Đã đạt giới hạn số phòng đang mở.',
+            'SFU_UNAVAILABLE':
+                'Hiện không có SFU nhận phòng mới. Bạn có thể tạo phòng Cá nhân.',
+            'SFU_DRAINING':
+                'Máy chủ của phòng đang tạm ngừng nhận thêm người.',
+            'BACKEND_DRAINING':
+                'Máy chủ đang tạm ngừng mở phòng và nhận người mới.',
             'ROOM_CLEANING':
                 'Máy chủ đang dọn dữ liệu phòng cũ. Vui lòng thử lại sau.',
             'ROOM_CLEANUP_OWNER_REQUIRED':
                 'Cần quản trị viên xác nhận máy chủ quản lý phòng cũ.',
-            'ROOM_CAPACITY_POLICY':
-                'Sức chứa phòng cũ vượt giới hạn của máy chủ.',
             'ROOM_NOT_FOUND': 'Không tìm thấy phòng này trên máy chủ.',
             'HISTORY_UNAVAILABLE':
                 'Máy chủ đang cập nhật lịch sử. Vui lòng thử lại sau.',

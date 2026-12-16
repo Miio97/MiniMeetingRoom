@@ -76,7 +76,7 @@ class PersonalMediaInteropTest {
     }
 
     private void await(String stage, BooleanSupplier condition) throws Exception {
-        for (int i = 0; i < 140; i++) {
+        for (int i = 0; i < 240; i++) {
             if (condition.getAsBoolean()) return;
             if (reports.stream().anyMatch(v -> v.contains("failure"))) break;
             Thread.sleep(100);
@@ -102,16 +102,97 @@ class PersonalMediaInteropTest {
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start());
     }
 
-    @Test void twoEndpointsAndFallback() throws Exception {
+    @Test
+    @EnabledIfSystemProperty(named = "mmr.cluster", matches = "true")
+    void twoLiveSfusRouteIndependentRooms() throws Exception {
+        support.FxTestSupport.start();
+        var processes = new ArrayList<Process>();
+        var config = new HashMap<String, String>();
+        config.put("media.mode", "external");
+        try {
+            for (String id : List.of("sfu-01", "sfu-02")) {
+                var process = new ProcessBuilder(Path.of(".tools/bin/mmr-direct-test.exe").toAbsolutePath().toString());
+                var key = new byte[32];
+                new java.security.SecureRandom().nextBytes(key);
+                var secret = Base64.getUrlEncoder().withoutPadding().encodeToString(key);
+                int port;
+                try (var socket = new ServerSocket(0)) { port = socket.getLocalPort(); }
+                config.put("media." + id + ".url", "http://127.0.0.1:" + port);
+                config.put("media." + id + ".secret", secret);
+                process.environment().put("MMR_MEDIA_CONTROL_SECRET", secret);
+                process.environment().put("MMR_MEDIA_CONTROL_PORT", Integer.toString(port));
+                processes.add(process.start());
+            }
+            String url = "jdbc:h2:mem:cluster_" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_UPPER=false;DB_CLOSE_DELAY=-1";
+            ConnectionProvider db = () -> DriverManager.getConnection(url);
+            WebRoomInteropTest.schema(db, 5);
+            var live = new AtomicReference<SignalingServer>();
+            var cluster = new AtomicReference<MediaCluster>();
+            try (var rooms = new RoomService(new RoomRepository(db), Clock.systemUTC(), "cluster",
+                    new byte[32], e -> {
+                        cluster.get().roomEvent(e);
+                        live.get().event(e.recipientConnectionId(), e.type(), e.roomId(),
+                                e.revision(), JSON.toJsonTree(e.body()).getAsJsonObject());
+                    });
+                    var media = new MediaCluster(rooms, config::getOrDefault);
+                    var handler = new MeetingHandler(rooms, media, db, null);
+                    var signaling = new SignalingServer(WebTestSupport.serverTls(directory),
+                            new InetSocketAddress("127.0.0.1", 0), new SessionValidator(db, Clock.systemUTC()),
+                            handler, rooms.serverEpoch(), SignalingServer.Options.defaults());
+                    var a = client(1, signaling.port()); var b = client(2, signaling.port());
+                    var c = client(3, signaling.port()); var d = client(4, signaling.port());
+                    var e = client(5, signaling.port())) {
+                live.set(signaling);
+                cluster.set(media);
+                rooms.start();
+                signaling.start();
+                var sample = JsonParser.parseString("{\"cpu\":20,\"ram\":30,\"disk\":15}").getAsJsonObject();
+                rooms.fleet().record("backend", sample);
+                for (String id : List.of("sfu-01", "sfu-02"))
+                    await(id, () -> rooms.fleet().status().getAsJsonObject(id).get("engine").getAsBoolean());
+                var params = new CreateRoomParams("Group", "", 0, false, "MEETING");
+                int index = 0;
+                for (var pair : List.of(List.of(a,b), List.of(c,d))) {
+                    var host = pair.getFirst();
+                    var guest = pair.getLast();
+                    var room = host.create(params).get(10, TimeUnit.SECONDS);
+                    assertEquals("sfu-0" + (++index), rooms.fleet().route(room.roomId()));
+                    host.join(false, false).get(10, TimeUnit.SECONDS);
+                    guest.lookup(room.joinCode(), "").get(10, TimeUnit.SECONDS);
+                    guest.join(false, false).get(10, TimeUnit.SECONDS);
+                    guest.video().visibleParticipants(List.of(host.selfParticipantId()), null, "low");
+                    start(host);
+                    await("video in room " + index, () -> guest.video().frames(host.selfParticipantId()).receivedFrames() > 3);
+                }
+                sample.addProperty("cpu", 80);
+                rooms.fleet().record("backend", sample);
+                assertThrows(ExecutionException.class, () -> e.create(params).get(10, TimeUnit.SECONDS));
+                var personal = e.create(new CreateRoomParams("Pair", "", 0, false, "PERSONAL")).get(10, TimeUnit.SECONDS);
+                assertNull(rooms.fleet().route(personal.roomId()));
+                sample.addProperty("cpu", 92);
+                rooms.fleet().record("backend", sample);
+                for (var pair : List.of(List.of(a,b), List.of(c,d))) {
+                    var frames = pair.getLast().video().frames(pair.getFirst().selfParticipantId());
+                    long before = frames.receivedFrames();
+                    await("existing stream during drain", () -> frames.receivedFrames() > before + 3);
+                }
+            }
+        } finally {
+            for (var process : processes) process.destroyForcibly().waitFor(3, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test void twoEndpointsAndDirectFailure() throws Exception {
         int port;
         try (var socket = new ServerSocket(0)) { port = socket.getLocalPort(); }
+        boolean needsSfu = Boolean.getBoolean("mmr.grid") || Boolean.getBoolean("mmr.social");
         var process = new ProcessBuilder(Path.of(".tools/bin/mmr-direct-test.exe").toAbsolutePath().toString());
         var key = new byte[32];
         new java.security.SecureRandom().nextBytes(key);
         var secret = Base64.getUrlEncoder().withoutPadding().encodeToString(key);
         process.environment().put("MMR_MEDIA_CONTROL_SECRET", secret);
         process.environment().put("MMR_MEDIA_CONTROL_PORT", Integer.toString(port));
-        var go = process.start();
+        var go = needsSfu ? process.start() : null;
         var http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 8);
         var root = Path.of("web_client/build/personal").toAbsolutePath();
         http.createContext("/", exchange -> {
@@ -131,12 +212,26 @@ class PersonalMediaInteropTest {
                 }
                 exchange.getResponseHeaders().set("Content-Type", path.endsWith(".js") || path.endsWith(".mjs") ?
                         "application/javascript" : path.endsWith(".wasm") ? "application/wasm" : "text/html");
+                if (path.equals("/meeting_io.js") && Boolean.getBoolean("mmr.personal.turn")) {
+                    var js = (Files.readString(file) + """
+                            ;window.RTCPeerConnection = class extends window.RTCPeerConnection {
+                              constructor(config) { super({...config, iceTransportPolicy:"relay"}); }
+                            };
+                            """).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                    exchange.sendResponseHeaders(200, js.length);
+                    exchange.getResponseBody().write(js);
+                    return;
+                }
                 exchange.sendResponseHeaders(200, Files.size(file));
                 Files.copy(file, exchange.getResponseBody());
             }
         });
         http.start();
         try {
+            if (!needsSfu) {
+                exercise(null, http.getAddress().getPort());
+                return;
+            }
             VideoEngineClient engine = null;
             for (int i = 0; i < 40 && engine == null; i++)
                 try { engine = new VideoEngineClient(port, secret); } catch (Exception e) { Thread.sleep(100); }
@@ -154,7 +249,7 @@ class PersonalMediaInteropTest {
                         .toArray(CompletableFuture<?>[]::new)).completeOnTimeout(null, 5, TimeUnit.SECONDS).join();
             }
             http.stop(0);
-            go.destroyForcibly().waitFor(3, TimeUnit.SECONDS);
+            if (go != null) go.destroyForcibly().waitFor(3, TimeUnit.SECONDS);
             // Windows can keep Edge database handles open briefly after the process exits.
             if (!children.isEmpty()) Thread.sleep(1000);
         }
@@ -189,12 +284,12 @@ class PersonalMediaInteropTest {
         var adapter = new AtomicReference<VideoCoordinator>();
         var tls = WebTestSupport.serverTls(directory);
         try (var rooms = new RoomService(new RoomRepository(connections), Clock.systemUTC(), "pairs",
-                    new byte[32], 50, event -> {
-                        adapter.get().roomEvent(event);
+                    new byte[32], event -> {
+                        if (adapter.get() != null) adapter.get().roomEvent(event);
                         current.get().event(event.recipientConnectionId(), event.type(), event.roomId(),
                                 event.revision(), JSON.toJsonTree(event.body()).getAsJsonObject());
                     });
-             var coordinator = new VideoCoordinator(rooms, engine);
+             var coordinator = engine == null ? null : new VideoCoordinator(rooms, engine);
              var handler = new MeetingHandler(rooms, coordinator, connections, null);
              var signaling = new SignalingServer(tls, new InetSocketAddress("127.0.0.1", 0),
                      new SessionValidator(connections, Clock.systemUTC()), handler, rooms.serverEpoch(), SignalingServer.Options.defaults());
@@ -270,16 +365,7 @@ class PersonalMediaInteropTest {
                 browser(httpPort, wss.getPort(), id, preview.joinCode(), "B");
                 await("both browsers decode", () -> Collections.frequency(reports, "playing AUDIO") >= 2
                         && Collections.frequency(reports, "playing VIDEO") >= 2);
-                var sources = engine.sources(0).getAsJsonObject("rooms").getAsJsonObject(id).getAsJsonObject("sources");
-                for (String kind : List.of("AUDIO", "VIDEO")) {
-                    assertEquals(2, sources.getAsJsonObject(kind).size());
-                    for (var entry : sources.getAsJsonObject(kind).entrySet())
-                        assertTrue(entry.getValue().getAsString().startsWith("d_"));
-                }
-                await("both browsers relayed", () -> Collections.frequency(reports, "playing AUDIO") >= 4
-                        && Collections.frequency(reports, "playing VIDEO") >= 4);
-                var relayed = engine.sources(0).getAsJsonObject("rooms").getAsJsonObject(id).getAsJsonObject("sources");
-                assertFalse(relayed.toString().contains("d_"));
+                assertNull(engine);
                 return;
             }
             a.join(false, false).get(10, TimeUnit.SECONDS);
@@ -295,11 +381,10 @@ class PersonalMediaInteropTest {
                     .filter(p -> !p.equals(a.selfParticipantId())).findFirst().orElseThrow();
             start(a);
             if (Boolean.getBoolean("mmr.dropAnswer")) {
-                await("fallback video", () -> a.video().frames(other).receivedFrames() > 5);
-                await("fallback audio", () -> a.video().audio().receivedSamples() > 4800);
-                var state = a.videoRequest("VIDEO_STATE", new JsonObject(), UUID.randomUUID().toString()).get();
-                assertFalse(state.getAsJsonObject("sources").get(other).getAsString().startsWith("d_"));
-                System.out.println("Automatic relay after simulated lost answers");
+                await("both endpoints notified", () -> a.video().directNoticeProperty().get().contains("rời phòng")
+                        && b.video().directNoticeProperty().get().contains("rời phòng"));
+                assertEquals(2, rooms.participantCount());
+                assertNull(engine);
                 return;
             }
             await("inbound video", () -> a.video().frames(other).receivedFrames() > 5);
@@ -312,28 +397,13 @@ class PersonalMediaInteropTest {
             var state = a.videoRequest("VIDEO_STATE", new JsonObject(), UUID.randomUUID().toString()).get();
             assertTrue(state.getAsJsonObject("sources").get(other).getAsString().startsWith("d_"), state.toString());
             System.out.println("Direct frames=" + a.video().frames(other).receivedFrames() + " samples=" + a.video().audio().receivedSamples());
-            measure(engine, id, "Direct");
-            a.videoRequest("DIRECT_RELAY", new JsonObject(), UUID.randomUUID().toString()).get();
-            await("relay publications", () -> {
-                try {
-                    var sources = engine.sources(0).getAsJsonObject("rooms").getAsJsonObject(id).getAsJsonObject("sources");
-                    return sources.getAsJsonObject("VIDEO").size() == 2 && sources.getAsJsonObject("AUDIO").size() == 2 &&
-                            sources.getAsJsonObject("SCREEN").size() == 1 && !sources.toString().contains("d_");
-                } catch (Exception e) { return false; }
-            });
-            long frames = a.video().frames(other).receivedFrames();
-            measure(engine, id, "SFU");
-            System.out.println("native=" + a.video().statusProperty().get() + " " + a.video().latestStats());
-            await("relayed video", () -> a.video().frames(other).receivedFrames() > frames + 8);
-            if (web) {
-                await("relayed web screen", () -> Collections.frequency(reports, "playing SCREEN") >= 2);
-                await("relayed web camera", () -> Collections.frequency(reports, "playing VIDEO") >= 2);
-            } else {
-                var viewer = b.video().screen().frames(a.selfParticipantId());
-                long previous = viewer.receivedFrames();
-                await("relayed screen", () -> viewer.receivedFrames() > previous + 4);
-            }
-            System.out.println("Relayed frames=" + a.video().frames(other).receivedFrames());
+            assertNull(engine);
+            if (Boolean.getBoolean("mmr.personal.turn"))
+                await("TURN notification", () -> reports.contains("TURN") && a.video().directNoticeProperty().get().contains("TURN"));
+            a.videoRequest("DIRECT_FAILED", new JsonObject(), UUID.randomUUID().toString()).get();
+            await("failure notice", () -> a.video().directNoticeProperty().get().contains("rời phòng")
+                    && (web || b.video().directNoticeProperty().get().contains("rời phòng")));
+            assertEquals(2, rooms.participantCount());
             a.leave().get(12, TimeUnit.SECONDS);
         }
     }

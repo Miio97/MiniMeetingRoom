@@ -17,7 +17,7 @@ desktop hiện tại cần vẫn phải có sẵn. Server không tự tạo/sử
 ```text
 Flutter Web ── HTTPS :9443 ── WebApiServer ── AuthService / RoomService ── MySQL
             ├─ WSS :9444 ─── WebSignalServer ── SignalingServer / MeetingHandler
-            └─ WebRTC UDP ───────────────────── Go/Pion SFU (VP8 / Opus)
+            └─ WebRTC ──── Cá nhân qua P2P hoặc TURN, các phòng khác qua Go/Pion SFU
 
 JavaFX ── TCP/TLS :8443/:8444 ── các service/connection nói trên
        └─ TCP/TLS :9001 ──────── FileTransferService / storage dùng chung với HTTPS
@@ -202,7 +202,7 @@ khách và cho phép cổng qua firewall.
 | `GET /api/v1/config` | URL WSS, version và khả năng truyền tệp của web. |
 | `POST /api/v1/auth` | JSON `AuthRequest` hiện có: LOGIN, REGISTER, VERIFY_REGISTRATION, RESEND_REGISTRATION_OTP, REQUEST_PASSWORD_RESET, RESET_PASSWORD, UPDATE_PROFILE, CHANGE_PASSWORD, xác minh email và đổi mật khẩu tài khoản. |
 | `GET /api/v1/rooms` | Danh sách phòng mà tài khoản có quyền xem. |
-| `POST /api/v1/rooms` | CREATE_ROOM mặc định (`name`, `pin`, `capacity`, `locked`) hoặc LOOKUP_ROOM (`action`, `joinCode`, `pin`). Tạo phòng nhận `Idempotency-Key`. |
+| `POST /api/v1/rooms` | CREATE_ROOM mặc định (`name`, `pin`, `roomType`, `locked`) hoặc LOOKUP_ROOM (`action`, `joinCode`, `pin`). Tạo phòng nhận `Idempotency-Key`. |
 | `POST /api/v1/room-control` | `RoomRequest` hiện có, dùng `roomId` số DB và `ticket=selfParticipantId`: quản lý duyệt, cài đặt và chuyển host. |
 | `GET /api/v1/ice` | ICE servers cấu hình trên server, chỉ trả cho phiên hợp lệ. |
 | `POST /api/v1/transfers` | `application/vnd.minimeeting.transfer`, khung nhị phân MMRF v1 hiện có. FILE_LIST, UPLOAD_INIT/CHUNK/COMPLETE, DOWNLOAD_REQUEST, TRANSFER_STATUS/CANCEL. |
@@ -257,16 +257,17 @@ Không để URL localhost trong bản build dùng cho người khác.
 # Giá trị minh họa; không ghi thông tin xác thực thật vào Git.
 $env:MMR_WEB_ORIGINS = 'https://meet.example.com'
 $env:MMR_WEB_SIGNALING_URL = 'wss://meet.example.com/signaling'
-$env:MMR_WEB_ICE_SERVERS = '[{"urls":["stun:stun.example.com:3478"]},{"urls":["turn:turn.example.com:3478?transport=udp","turns:turn.example.com:5349?transport=tcp"],"username":"temporary-user","credential":"temporary-credential"}]'
+$env:MMR_STUN_URLS = 'stun:turn.example.com:3478'
+$env:MMR_TURN_URLS = 'turn:turn.example.com:3478?transport=udp,turns:turn.example.com:5349?transport=tcp'
+# Đặt riêng MMR_TURN_SECRET trùng static-auth-secret của Coturn.
 ```
 
-`/ice` là chỗ cấu hình ICE của trình duyệt. Khi dùng TURN, cấp credential hạn chế thời gian
-và xoay theo vận hành của TURN; bản này chưa có dịch vụ tự cấp TURN REST credential.
+`/api/v1/ice` (web) và `ICE_CONFIG` (desktop) cấp thông tin xác thực TURN tạm thời
+cho người dùng đã đăng nhập. Danh sách `web.ice.servers` cũ được gộp vào nếu có.
 Biến `MMR_MEDIA_PUBLIC_IP` khai báo địa chỉ public SFU khi có NAT 1:1.
 `MMR_MEDIA_PORT_MIN`/`MMR_MEDIA_PORT_MAX` giới hạn dải UDP; phải mở/forward cùng dải trên firewall/NAT.
 `MMR_MEDIA_ICE_SERVERS` là JSON array cấu hình ICE riêng của Pion nếu SFU cần STUN/TURN;
-không nhầm với ICE của trình duyệt. Control HTTP của Pion vẫn chỉ bind loopback và giữ
-secret server-only. WSS/HTTPS không thay cho đường media UDP; cần kiểm thử qua mạng di động
+không nhầm với ICE của trình duyệt. Control HTTP chỉ dùng trên loopback. Kết nối từ backend tới SFU ở VPS khác dùng HTTPS trên IP riêng. WSS/HTTPS không thay cho đường media UDP; cần kiểm thử qua mạng di động
 và mạng hạn chế UDP. SFU hiện chỉ bật ICE UDP/IPv4.
 
 ## Kiểm thử và giới hạn nghiệm thu
@@ -369,10 +370,11 @@ Các ô nhỏ ưu tiên người nói, người bật camera rồi thành viên 
 Dải ô căn giữa khi thiếu người, mỗi ô tối đa 160×100.
 
 Phòng Cá nhân dùng một luồng cho mỗi nguồn. Server quản lý phiên, quyền và trao đổi SDP.
-Khi P2P kết nối, media đi trực tiếp giữa hai máy. Nếu hai người cùng ở trong phòng
-và kết nối thất bại trong khoảng 5 giây, cả hai chuyển sang SFU cho đến khi đóng phòng.
-Hai camera ưu tiên chất lượng cao. Khi chia sẻ, dải dưới hiển thị bản xem trước và
-hai camera ở mức trung bình qua P2P hoặc tiết kiệm qua SFU.
+WebRTC chọn đường trực tiếp hoặc chuyển tiếp qua TURN. Phòng Cá nhân không cần SFU.
+Khi ICE chọn relay, hai người nhận thông báo. Camera giới hạn tối đa 720p, 24 FPS
+và 1,5 Mbps, âm thanh tối đa 48 kbps mỗi nguồn. Khi chia sẻ, camera dùng mức trung bình,
+màn hình tối đa 1080p/24 FPS. Nếu một nguồn không kết nối sau khoảng 15 giây khi đã
+có đủ hai người, ứng dụng gợi ý cả hai rời phòng và thử lại. Chat vẫn khả dụng.
 
 Phòng Giải trí dùng lớp cao khi có 1–2 người, trung bình khi có 3–6 và tiết kiệm từ 7.
 Trên 12 người, lưới giữ 11 ô và một nút `+N` mở danh sách thành viên.

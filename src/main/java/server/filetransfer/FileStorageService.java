@@ -214,7 +214,7 @@ public final class FileStorageService implements TransferStorage {
                     requirePhysicalCapacity(0);
                 return existing;
             }
-            if (size > maxFileBytes)
+            if (size > Math.min(maxFileBytes, server.admin.AdminPolicy.value(common.admin.Limit.FILE_MB, 2048) * 1048576L))
                 throw error("FILE_TOO_LARGE", "File exceeds the configured size limit.");
             if (sessions.size() >= maxPending)
                 throw error("TOO_MANY_TRANSFERS", "Too many unfinished uploads on the server.");
@@ -703,7 +703,7 @@ public final class FileStorageService implements TransferStorage {
                 if (System.currentTimeMillis()
                                 - Files.getLastModifiedTime(path, LinkOption.NOFOLLOW_LINKS)
                                         .toMillis()
-                        < expiryMillis) continue;
+                        < effectiveExpiry()) continue;
                 long bytes = Files.size(path);
                 Files.delete(path);
                 if (part && adjustAccounting) accountedBytes -= bytes;
@@ -882,7 +882,7 @@ public final class FileStorageService implements TransferStorage {
     }
 
     private boolean expired(Session session) {
-        return System.currentTimeMillis() - session.createdAtMillis >= expiryMillis;
+        return System.currentTimeMillis() - session.createdAtMillis >= effectiveExpiry();
     }
 
     private Path manifest(Session session) {
@@ -908,6 +908,11 @@ public final class FileStorageService implements TransferStorage {
         } catch (NoSuchAlgorithmException impossible) {
             throw new IllegalStateException(impossible);
         }
+    }
+
+    private long effectiveExpiry() {
+        int hours = server.admin.AdminPolicy.value(common.admin.Limit.HOURS, 0);
+        return hours == 0 ? expiryMillis : Duration.ofHours(hours).toMillis();
     }
 
     public static final class Session implements UploadSession {

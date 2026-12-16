@@ -110,6 +110,10 @@
     return pc.localDescription.sdp;
   }
   // Samples on the publisher, so bitrate limits directly reduce the SFU ingress.
+  let cameraPolicy = { bps: 2500000, fps: 30, scale: 1 };
+  window.mmrCameraPolicy = (kbps, fps, height) => {
+    cameraPolicy = { bps: kbps * 1000, fps, scale: Math.max(1, 720 / height) };
+  };
   window.mmrAddVideo = (pc, track, stream, screen) => {
     const profiles = screen
       ? [
@@ -125,9 +129,9 @@
     const encodings = profiles.map((p, i) => ({
       rid: ["low", "mid", "high"][i],
       active: i === 0,
-      maxBitrate: p.bps,
-      maxFramerate: profiles[2].fps,
-      scaleResolutionDownBy: p.scale,
+      maxBitrate: screen ? p.bps : Math.min(p.bps, cameraPolicy.bps),
+      maxFramerate: screen ? profiles[2].fps : Math.min(profiles[2].fps, cameraPolicy.fps),
+      scaleResolutionDownBy: screen ? p.scale : Math.max(p.scale, cameraPolicy.scale),
     }));
     try {
       const transceiver = pc.addTransceiver(track, {
@@ -183,6 +187,27 @@
       clearInterval(timer);
       send(0).catch(() => {});
     };
+  };
+  window.mmrUsesTurn = async pc => {
+    const stats = await pc.getStats();
+    for (const row of stats.values()) {
+      if (row.type !== "transport" || !row.selectedCandidatePairId) continue;
+      const pair = stats.get(row.selectedCandidatePairId);
+      if (pair && [pair.localCandidateId, pair.remoteCandidateId]
+          .some(id => stats.get(id)?.candidateType === "relay")) return true;
+    }
+    return false;
+  };
+  window.mmrTurnLimit = async pc => {
+    pc._mmrTurn = true;
+    await pc._mmrApply?.();
+    for (const sender of pc.getSenders()) {
+      if (sender.track?.kind !== "audio") continue;
+      const p = sender.getParameters();
+      if (!p.encodings?.length) continue;
+      for (const e of p.encodings) e.maxBitrate = Math.min(e.maxBitrate ?? 48000, 48000);
+      await sender.setParameters(p);
+    }
   };
   window.mmrCameraLimit = (pc, limit) => {
     if (pc._mmrLimit === limit) return;
@@ -303,8 +328,19 @@
         e.active = index < 0 || (pc._mmrDemand ?? ["low"]).includes(e.rid);
         e.maxBitrate = profiles[quality].bitrate;
         e.maxFramerate = screen ? [10, 15, 24][rate] : profiles[rate].fps;
-        e.scaleResolutionDownBy =
-          profiles[quality].scale;
+        e.scaleResolutionDownBy = profiles[quality].scale;
+        if (!screen) {
+          e.maxBitrate = Math.min(e.maxBitrate, cameraPolicy.bps);
+          e.maxFramerate = Math.min(e.maxFramerate, cameraPolicy.fps);
+          e.scaleResolutionDownBy = Math.max(e.scaleResolutionDownBy, cameraPolicy.scale);
+          if (pc._mmrTurn) {
+            e.maxBitrate = Math.min(e.maxBitrate, 1500000);
+            e.maxFramerate = Math.min(e.maxFramerate, 24);
+            const size = sender.track.getSettings();
+            e.scaleResolutionDownBy = Math.max(e.scaleResolutionDownBy,
+              (size.width || 0) / 1280, (size.height || 0) / 720);
+          }
+        }
       }
       await sender.setParameters(p);
     }
