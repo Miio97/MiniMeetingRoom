@@ -16,8 +16,22 @@ không mở thêm micro, không đăng ký thêm luồng SFU. Không thu sidebar
   hoặc tiêu điểm bàn phím trên thanh. Giữ chuột trên vạch giữa mép trên 280 ms
   hoặc bấm/chạm vạch để mở ngay. Thanh trượt nổi giữ nguyên kích thước video.
   Chỉ báo đang ghi vẫn xuất hiện khi thanh này ẩn.
-- Dừng ghi để hoàn tất tệp. Quyền hết hạn khi rời phòng/mất kết nối; không tự ghi
-  lại sau reconnect. Rời phòng, đóng phòng và thu hồi quyền đều kết thúc bản ghi.
+- **Tạm dừng ghi** ngừng thu cả hình và tiếng, đồng thời dừng đồng hồ. **Tiếp tục ghi**
+  nối nội dung vào cùng tệp MP4. Khoảng tạm dừng không tính vào thời lượng.
+- **Dừng và lưu bản ghi** hoàn tất tệp. Rời phòng, đóng phòng hoặc bị thu hồi quyền
+  đều tự động lưu phần đã ghi, kể cả khi đang tạm dừng.
+
+## Mất kết nối
+
+Khi phòng chuyển sang trạng thái kết nối lại, desktop tạm dừng thu hình và tiếng,
+giữ tệp cùng tiến trình FFmpeg trong thời gian phòng chờ kết nối lại (tối đa 2 phút).
+Chủ phòng vẫn có thể thu hồi quyền của người đang mất mạng.
+
+Nếu trở lại đúng phiên và máy chủ xác nhận còn quyền, bản ghi đang chạy sẽ tự
+tiếp tục. Bản ghi đã được người dùng tạm dừng vẫn chờ bấm **Tiếp tục ghi**.
+Nếu hết thời gian chờ, phiên kết thúc hoặc quyền bị thu hồi, desktop sẽ hoàn tất tệp.
+Khi mất mạng, desktop nhận được quyết định thu hồi lúc kết nối lại.
+Rời rồi vào lại phòng hoặc đổi thiết bị sẽ không mang theo quyền đã cấp.
 
 | Cấu hình | Kích thước | FPS | Video mục tiêu | Audio |
 |---|---|---|---|---|
@@ -69,16 +83,20 @@ và nguồn tương ứng theo giấy phép của bản FFmpeg được chọn; 
 
 ## Web
 
-Web chỉ hiển thị thông báo khi người khác đang ghi hình.
+Web hiển thị tên người đang ghi và người tạm dừng. Chủ phòng vào
+**Trong cuộc họp → Thành viên → Quyền ghi hình** để cho phép, duyệt, từ chối
+hoặc thu hồi quyền. Số trên nút **Trong cuộc họp** báo số yêu cầu đang chờ.
+Việc tạo tệp MP4 vẫn chỉ có trên ứng dụng desktop.
 
 ## Signaling và tài nguyên
 
-Các action mới: `RECORDING_SYNC`, `RECORDING_REQUEST`, `RECORDING_PERMISSION`
-(`targetParticipantId`, `allowed`), `RECORDING_START`, `RECORDING_STOP`.
-Reply/event `RECORDING_CHANGED` chứa `revision`, `requested`, `allowed`, `active`
-(các danh sách participant ID). `INTERACTION_SYNC.recording` là snapshot bổ sung
-cho người vừa vào phòng. Server xác thực membership/host và lưu metadata trong
-RAM theo connection; không có migration database, upload hay recorder trên SFU.
+Các lệnh gồm `RECORDING_SYNC`, `RECORDING_REQUEST`, `RECORDING_PERMISSION`
+(`targetParticipantId`, `allowed`), `RECORDING_START`, `RECORDING_PAUSE`,
+`RECORDING_RESUME` và `RECORDING_STOP`. Phản hồi `RECORDING_REPLY` và sự kiện
+`RECORDING_CHANGED` chứa `revision` cùng các danh sách ID `requested`, `allowed`,
+`active` và `paused`. `INTERACTION_SYNC.recording` cung cấp trạng thái cho người
+mới vào phòng. Server chỉ lưu trạng thái trong RAM và chuyển quyền sang kết nối
+mới sau khi xác thực `RESUME_ROOM`. Bản ghi nằm trên máy người ghi.
 
 Desktop dùng hai kết nối TCP **loopback** để đưa raw video/PCM vào FFmpeg cục bộ;
 chúng không kết nối đến server cuộc họp. Callback WebRTC chỉ đẩy PCM vào buffer
@@ -86,7 +104,10 @@ có giới hạn, encoder và ghi đĩa không chạy trên luồng UI/callback.
 
 ## Kiểm chứng
 
-- `mvn "-Dtest=FfmpegLocatorTest,RecordingPermissionsTest,RecordingAudioTest,MicrophoneCaptureTest,MeetingFrameCaptureTest,DesktopRecorderTest,DesktopSceneRecordingTest,WebRoomInteropTest" test`
+- `mvn "-Dtest=FfmpegLocatorTest,RecordingPermissionsTest,RecordingAudioTest,MicrophoneCaptureTest,MeetingFrameCaptureTest,DesktopRecorderTest,DesktopSceneRecordingTest,RecordingControlsDesignTest,RecordingRecoveryTest,WebRoomInteropTest" test`
+- `RecordingRecoveryTest` ngắt kết nối TLS khi ghi và khi tạm dừng, kiểm tra
+  kết nối lại, thu hồi quyền trong thời gian chờ, rời phòng và hết hạn.
+  Bài kiểm thử rút thời gian chờ xuống 6 giây. Ứng dụng dùng 2 phút.
 - Trong `web_client`: `flutter analyze`, `flutter test --no-pub`,
   `flutter build web --release --no-pub --no-web-resources-cdn`.
 - Desktop test kiểm tra MP4 H.264/AAC và chênh thời lượng hai luồng <200 ms.

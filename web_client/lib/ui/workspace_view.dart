@@ -1021,7 +1021,8 @@ class _WorkspaceState extends State<_Workspace> {
   Future<void> _createRoom() async {
     final name = TextEditingController(), roomPin = TextEditingController();
     final form = GlobalKey<FormState>();
-    var capacity = 10;
+    var capacity = math.min(10, app.signal.maxParticipants);
+    var type = 'MEETING';
     var protected = false;
     final emails = TextEditingController();
     final accepted = await showDialog<bool>(
@@ -1058,6 +1059,8 @@ class _WorkspaceState extends State<_Workspace> {
                       ),
                     ),
                     const SizedBox(height: 16),
+                    RoomTypePicker(type, (v) => update(() => type = v)),
+                    const SizedBox(height: 12),
                     _inviteField(emails),
                     CheckboxListTile(
                       contentPadding: EdgeInsets.zero,
@@ -1085,13 +1088,16 @@ class _WorkspaceState extends State<_Workspace> {
                     _fieldLabel(
                       'Số người tối đa (bao gồm chủ phòng)',
                       DropdownButtonFormField<int>(
-                        initialValue: capacity,
+                        key: ValueKey(type == 'PERSONAL'),
+                        initialValue: type == 'PERSONAL' ? 2 : capacity,
                         style: Theme.of(context).textTheme.bodyMedium,
                         items: [
                           for (var i = 2; i <= app.signal.maxParticipants; i++)
                             DropdownMenuItem(value: i, child: Text('$i người')),
                         ],
-                        onChanged: (v) => update(() => capacity = v!),
+                        onChanged: type == 'PERSONAL'
+                            ? null
+                            : (v) => update(() => capacity = v!),
                       ),
                     ),
                     const SizedBox(height: 16),
@@ -1132,7 +1138,13 @@ class _WorkspaceState extends State<_Workspace> {
       app.startMic = false;
       app.startCamera = false;
       await app.perform(
-        () => app.createRoom(roomName, secret, capacity, invitees),
+        () => app.createRoom(
+          roomName,
+          secret,
+          type == 'PERSONAL' ? 2 : capacity,
+          invitees,
+          type,
+        ),
       );
     }
   }

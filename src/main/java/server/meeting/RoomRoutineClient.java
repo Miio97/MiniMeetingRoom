@@ -19,7 +19,7 @@ final class RoomRoutineClient {
     }
 
     Reply invoke(String routine, Object... arguments) throws SQLException {
-        if (!java.util.Set.of("mmr_create_room_v1", "mmr_join_room_v1", "mmr_exit_room_v1")
+        if (!java.util.Set.of("mmr_create_room_v2", "mmr_join_room_v1", "mmr_exit_room_v1")
                 .contains(routine)) throw new IllegalArgumentException("Unknown room routine");
         try (Connection connection = connections.getConnection()) {
             if (!connection.getAutoCommit()) throw new SQLException("ROUTINE_REQUIRES_AUTOCOMMIT");
@@ -67,7 +67,7 @@ final class RoomRoutineClient {
         }
     }
 
-    static RoomRepository.StoredRoom room(JsonObject value) throws SQLException {
+    static RoomRepository.StoredRoom room(JsonObject value, common.meeting.RoomType type) throws SQLException {
         try {
             String time = value.get("createdAt").getAsString().replace(' ', 'T');
             Instant created = LocalDateTime.parse(time).toInstant(ZoneOffset.UTC);
@@ -91,7 +91,7 @@ final class RoomRoutineClient {
                     value.get("capacity").getAsInt(),
                     value.get("instanceId").getAsString(),
                     value.get("serverEpoch").getAsString(),
-                    created.toString());
+                    created.toString(), type);
         } catch (RuntimeException failure) {
             throw new SQLException("INVALID_ROUTINE_ROOM", failure);
         }

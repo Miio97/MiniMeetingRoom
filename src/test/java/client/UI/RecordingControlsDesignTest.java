@@ -91,6 +91,12 @@ class RecordingControlsDesignTest {
                 assertSame(menu, f.recording.getItems().getFirst(), "Live updates must retain controls and keyboard focus");
                 assertTrue(f.recording.getPseudoClassStates().contains(PseudoClass.getPseudoClass("recording")));
                 assertTrue(f.recording.statusProperty().get().contains("Thành viên"));
+                var paused = recording("[]", "[\"guest\"]", "[]");
+                paused.add("paused", com.google.gson.JsonParser.parseString("[\"guest\"]"));
+                f.update(paused);
+                assertTrue(f.recording.statusProperty().get().contains("Tạm dừng ghi"));
+                assertFalse(f.recording.getPseudoClassStates().contains(PseudoClass.getPseudoClass("recording")));
+                assertFalse(f.panel().lookup("#recording-pause-action").isManaged());
                 ThemeManager.setLight(false); f.panel().applyCss(); f.panel().layout();
                 support.FxTestSupport.snapshot(f.panel(), "target/recording-popover-dark.png");
                 f.recording.hide();

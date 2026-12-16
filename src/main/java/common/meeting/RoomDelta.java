@@ -48,7 +48,7 @@ public record RoomDelta(long revision, ParticipantView member, Long userId, Stri
         var collaboration = new RoomInfo(info.id(), info.name(), info.code(), hostUserId, info.createdAt(),
                 info.status(), nextLock, info.capacity(), people.size(), identities);
         return new RoomSnapshot(before.roomId(), before.joinCode(), before.name(), before.status(), nextLock,
-                before.capacity(), nextHost, revision, people, collaboration);
+                before.capacity(), nextHost, revision, people, collaboration, before.roomType());
     }
 
     private static RoomParticipant identity(ParticipantView person, long id) {

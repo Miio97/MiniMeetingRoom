@@ -8,6 +8,24 @@ import (
 	"time"
 )
 
+func TestRoomViewportLimits(t *testing.T) {
+	for _, tc := range []struct {
+		kind string
+		grid bool
+		want int
+	}{
+		{"VIDEO", false, 6},
+		{"VIDEO", true, 12},
+		{"AUDIO", false, 50},
+		{"AUDIO", true, 50},
+	} {
+		req := controlRequest{Kind: tc.kind, Grid: tc.grid}
+		if got := req.viewportLimit(); got != tc.want {
+			t.Errorf("kind=%s grid=%t: got %d, want %d", tc.kind, tc.grid, got, tc.want)
+		}
+	}
+}
+
 func TestDemandFollowsLiveSubscriptions(t *testing.T) {
 	source := &mediaPeer{id: "pub", room: "r", owner: "sender", publisher: true, simulcast: true}
 	low := &mediaPeer{id: "a", room: "r", owner: "a", generation: 1, upstream: source, layer: "low", queue: newPacketQueue()}

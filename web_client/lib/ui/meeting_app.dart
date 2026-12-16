@@ -14,6 +14,8 @@ import '../platform/platform.dart';
 import '../signaling/signaling_client.dart';
 import '../state/app_controller.dart';
 
+import 'room_type_picker.dart';
+
 part 'auth_view.dart';
 part 'account_features.dart';
 part 'auth_art.dart';

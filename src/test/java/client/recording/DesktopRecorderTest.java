@@ -17,6 +17,7 @@ class DesktopRecorderTest {
             recorder.frame(new byte[854 * 480 * 4]);
             ready.get(20, TimeUnit.SECONDS);
             Thread.sleep(300);
+            recorder.pause(); // Leaving the meeting while paused must still flush both streams.
         } finally { recorder.close(); }
         recorder.completion().get(20, TimeUnit.SECONDS);
     }

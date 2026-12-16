@@ -5,4 +5,4 @@ public record MemberAuthorization(
         String participantId,
         long generation,
         RoomRole role,
-        MediaState mediaState) {}
+        MediaState mediaState, RoomType roomType) {}

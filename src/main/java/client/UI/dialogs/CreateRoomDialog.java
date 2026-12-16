@@ -41,6 +41,16 @@ public final class CreateRoomDialog extends Dialog<RoomInfo> {
                         RoomValidation.MIN_CAPACITY,
                         manager.maxRoomCapacity(),
                         RoomValidation.DEFAULT_CAPACITY);
+        var types = new RoomTypePicker();
+        types.setVisible(manager.usesSignalingRooms());
+        types.setManaged(types.isVisible());
+        types.choice.valueProperty().addListener((obs, old, type) -> {
+            boolean pair = type == common.meeting.RoomType.PERSONAL;
+            capacity.setDisable(pair);
+            if (pair) capacity.getValueFactory().setValue(2);
+            else if (old == common.meeting.RoomType.PERSONAL)
+                capacity.getValueFactory().setValue(Math.min(manager.maxRoomCapacity(), RoomValidation.DEFAULT_CAPACITY));
+        });
         capacity.setId("room-capacity");
         capacity.setEditable(false);
         capacity.setMaxWidth(Double.MAX_VALUE);
@@ -52,7 +62,7 @@ public final class CreateRoomDialog extends Dialog<RoomInfo> {
                 Ui.column(
                         16,
                         Ui.field("Tên phòng", name),
-                        protect, pinField, emails,
+                        types, protect, pinField, emails,
                         Ui.field("Số người tối đa (bao gồm chủ phòng)", capacity),
                         Ui.label("Mã phòng được máy chủ tạo tự động.", "caption"),
                         error);
@@ -96,7 +106,7 @@ public final class CreateRoomDialog extends Dialog<RoomInfo> {
                             roomName,
                             roomPin,
                             limit,
-                            false,
+                            false, types.code(),
                             room -> {
                                 pending = false;
                                 content.setDisable(false);

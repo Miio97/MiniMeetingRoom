@@ -1,5 +1,7 @@
 part of 'platform_web.dart';
 
+@JS('mmrCameraLimit')
+external void _cameraLimit(web.RTCPeerConnection peer, int limit);
 @JS('mmrAutoVideo')
 external JSFunction _autoVideo(
   web.RTCPeerConnection peer,
@@ -23,7 +25,7 @@ external JSFunction _speech(web.RTCPeerConnection peer, JSFunction send);
 @JS('mmrReceiveQuality')
 external JSFunction _receiveQuality(
   web.RTCPeerConnection peer,
-  bool high,
+  String ceiling,
   JSFunction choose,
 );
 

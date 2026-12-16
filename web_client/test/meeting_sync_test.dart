@@ -65,8 +65,10 @@ class _Api extends ApiClient {
 class _Media extends MeetingMedia {
   Set<String> visible = {};
   String? focus;
+  String? quality;
   @override
-  void visibleVideos(Set<String> ids, String? primary) {
+  void visibleVideos(Set<String> ids, String? primary, [String layer = 'low']) {
+    quality = layer;
     visible = ids;
     focus = primary;
   }
@@ -313,7 +315,7 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(1440, 900));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await app.joinRoom('code', 'pin');
-      app.meetingLayout = 'right';
+      app.room!['roomType'] = 'CLASSROOM';
       app.meetingStage!['sharing'] = true;
       app.recording = {
         'active': ['self'],
@@ -382,6 +384,62 @@ void main() {
       ratio.dispose();
     },
   );
+
+  testWidgets('Web host grants, denies and revokes desktop recording', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await app.joinRoom('code', 'pin');
+    var revision = 0;
+    signal.replies['RECORDING_PERMISSION'] = (body) => {
+      'revision': ++revision,
+      'allowed': <String>[if (body['allowed'] == true) 'guest'],
+    };
+    await tester.pumpWidget(MeetingApp(controller: app));
+    await tester.tap(find.byTooltip('Trong cuộc họp'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Quyền ghi hình'));
+    await tester.pumpAndSettle();
+    Future<void> decide(String label, bool allowed) async {
+      await tester.ensureVisible(find.text(label));
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+      expect(signal.sent('RECORDING_PERMISSION').last, {
+        'targetParticipantId': 'guest',
+        'allowed': allowed,
+      });
+    }
+    await decide('Cho phép', true);
+    signal.push('RECORDING_CHANGED', {
+      'revision': ++revision,
+      'allowed': ['guest'],
+      'paused': ['guest'],
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('Tạm dừng ghi · guest'), findsOneWidget);
+    await decide('Thu hồi', false);
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    await tester.pumpAndSettle();
+    // The narrow layout opens a separate full-width member panel.
+    await tester.tap(find.text('Quyền ghi hình'));
+    await tester.pumpAndSettle();
+    for (final allow in [false, true]) {
+      signal.push('RECORDING_CHANGED', {
+        'revision': ++revision,
+        'requested': ['guest'],
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('1 yêu cầu đang chờ duyệt'), findsOneWidget);
+      await decide(allow ? 'Duyệt' : 'Từ chối', allow);
+    }
+    signal.push('RECORDING_CHANGED', {'revision': 1, 'allowed': []});
+    await tester.pumpAndSettle();
+    expect(find.text('Thu hồi'), findsOneWidget);
+    app.room!['hostParticipantId'] = 'guest';
+    await tester.pumpWidget(MeetingApp(controller: app));
+    expect(find.text('Quyền ghi hình'), findsNothing);
+    expect(signal.sent('RECORDING_START'), isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets(
     'Host notices pin one request, dismiss safely and send the right decision',
@@ -475,7 +533,7 @@ void main() {
         await tester.binding.setSurfaceSize(size);
         addTearDown(() => tester.binding.setSurfaceSize(null));
         await app.joinRoom('code', 'pin');
-        app.meetingLayout = 'right';
+        app.room!['roomType'] = 'CLASSROOM';
         app.meetingStage!['sharing'] = true;
         app.recording = {
           'active': ['self'],
@@ -495,7 +553,10 @@ void main() {
         final frame = find.byKey(const ValueKey('share-native-frame'));
         final before = tester.getRect(frame);
         expect(before.width / before.height, closeTo(2.4, .001));
-        if (size.width < 600) expect(before.width, greaterThan(330));
+        if (size.width < 600) {
+          expect(before.width, greaterThan(240));
+          expect(tester.getCenter(find.byKey(const ValueKey('meeting-side-strip'))).dx, greaterThan(before.right));
+        }
         expect(find.text('Dừng chia sẻ'), findsOneWidget);
         expect(
           find.byKey(const ValueKey('meeting-recording-status')),
@@ -528,6 +589,64 @@ void main() {
     );
   }
 
+  testWidgets('Social grid caps streams and counts all hidden members', (
+    tester,
+  ) async {
+    await app.joinRoom('code', 'pin');
+    app.room!['roomType'] = 'SOCIAL';
+    for (final size in [2, 3, 6, 7, 12, 13, 20]) {
+      app.room!['participants'] = [
+        person('self'),
+        for (int i = 1; i < size; i++) person('p$i'),
+      ];
+      signal.push('MEETING_STAGE', {
+        'revision': size + 10,
+        'primary': 'self',
+        'sharing': false,
+        'order': ['p${size - 1}', 'self'],
+      });
+      await tester.pump();
+      expect(media.visible.length, size > 12 ? 11 : size);
+      expect(media.visible.contains('p${size - 1}'), isTrue);
+      expect(media.focus, isNull);
+      expect(
+        media.quality,
+        size <= 2
+            ? 'high'
+            : size <= 6
+            ? 'mid'
+            : 'low',
+      );
+    }
+    await tester.pumpWidget(MeetingApp(controller: app));
+    expect(find.text('+9'), findsOneWidget);
+    expect(find.byKey(const ValueKey('seat-p19')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Personal seats turn vertically in a narrow window', (
+    tester,
+  ) async {
+    await app.joinRoom('code', 'pin');
+    app.room!['roomType'] = 'PERSONAL';
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    for (final width in [1560.0, 440.0]) {
+      await tester.binding.setSurfaceSize(Size(width, 800));
+      await tester.pumpWidget(MeetingApp(controller: app));
+      await tester.pumpAndSettle();
+      final a = tester.getRect(find.byKey(const ValueKey('seat-self')));
+      final b = tester.getRect(find.byKey(const ValueKey('seat-guest')));
+      expect(a.size, b.size);
+      expect(width > 1000 ? a.top : a.left, width > 1000 ? b.top : b.left);
+      expect(
+        width > 1000 ? b.left : b.top,
+        greaterThan(width > 1000 ? a.right : a.bottom),
+      );
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
+
   test(
     'Stage chooses only the main and visible thumbnail videos for each layout',
     () async {
@@ -543,12 +662,15 @@ void main() {
         'order': ['p3', 'p1', 'p7', 'self', 'p0', 'p2', 'p4', 'p5', 'p6'],
       });
       await Future<void>.delayed(Duration.zero);
-      app.setMeetingLayout('left');
+      app.room!['roomType'] = 'CLASSROOM';
+      signal.push('MEETING_STAGE', {...app.meetingStage!});
       expect(media.focus, 'p3');
       expect(media.visible, {'p3', 'p1', 'p7', 'self'});
-      app.setMeetingLayout('bottom');
+      app.room!['roomType'] = 'WEBINAR';
+      signal.push('MEETING_STAGE', {...app.meetingStage!});
       expect(media.visible.length, 6);
-      app.setMeetingLayout('float');
+      app.room!['roomType'] = 'MEETING';
+      signal.push('MEETING_STAGE', {...app.meetingStage!});
       expect(media.visible, {'p3', 'p1'});
       signal.push('MEETING_STAGE', {
         'revision': 3,
@@ -1029,15 +1151,20 @@ void main() {
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await app.joinRoom('code', 'pin');
       await tester.pumpWidget(MeetingApp(controller: app));
-      for (final layout in ['left', 'right', 'bottom', 'float']) {
-        app.setMeetingLayout(layout);
+      for (final layout in ['CLASSROOM', 'WEBINAR', 'MEETING']) {
+        app.room!['roomType'] = layout;
+        signal.push('MEETING_STAGE', {
+          'revision': 50,
+          'primary': 'self',
+          'order': ['self', 'guest'],
+        });
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
         expect(find.byKey(const ValueKey('meeting-recording')), findsNothing);
         final selector = find.byKey(const ValueKey('meeting-layout'));
-        expect(tester.getCenter(selector).dy, greaterThan(600));
+        expect(selector, findsNothing);
         final thumbnail = find.byKey(const ValueKey('thumbnail-guest'));
-        if (layout == 'float') {
+        if (layout == 'MEETING') {
           expect(media.focus, 'self');
           expect(media.visible, {'self', 'guest'});
           continue;
@@ -1045,12 +1172,14 @@ void main() {
         expect(tester.getSize(thumbnail), const Size(160, 100));
         final strip = find.byKey(
           ValueKey(
-            layout == 'bottom' ? 'meeting-bottom-strip' : 'meeting-side-strip',
+            layout == 'WEBINAR'
+                ? 'meeting-horizontal-strip'
+                : 'meeting-side-strip',
           ),
         );
         final center = tester.getCenter(strip);
-        if (layout == 'bottom') {
-          expect(tester.getCenter(thumbnail).dy, greaterThan(400));
+        if (layout == 'WEBINAR') {
+          expect(tester.getCenter(thumbnail).dy, lessThan(400));
           expect(tester.getCenter(thumbnail).dx, closeTo(center.dx, .1));
         } else {
           expect(tester.getCenter(thumbnail).dy, closeTo(center.dy, .1));
