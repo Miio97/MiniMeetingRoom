@@ -63,7 +63,9 @@ function Start-Meeting([string]$Kind, [bool]$Rebuild) {
     $launcher = Start-Process -FilePath powershell.exe -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-OutputFormat','Text','-EncodedCommand',$encoded) `
         -WorkingDirectory $projectRoot -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
     Write-Host "${Kind} logs: $run"
-    $deadline = (Get-Date).AddSeconds($(if ($Rebuild) { 180 } else { 20 }))
+    # start-lan may rebuild stale sources/styles even when -SkipBuild was passed.
+    # Allow the build budget for either path; readiness still returns immediately.
+    $deadline = (Get-Date).AddSeconds(180)
     do {
         $launcher.Refresh()
         if ($launcher.HasExited) {

@@ -46,9 +46,10 @@ public final class InboxView {
 
     private static void showInbox(SceneManager manager, StackPane host, javafx.scene.Node source,
                                   boolean manage, Runnable onHidden) {
-        var close = new IconButton("close", "Đóng thông báo");
+        var read = Ui.button("Đánh dấu đã đọc tất cả", "text-button",
+                () -> update(manager, manager.sfuSession(), 0, false));
         var title = Ui.label(manage ? "Quản lý thông báo" : "Thông báo", "subtitle");
-        var card = Ui.column(12, Ui.row(8, title, Ui.spacer(), close));
+        var card = Ui.column(12, Ui.row(8, title, Ui.spacer(), read));
         card.getStyleClass().addAll("sheet", "inbox");
         card.setMaxWidth(manage ? 620 : 420);
         card.setPrefWidth(manage ? 620 : 420);
@@ -56,9 +57,8 @@ public final class InboxView {
         var dismiss = host instanceof Workspace workspace
                 ? workspace.overlay(card, source, !manage, onHidden)
                 : GlassOverlay.show(host, card, source, null, onHidden);
-        close.setOnAction(e -> dismiss.run());
         populate(manager, manage, card, dismiss);
-        close.requestFocus();
+        read.requestFocus();
     }
 
     public static void open(SceneManager manager, boolean manage) {
@@ -92,7 +92,7 @@ public final class InboxView {
         if (manage) scroll.setPrefViewportHeight(350);
         else scroll.prefViewportHeightProperty().bind(Bindings.createDoubleBinding(
                 () -> Math.clamp(list.getChildren().size() * 94.0, 78, 310), list.getChildren()));
-        HBox actions = Ui.row(8, Ui.button("Đọc tất cả", "secondary", () -> update(manager, session, 0, false)));
+        HBox actions = Ui.row(8);
         if (manage) actions.getChildren().add(Ui.button("Xóa tất cả", "secondary", () -> {
             var confirm = new Alert(Alert.AlertType.CONFIRMATION, "Xóa toàn bộ thông báo?");
             confirm.initOwner(card.getScene().getWindow());
@@ -100,7 +100,8 @@ public final class InboxView {
             if (confirm.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK)
                 update(manager, session, 0, true);
         }));
-        card.getChildren().addAll(actions, scroll);
+        if (manage) card.getChildren().add(actions);
+        card.getChildren().add(scroll);
         ChangeListener<JsonObject> refresh = (o, old, data) -> {
             list.getChildren().clear();
             if (data.has("failed")) list.getChildren().add(Ui.button("Tải lại", "secondary", () -> session.syncInbox(0)));

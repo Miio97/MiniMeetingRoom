@@ -88,8 +88,25 @@ class LobbyCacheNavigationTest {
                 var reload = fx(() -> manager.scheduleView(date, true));
                 assertThrows(ExecutionException.class, () -> reload.get(3, TimeUnit.SECONDS));
                 assertEquals(1, signaling.get());
+                fx(() -> {
+                    var stage = manager.stage();
+                    stage.setOpacity(0);
+                    stage.show();
+                    stage.setX(32);
+                    stage.setY(45);
+                    double x = stage.getX(), y = stage.getY(), w = stage.getWidth(), h = stage.getHeight();
+                    manager.settingsAccount();
+                    assertTrue(stage.isResizable());
+                    assertEquals(x, stage.getX());
+                    assertEquals(y, stage.getY());
+                    assertEquals(w, stage.getWidth());
+                    assertEquals(h, stage.getHeight());
+                    assertEquals(1, stage.getScene().getRoot().getOpacity());
+                    stage.hide();
+                    return null;
+                });
             } finally {
-                fx(() -> { lobby.dispose(); manager.shutdown(); return null; });
+                fx(() -> { manager.stage().hide(); lobby.dispose(); manager.shutdown(); return null; });
             }
         } finally {
             if (previous == null) System.clearProperty("mmr.test.disableCatalog");

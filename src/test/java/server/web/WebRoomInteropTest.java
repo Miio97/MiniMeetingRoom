@@ -153,6 +153,35 @@ public class WebRoomInteropTest {
                         "watchBoard", false, "boardViewVersion", 1));
                 var undo = desktop.request("WB_UNDO", roomId, obj()).get(8, TimeUnit.SECONDS).body();
                 assertEquals(undo, host.nextBoardEvent("WB_UNDONE"));
+                // Screen ink travels over the same signaling server without touching the board revision.
+                var ink = obj("id", "screen-pen", "layer", "screen", "color", "#001122",
+                        "width", 3, "pts", List.of(.2, .3, .4, .5));
+                host.request("WB_STROKE", roomId, ink);
+                var inkEvent = nextEvent(desktopEvents, "SCREEN_ANNOTATION_STROKE");
+                assertEquals(self, inkEvent.get("owner").getAsString());
+                assertFalse(inkEvent.has("boardRevision"));
+                var inkSnapshot = desktop.request("INTERACTION_SYNC", roomId, obj("screenOnly", true))
+                        .get(8, TimeUnit.SECONDS).body();
+                assertEquals(inkEvent.get("screenRevision"), inkSnapshot.get("screenRevision"));
+                assertEquals(1, inkSnapshot.getAsJsonArray("strokes").size());
+                var deniedInk = assertThrows(ExecutionException.class, () -> desktop.request("WB_ERASE", roomId,
+                        obj("id", "screen-pen", "layer", "screen")).get(8, TimeUnit.SECONDS));
+                assertEquals("FORBIDDEN", ((SignalException) deniedInk.getCause()).code());
+                host.request("WB_ERASE", roomId, obj("id", "screen-pen", "layer", "screen"));
+                assertEquals("screen-pen", nextEvent(desktopEvents, "SCREEN_ANNOTATION_UNDONE").get("id").getAsString());
+                var boardAfterInk = host.request("INTERACTION_SYNC", roomId, obj("boardOnly", true));
+                assertEquals(undo.get("boardRevision"), boardAfterInk.get("boardRevision"));
+                assertTrue(boardAfterInk.getAsJsonArray("strokes").isEmpty());
+                // A JavaFX sender's annotation must reach the WebSocket browser unchanged.
+                ink.addProperty("id", "desktop-ink");
+                desktop.request("WB_STROKE", roomId, ink).get(8, TimeUnit.SECONDS);
+                var browserInk = host.nextEvent("SCREEN_ANNOTATION_STROKE");
+                assertEquals("desktop-ink", browserInk.get("id").getAsString());
+                assertEquals(ink.get("pts"), browserInk.get("pts"));
+                assertEquals(guestId, browserInk.get("owner").getAsString());
+                desktop.request("WB_ERASE", roomId, obj("id", "desktop-ink", "layer", "screen"))
+                        .get(8, TimeUnit.SECONDS);
+                assertEquals("desktop-ink", host.nextEvent("SCREEN_ANNOTATION_UNDONE").get("id").getAsString());
                 var metadataLoads = new java.util.concurrent.atomic.AtomicInteger();
                 rooms.fileListing((userId, storedId) -> {
                     metadataLoads.incrementAndGet();
@@ -284,6 +313,7 @@ public class WebRoomInteropTest {
                         .get(8, TimeUnit.SECONDS);
                 var joined = ownerFlow.join(false, false).get(8, TimeUnit.SECONDS);
                 assertEquals(preview.roomId(), joined.roomId());
+                assertEquals("1234", ownerFlow.viewRoomPin(preview.joinCode()).get(8, TimeUnit.SECONDS));
                 post(http, api.port(), 1, "room-control", obj("action", "ROOM_SETTINGS",
                         "roomId", joined.collaborationRoom().id(), "ticket", ownerFlow.selfParticipantId(), "approval", true));
                 ownerFlow.invite("person3@example.org;PERSON3@example.org,unknown@example.org")
@@ -293,6 +323,8 @@ public class WebRoomInteropTest {
                 var item = inbox.getAsJsonArray("items").get(0).getAsJsonObject();
                 String invitation = item.get("invitationId").getAsString();
                 var other = new SessionValidator(connections, Clock.systemUTC()).validate(token(2)).orElseThrow();
+                assertEquals("HOST_REQUIRED", assertThrows(RoomException.class,
+                        () -> rooms.viewRoomPin(other, preview.joinCode())).code());
                 assertEquals("INVITATION_EXPIRED", assertThrows(RoomException.class,
                         () -> rooms.lookup(other, preview.joinCode(), "", invitation)).code());
                 assertEquals("WRONG_PIN", assertThrows(RoomException.class,
@@ -368,6 +400,17 @@ public class WebRoomInteropTest {
             try (var connection = connections.getConnection(); var sql = connection.createStatement()) { sql.execute("DROP ALL OBJECTS"); }
         }
     }
+    private static JsonObject nextEvent(LinkedBlockingQueue<SignalMessage> events, String type) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+        for (long remaining; (remaining = deadline - System.nanoTime()) > 0;) {
+            var event = events.poll(remaining, TimeUnit.NANOSECONDS);
+            if (event == null) break;
+            if (event.type().equals(type)) return event.body();
+        }
+        fail("Missing signaling event: " + type);
+        return null;
+    }
+
     private static JsonObject nextGame(LinkedBlockingQueue<SignalMessage> events) throws Exception {
         SignalMessage event;
         do { event = events.poll(5, TimeUnit.SECONDS); assertNotNull(event); }

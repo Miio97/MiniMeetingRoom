@@ -183,12 +183,8 @@ public final class RoomService implements AutoCloseable {
             cleanup.scheduleWithFixedDelay(this::maintenanceTick, 5, 5, TimeUnit.SECONDS);
             if (repository.usesRoutines() && repository.scheduleSchemaAvailable()) {
                 scheduleReminders =
-                        new ScheduledRoomReminders(repository, instanceId, clock, inbox, reminder -> {
-                            String legacy = scheduledPin(reminder.code());
-                            return reminder.pinHash() != null && !reminder.pinHash().startsWith(CUSTOM_PIN)
-                                    && pins.verify(legacy, reminder.pinHash())
-                                    ? "\nPIN phòng: " + legacy : "";
-                        });
+                        new ScheduledRoomReminders(repository, instanceId, clock, inbox,
+                                reminder -> reminderPin(reminder.code(), reminder.pinHash()));
             }
         }
     }
@@ -261,6 +257,7 @@ public final class RoomService implements AutoCloseable {
             RoomRepository.CreateResult result = null;
             for (int attempt = 0; attempt < 8; attempt++) {
                 try {
+                    String joinCode = code();
                     result =
                             repository.create(
                                     principal,
@@ -269,9 +266,9 @@ public final class RoomService implements AutoCloseable {
                                     instanceId,
                                     epoch,
                                     opaque("r_"),
-                                    code(),
+                                    joinCode,
                                     name,
-                                    pinHash,
+                                    protectPin(joinCode, params.pin(), pinHash),
                                     params.capacity(),
                                     params.locked(), type,
                                     roomBudget,
@@ -322,9 +319,8 @@ public final class RoomService implements AutoCloseable {
     }
 
     public ScheduledMeeting book(
-            SessionPrincipal principal, String requestId, String title, String startsAt, String pin, String roomType)
+            SessionPrincipal principal, String requestId, String title, String startsAt, boolean requirePin, String roomType)
             throws SQLException {
-        validatePin(pin);
         checkPrincipal(principal);
         requireScheduleSchema();
         requestId(requestId);
@@ -338,13 +334,12 @@ public final class RoomService implements AutoCloseable {
         } catch (java.time.format.DateTimeParseException failure) {
             throw new RoomException("SCHEDULE_SLOT_UNAVAILABLE");
         }
-        String pinHash = schedulePinHash(pin);
         for (int attempt = 0; ; attempt++) {
             String joinCode = code();
             try {
                 var booked = repository.reserve(principal, requestId, instanceId, opaque("r_"), joinCode,
-                        title.strip(), pinHash, start, clock.instant(),
-                        storedHash -> storedHash == null ? emptyPin(pin) : matchesPin(pin, storedHash), type, roomType);
+                        title.strip(), requirePin ? generatedPinHash(joinCode) : null, start, clock.instant(),
+                        storedHash -> requirePin == (storedHash != null) && (storedHash == null || !storedHash.startsWith(CUSTOM_PIN)), type, roomType);
                 inbox.notify(principal.userId(), "BOOKING", "Đã đặt lịch “" + booked.title()
                         + "” · " + booked.joinCode() + " · "
                         + java.time.format.DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy")
@@ -376,7 +371,7 @@ public final class RoomService implements AutoCloseable {
         }
     }
 
-    public RoomSnapshot openSchedule(SessionPrincipal principal, String joinCode, String suppliedPin)
+    public RoomSnapshot openSchedule(SessionPrincipal principal, String joinCode)
             throws SQLException {
         checkPrincipal(principal);
         requireScheduleSchema();
@@ -391,8 +386,7 @@ public final class RoomService implements AutoCloseable {
                 if (reserved) openingRooms++;
             }
             var room = repository.activateSchedule(
-                    principal, instanceId, epoch, normalized,
-                    hash -> matchesPin(suppliedPin, hash), reserved, clock.instant());
+                    principal, instanceId, epoch, normalized, reserved, clock.instant());
             synchronized (lock) {
                 return snapshot(rooms.computeIfAbsent(
                         room.roomId(), ignored -> new LiveRoom(room, clock.instant())));
@@ -407,6 +401,19 @@ public final class RoomService implements AutoCloseable {
 
     private void requireScheduleSchema() {
         if (scheduleReminders == null) throw new RoomException("SCHEDULE_SCHEMA_REQUIRED");
+    }
+
+    String generatedPinHash(String code) {
+        return pins.hash(scheduledPin(code));
+    }
+
+    String reminderPin(String code, String stored) {
+        try {
+            String pin = readRoomPin(code, stored);
+            return pin.isEmpty() ? "" : "\nPIN phòng: " + pin;
+        } catch (RoomException unavailable) {
+            return "\nKhông thể đọc PIN. Hãy kiểm tra chi tiết lịch hẹn.";
+        }
     }
 
     private String scheduledPin(String joinCode) {
@@ -1996,13 +2003,77 @@ public final class RoomService implements AutoCloseable {
         return Map.of("sent", grants.size(), "skipped", recipients.requested() - grants.size());
     }
 
-    String schedulePinHash(String pin) {
-        return emptyPin(pin) ? null : CUSTOM_PIN + pins.hash(pin);
+    String schedulePinHash(String code, String pin) {
+        return emptyPin(pin) ? null : protectPin(code, pin, CUSTOM_PIN + pins.hash(pin));
+    }
+
+    // Keep the verifier independent of the server key so rotation never blocks guests.
+    private static final String PIN_BOX = ":gcm1:";
+
+    private javax.crypto.Cipher pinCipher(int mode, String code, byte[] nonce)
+            throws GeneralSecurityException {
+        var cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+        var key = new SecretKeySpec(fingerprint("ROOM_PIN_VIEW_V1", instanceId, code), "AES");
+        cipher.init(mode, key, new javax.crypto.spec.GCMParameterSpec(128, nonce));
+        return cipher;
+    }
+
+    private String protectPin(String code, String pin, String verifier) {
+        if (verifier == null) return null;
+        byte[] nonce = new byte[12];
+        random.nextBytes(nonce);
+        try {
+            byte[] encrypted = pinCipher(javax.crypto.Cipher.ENCRYPT_MODE, code, nonce)
+                    .doFinal(pin.getBytes(StandardCharsets.UTF_8));
+            byte[] box = java.nio.ByteBuffer.allocate(nonce.length + encrypted.length)
+                    .put(nonce).put(encrypted).array();
+            return verifier + PIN_BOX + Base64.getUrlEncoder().withoutPadding().encodeToString(box);
+        } catch (GeneralSecurityException failure) {
+            throw new IllegalStateException("PIN encryption unavailable", failure);
+        }
+    }
+
+    public void resetSchedulePin(SessionPrincipal principal, String code) throws SQLException {
+        checkPrincipal(principal);
+        String normalized = roomIdentifier(code);
+        String previous = repository.hostPinRecord(principal, instanceId, normalized, clock.instant());
+        if (previous != null && (!previous.startsWith(CUSTOM_PIN) || previous.contains(PIN_BOX))) throw new RoomException("PIN_ALREADY_SET");
+        String replacement = generatedPinHash(normalized);
+        repository.replaceSchedulePin(principal, instanceId, normalized, previous, replacement, clock.instant());
+    }
+
+    public String viewRoomPin(SessionPrincipal principal, String code) throws SQLException {
+        checkPrincipal(principal);
+        String normalized = roomIdentifier(code);
+        String stored = repository.hostPinRecord(principal, instanceId, normalized, clock.instant());
+        return readRoomPin(normalized, stored);
+    }
+
+    private String readRoomPin(String normalized, String stored) {
+        if (stored == null) return "";
+        if (!stored.startsWith(CUSTOM_PIN) && !stored.contains(PIN_BOX)) {
+            String generated = scheduledPin(normalized);
+            if (pins.verify(generated, stored)) return generated;
+            throw new RoomException("PIN_KEY_UNAVAILABLE");
+        }
+        int marker = stored.indexOf(PIN_BOX);
+        if (marker < 0) throw new RoomException("PIN_UNAVAILABLE");
+        try {
+            byte[] box = Base64.getUrlDecoder().decode(stored.substring(marker + PIN_BOX.length()));
+            if (box.length < 32) throw new RoomException("PIN_KEY_UNAVAILABLE");
+            var cipher = pinCipher(javax.crypto.Cipher.DECRYPT_MODE, normalized,
+                    java.util.Arrays.copyOf(box, 12));
+            return new String(cipher.doFinal(box, 12, box.length - 12), StandardCharsets.UTF_8);
+        } catch (GeneralSecurityException | IllegalArgumentException failure) {
+            throw new RoomException("PIN_KEY_UNAVAILABLE");
+        }
     }
 
     boolean matchesPin(String pin, String hash) {
-        return !emptyPin(pin) && pins.verify(pin, hash.startsWith(CUSTOM_PIN)
-                ? hash.substring(CUSTOM_PIN.length()) : hash);
+        int marker = hash.indexOf(PIN_BOX);
+        String verifier = marker < 0 ? hash : hash.substring(0, marker);
+        return !emptyPin(pin) && pins.verify(pin, verifier.startsWith(CUSTOM_PIN)
+                ? verifier.substring(CUSTOM_PIN.length()) : verifier);
     }
 
     private void verifyPin(SessionPrincipal principal, RoomRepository.StoredRoom room, String pin) {

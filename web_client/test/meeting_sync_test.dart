@@ -14,6 +14,8 @@ import 'package:minimeeting_web/state/app_controller.dart';
 import 'package:minimeeting_web/ui/meeting_app.dart';
 import 'package:minimeeting_web/platform/platform.dart';
 
+import 'workspace_pump.dart';
+
 class _SessionApi extends _Api {
   bool expired = false;
   String? resumedToken;
@@ -141,7 +143,7 @@ class _Signal extends SignalingClient {
   }
 
   List<JsonMap> sent(String type) =>
-      calls.where((c) => c.$1 == type).map((c) => c.$2).toList();
+      calls.where((c) => c.$1 == type && c.$2['screenOnly'] != true).map((c) => c.$2).toList();
   void push(String type, JsonMap body) =>
       pushes.add({'type': type, 'roomId': 'r', 'body': body});
   JsonMap sources(int revision, [String camera = 'cam']) => {
@@ -277,19 +279,19 @@ void main() {
     ];
     signal.replies['REOPEN_ROOM'] = (_) => {'room': snapshot(1)};
     await tester.pumpWidget(MeetingApp(controller: app));
-    await tester.pumpAndSettle();
+    await tester.pumpWorkspace();
     final reopen = find.byTooltip('Mở lại');
     expect(reopen, findsOneWidget);
     await tester.ensureVisible(reopen);
-    await tester.pumpAndSettle();
+    await tester.pumpWorkspace();
     await tester.tap(reopen);
-    await tester.pumpAndSettle();
+    await tester.pumpWorkspace();
     expect(signal.sent('REOPEN_ROOM'), isEmpty);
     final enter = find.text('Mở lại và vào phòng');
     await tester.ensureVisible(enter);
-    await tester.pumpAndSettle();
+    await tester.pumpWorkspace();
     await tester.tap(enter);
-    await tester.pumpAndSettle();
+    await tester.pumpWorkspace();
     expect(signal.sent('REOPEN_ROOM').single, {'joinCode': 'CODE'});
     expect(signal.sent('JOIN_ROOM').single['pin'], '');
     expect(app.host, isTrue);
@@ -315,7 +317,7 @@ void main() {
       };
       signal.replies['INBOX_READ'] = (_) => {};
       await tester.pumpWidget(MeetingApp(controller: app));
-      await tester.pumpAndSettle();
+      await tester.pumpWorkspace();
       await tester.runAsync(() async {
         signal.pushes.add({
           'type': 'INBOX_CHANGED',
@@ -323,20 +325,20 @@ void main() {
         });
         await Future<void>.delayed(Duration.zero);
       });
-      await tester.pumpAndSettle();
+      await tester.pumpWorkspace();
       expect(app.unread, 1);
       await tester.tap(find.byTooltip('Thông báo (1 chưa đọc)'));
-      await tester.pumpAndSettle();
+      await tester.pumpWorkspace();
       await tester.tap(find.widgetWithText(ListTile, 'Mời họp video'));
-      await tester.pumpAndSettle();
+      await tester.pumpWorkspace();
       expect(signal.sent('INBOX_READ').single['id'], 7);
       expect(signal.sent('JOIN_ROOM'), isEmpty);
       expect(find.text('Bạn đã sẵn sàng?'), findsOneWidget);
       final enter = find.text('Vào phòng họp');
       await tester.ensureVisible(enter);
-      await tester.pumpAndSettle();
+      await tester.pumpWorkspace();
       await tester.tap(enter);
-      await tester.pumpAndSettle();
+      await tester.pumpWorkspace();
       expect(signal.sent('JOIN_ROOM').single['invitationId'], 'grant');
       expect(signal.sent('JOIN_ROOM').single['pin'], '');
       await tester.pumpWidget(const SizedBox());
@@ -362,6 +364,35 @@ void main() {
     expect(signal.sent('JOIN_ROOM'), isEmpty);
     expect(signal.roomId, isNull);
     app.dispose();
+  });
+
+  testWidgets('JavaFX ink sits inside the browser video frame and clears', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1100, 680));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await app.joinRoom('code', 'pin');
+    final ratio = ValueNotifier(9 / 16);
+    addTearDown(ratio.dispose);
+    media.feeds.add(MediaFeed('guest-screen', 'guest', 'SCREEN', Object(), aspectRatio: ratio));
+    await tester.pumpWidget(MeetingApp(controller: app));
+    final frame = find.byKey(const ValueKey('share-native-frame'));
+    final layer = find.byKey(const ValueKey('share-annotation-layer'));
+    expect(frame, findsOneWidget);
+    expect(layer, findsNothing);
+    signal.push('SCREEN_ANNOTATION_STROKE', {
+      'layer': 'screen', 'screenRevision': 1, 'id': 'pen-demo',
+      'kind': 'PEN', 'color': '#FF5D5D', 'width': 4, 'pts': [.2, .3, .6, .7],
+    });
+    await tester.pump();
+    expect(layer, findsOneWidget);
+    expect(tester.getRect(layer), tester.getRect(frame));
+    ratio.value = 2.4;
+    await tester.pump();
+    expect(tester.getRect(layer), tester.getRect(frame));
+    expect(app.strokes, isEmpty);
+    signal.push('SCREEN_ANNOTATION_CLEARED', {'layer': 'screen', 'screenRevision': 2});
+    await tester.pump();
+    expect(layer, findsNothing);
+    await tester.pumpWidget(const SizedBox());
   });
 
   for (final reason in [
@@ -415,7 +446,8 @@ void main() {
       await tester.pump(const Duration(seconds: 3));
       await tester.pump(const Duration(milliseconds: 200));
       expect(header, findsNothing);
-      expect(tester.getSize(frame).height, initialHeight);
+      final expandedHeight = tester.getSize(frame).height;
+      expect(expandedHeight, greaterThan(initialHeight));
       expect(tester.getSize(frame).aspectRatio, closeTo(9 / 16, .001));
       expect(tester.element(frame), same(source));
       expect(
@@ -437,7 +469,7 @@ void main() {
       expect(header, findsNothing);
       await tester.pump(const Duration(milliseconds: 40));
       await tester.pumpAndSettle();
-      expect(tester.getSize(frame).height, initialHeight);
+      expect(tester.getSize(frame).height, expandedHeight);
       expect(tester.element(frame), same(source));
       expect(header, findsOneWidget);
       await mouse.moveTo(tester.getCenter(header));
@@ -450,7 +482,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('meeting-header-reveal')));
       await tester.pumpAndSettle();
       expect(header, findsOneWidget);
-      Focus.of(tester.element(find.byIcon(Icons.copy_outlined))).requestFocus();
+      Focus.of(tester.element(find.byTooltip('Sao chép mã phòng'))).requestFocus();
       await tester.pump();
       await tester.pump(const Duration(seconds: 4));
       expect(header, findsOneWidget);
@@ -483,6 +515,8 @@ void main() {
         'allowed': allowed,
       });
     }
+    await decide('Cho phép tất cả', true);
+    await decide('Thu hồi tất cả', false);
     await decide('Cho phép', true);
     signal.push('RECORDING_CHANGED', {
       'revision': ++revision,
@@ -745,6 +779,11 @@ void main() {
       signal.push('MEETING_STAGE', {...app.meetingStage!});
       expect(media.visible.length, 6);
       app.room!['roomType'] = 'MEETING';
+      app.setMeetingLayout('top');
+      expect(app.sideCount, 5);
+      app.setMeetingLayout('bottom');
+      expect(app.sideCount, 5);
+      app.setMeetingLayout('float');
       signal.push('MEETING_STAGE', {...app.meetingStage!});
       expect(media.visible, {'p3', 'p1'});
       signal.push('MEETING_STAGE', {
@@ -1080,7 +1119,7 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(1200, 800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       Future<void> tapGame() async {
-        final reveal = find.byKey(const ValueKey('meeting-header-reveal'));
+        final reveal = find.byKey(const ValueKey('meeting-footer-reveal'));
         if (reveal.evaluate().isNotEmpty) {
           await tester.tap(reveal);
           await tester.pumpAndSettle();
@@ -1091,11 +1130,11 @@ void main() {
       await app.joinRoom('code', 'pin');
       app.room!['hostParticipantId'] = 'guest';
       await tester.pumpWidget(MeetingApp(controller: app));
-      expect(find.text('Mini game'), findsNothing);
+      expect(find.byTooltip('Mini game'), findsNothing);
       final count = signal.calls.length;
       signal.push('GAME_CHANGED', game(1));
       await tester.pump();
-      expect(find.text('Mini game'), findsOneWidget);
+      expect(find.byTooltip('Mini game'), findsOneWidget);
       expect(find.textContaining('đang chuẩn bị'), findsNothing);
       await tapGame();
       await tester.pump();
@@ -1119,7 +1158,7 @@ void main() {
       signal.push('GAME_CHANGED', game(5, session: 0));
       signal.push('GAME_CHANGED', game(2, kind: 'DUCKS'));
       await tester.pump();
-      expect(find.text('Mini game'), findsNothing);
+      expect(find.byTooltip('Mini game'), findsNothing);
       expect(signal.calls.length, count);
       await tester.pumpWidget(const SizedBox());
     },
@@ -1131,7 +1170,7 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(1200, 800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       Future<void> tapGame() async {
-        final reveal = find.byKey(const ValueKey('meeting-header-reveal'));
+        final reveal = find.byKey(const ValueKey('meeting-footer-reveal'));
         if (reveal.evaluate().isNotEmpty) {
           await tester.tap(reveal);
           await tester.pumpAndSettle();
@@ -1155,7 +1194,7 @@ void main() {
       expect(find.textContaining('Chiến thắng'), findsNothing);
       signal.push('GAME_CHANGED', game(4, session: 4));
       await tester.pump();
-      expect(find.text('Mini game'), findsOneWidget);
+      expect(find.byTooltip('Mini game'), findsOneWidget);
       expect(find.textContaining('đang chuẩn bị'), findsNothing);
       await tapGame();
       await tester.pump();
@@ -1172,7 +1211,7 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(1200, 800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       Future<void> tapGame() async {
-        final reveal = find.byKey(const ValueKey('meeting-header-reveal'));
+        final reveal = find.byKey(const ValueKey('meeting-footer-reveal'));
         if (reveal.evaluate().isNotEmpty) {
           await tester.tap(reveal);
           await tester.pumpAndSettle();
@@ -1231,7 +1270,7 @@ void main() {
       await tester.tap(find.text('Đóng cho cả phòng'));
       await tester.pumpAndSettle();
       expect(app.gameSession, 0);
-      expect(find.text('Về cuộc họp'), findsNothing);
+      expect(find.byTooltip('Về cuộc họp'), findsNothing);
       await tester.pumpWidget(const SizedBox());
     },
   );

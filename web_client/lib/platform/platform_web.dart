@@ -4,6 +4,7 @@ import 'dart:js_interop';
 import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart' show Theme;
 import 'package:flutter/foundation.dart' show setEquals;
 import 'package:web/web.dart' as web;
 
@@ -40,6 +41,18 @@ class _EffectStudio extends StatefulWidget {
 class _EffectStudioState extends State<_EffectStudio> {
   web.HTMLIFrameElement? frame;
 
+  bool _dark = false;
+  void _syncTheme() {
+    frame?.contentDocument?.body?.classList.toggle('dark', _dark);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _dark = Theme.of(context).brightness == Brightness.dark;
+    _syncTheme();
+  }
+
   @override
   Widget build(BuildContext context) => HtmlElementView.fromTagName(
     tagName: 'iframe',
@@ -49,7 +62,9 @@ class _EffectStudioState extends State<_EffectStudio> {
       view.style.border = '0';
       view.title = 'Hiệu ứng camera';
       view.onload = ((web.Event _) {
-        if (mounted) _mountStudio(view, widget.user, widget.meeting, widget.catalog);
+        if (!mounted) return;
+        _syncTheme();
+        _mountStudio(view, widget.user, widget.meeting, widget.catalog);
       }).toJS;
       view.src = 'effects/studio.html';
     },

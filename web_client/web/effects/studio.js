@@ -105,6 +105,7 @@ function gallery(container, items, selected, select) {
   }
 }
 function selectSticker(item) {
+  queuePreview();
   manual = item;
   gallery('gallery', library.stickers, manual, selectSticker);
   el('edit').hidden = !item;
@@ -210,7 +211,7 @@ async function selectScene(item) {
   photo = null;
   gallery('backgrounds', library.scenes, scene, selectScene);
   el('designer').hidden = !item;
-  if (!item) return;
+  if (!item) { queuePreview(); return; }
   for (const key of ['color', 'ink', 'text', 'zoom', 'size']) el(key).value = item[key];
   if (item.photo) {
     const image = await readImage(item.photo);
@@ -219,6 +220,7 @@ async function selectScene(item) {
   }
   paint();
   flatten();
+  queuePreview();
 }
 for (const key of ['color', 'ink', 'text', 'zoom', 'size']) {
   el(key).oninput = () => {
@@ -263,7 +265,7 @@ design.onpointermove = event => {
   scene[drag.key + 'y'] = y - drag.dy;
   paint();
 };
-design.onpointerup = design.onpointercancel = () => { drag = null; flatten(); };
+design.onpointerup = design.onpointercancel = () => { drag = null; flatten(); queuePreview(); };
 
 function tab(name) {
   for (const panel of ['Sticker', 'Filter', 'Scene']) {
@@ -287,19 +289,68 @@ el('save').onclick = run(async () => {
   await request('save', JSON.stringify(library));
   say('Đã lưu trên thiết bị này.');
 });
+// Only refresh a preview the user has already opened. Serialize updates
+// so a slow decode cannot overwrite a newer edit or restart a stopped camera.
+let previewing = false, previewTimer, applying, lastPreview;
+// Keep native frames on the JavaFX side. Only send geometry when the card moves.
+let lastSlot;
+function trackPreview() {
+  if (!previewing) return;
+  const rect = el('nativePreview').getBoundingClientRect();
+  const slot = [rect.left, rect.top, rect.width, rect.height];
+  if (!lastSlot || slot.some((v, i) => v !== lastSlot[i])) {
+    api.positionPreview(...slot);
+    lastSlot = slot;
+  }
+  requestAnimationFrame(trackPreview);
+}
+function queuePreview() {
+  if (!previewing) return;
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(async () => {
+    if (!previewing) return;
+    if (busy || applying) { queuePreview(); return; }
+    try {
+      const value = JSON.stringify(selection());
+      if (value === lastPreview) return;
+      applying = request('apply', value);
+      await applying;
+      lastPreview = value;
+      if (previewing) say('Đang thử riêng tư · Tự động cập nhật');
+    } catch (error) {
+      say(error.message);
+    } finally {
+      applying = null;
+    }
+  }, 180);
+}
+document.addEventListener('input', queuePreview);
+document.addEventListener('change', queuePreview);
 el('apply').onclick = run(async () => {
   const settings = selection();
   say('Đang chuẩn bị camera…');
   await request('apply', JSON.stringify(settings));
   if (!inRoom) {
     el('stop').hidden = false;
-    el('apply').textContent = 'Cập nhật thử';
+    el('apply').hidden = true;
+    lastPreview = JSON.stringify(settings);
+    previewing = true;
+    if (desktop && api.positionPreview) trackPreview();
+    queuePreview();
   }
   if (inRoom && !el('notice').hidden) say('Đã cập nhật filter và phông nền. Sticker đang tắt theo quyền của phòng.');
-  else say(inRoom ? 'Đã áp dụng cho camera của bạn.' : 'Đang thử riêng tư. Bấm cập nhật sau khi chỉnh sửa.');
+  else say(inRoom ? 'Đã áp dụng cho camera của bạn.' : 'Đang thử riêng tư · Tự động cập nhật');
 });
 el('stop').onclick = run(async () => {
+  previewing = false;
+  if (lastSlot) {
+    api.positionPreview(0, 0, 0, 0);
+    lastSlot = null;
+  }
+  clearTimeout(previewTimer);
+  if (applying) await applying.catch(() => {});
   await request('stop');
+  el('apply').hidden = false;
   el('stop').hidden = true;
   el('apply').textContent = 'Thử với camera';
   say('Đã tắt camera thử.');
@@ -313,8 +364,14 @@ window.setPermission = allowed => {
 window.startStudio = async (bridge, meeting, allowed, native, catalogJson) => {
   api = bridge; inRoom = meeting; desktop = native;
   document.body.classList.toggle('desktop', desktop);
+  document.body.classList.toggle('explore', !meeting);
   el('preview').hidden = meeting;
   el('camera').hidden = desktop;
+  if (desktop && !meeting) {
+    const slot = document.createElement('div');
+    slot.id = 'nativePreview';
+    el('preview').prepend(slot);
+  }
   if (meeting) el('apply').textContent = 'Áp dụng';
   window.setPermission(allowed);
   try {

@@ -694,6 +694,8 @@ public final class MeetingSession implements AutoCloseable {
 
     private void syncInteraction() {
         var expected = snapshot;
+        if (expected != null) screenPage(client, expected.roomId(), 0, -1, new com.google.gson.JsonArray(), 2)
+                .exceptionally(e -> null);
         var transport = client;
         var participant = self;
         long sent = System.currentTimeMillis();
@@ -707,6 +709,31 @@ public final class MeetingSession implements AutoCloseable {
             interaction.applySnapshot(reply);
         }).thenCompose(ignored -> interact("DOC_GET", new JsonObject()))
                 .thenAccept(interaction::updateDocument).exceptionally(e -> null);
+    }
+
+    private CompletableFuture<Void> screenPage(SignalingClient transport, String roomId, int after,
+            long revision, com.google.gson.JsonArray strokes, int retries) {
+        if (transport == null || client != transport || snapshot == null || !roomId.equals(snapshot.roomId()))
+            return CompletableFuture.failedFuture(new SignalException("STALE_ROOM"));
+        var body = new JsonObject();
+        body.addProperty("after", after);
+        body.addProperty("includeBoard", false);
+        body.addProperty("screenOnly", true);
+        return transport.request("INTERACTION_SYNC", roomId, body).thenCompose(reply -> {
+            var r = reply.body();
+            if (client != transport || snapshot == null || !roomId.equals(snapshot.roomId()))
+                return CompletableFuture.failedFuture(new SignalException("STALE_ROOM"));
+            if (!r.has("screenRevision")) return CompletableFuture.completedFuture(null); // older server
+            long current = r.get("screenRevision").getAsLong();
+            if (after == 0 || revision == current) {
+                strokes.addAll(r.getAsJsonArray("strokes"));
+                if (!r.get("done").getAsBoolean())
+                    return screenPage(transport, roomId, r.get("next").getAsInt(), current, strokes, retries);
+                if (interaction.replaceScreen(strokes, current)) return CompletableFuture.completedFuture(null);
+            }
+            return retries == 0 ? CompletableFuture.failedFuture(new SignalException("SCREEN_DRAWING_CHANGED"))
+                    : screenPage(transport, roomId, 0, -1, new com.google.gson.JsonArray(), retries - 1);
+        });
     }
 
     public CompletableFuture<Void> reloadWhiteboard() {
@@ -948,17 +975,17 @@ public final class MeetingSession implements AutoCloseable {
     }
 
     public CompletableFuture<common.meeting.ScheduledMeeting> bookSchedule(
-            String title, String start, String bookingPin) {
-        return bookSchedule(title, start, bookingPin, null);
+            String title, String start, boolean requirePin) {
+        return bookSchedule(title, start, requirePin, null);
     }
 
     public CompletableFuture<common.meeting.ScheduledMeeting> bookSchedule(
-            String title, String start, String bookingPin, String roomType) {
+            String title, String start, boolean requirePin, String roomType) {
         return submit(() -> {
             JsonObject body = new JsonObject();
             body.addProperty("title", title);
             body.addProperty("startsAt", start);
-            body.addProperty("pin", bookingPin);
+            body.addProperty("requirePin", requirePin);
             if (roomType != null) body.addProperty("roomType", roomType);
             if (scheduleIntent == null || !scheduleIntent.body().equals(body))
                 scheduleIntent = new Intent(UUID.randomUUID().toString(), body.deepCopy());
@@ -984,17 +1011,33 @@ public final class MeetingSession implements AutoCloseable {
         });
     }
 
-    public CompletableFuture<RoomPreview> openSchedule(String code, String suppliedPin) {
+    public CompletableFuture<Void> resetSchedulePin(String code) {
+        return submit(() -> {
+            var body = new JsonObject();
+            body.addProperty("joinCode", code);
+            command("RESET_SCHEDULE_PIN", null, body, UUID.randomUUID().toString());
+            return null;
+        });
+    }
+
+    public CompletableFuture<String> viewRoomPin(String code) {
+        return submit(() -> {
+            var body = new JsonObject();
+            body.addProperty("joinCode", code);
+            return decode(command("VIEW_ROOM_PIN", null, body, UUID.randomUUID().toString()), "pin", String.class);
+        });
+    }
+
+    public CompletableFuture<RoomPreview> openSchedule(String code) {
         return submit(() -> {
             JsonObject body = new JsonObject();
             body.addProperty("joinCode", code);
-            body.addProperty("pin", suppliedPin);
             RoomSnapshot opened = decode(command(
                     "SCHEDULE_OPEN", null, body, UUID.randomUUID().toString()), "room", RoomSnapshot.class);
             RoomPreview found = new RoomPreview(
                     opened.roomId(), opened.joinCode(), opened.name(), opened.status(),
                     opened.locked(), opened.capacity(), opened.participants().size());
-            prepare(found, suppliedPin);
+            prepare(found, "");
             return found;
         });
     }
@@ -1927,6 +1970,7 @@ public final class MeetingSession implements AutoCloseable {
                 || message.type().equals("GAME_CHANGED")
                 || message.type().startsWith("REACTION")
                 || message.type().startsWith("WB_")
+                || message.type().startsWith("SCREEN_ANNOTATION_")
                 || message.type().startsWith("DOC_")) {
             interaction.onEvent(message.type(), message.body());
             return;

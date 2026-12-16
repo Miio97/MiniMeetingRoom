@@ -9,13 +9,12 @@ class _ScheduleDialog extends StatefulWidget {
 }
 
 class _ScheduleDialogState extends State<_ScheduleDialog> {
-  final title = TextEditingController(), pin = TextEditingController();
-  final titleFocus = FocusNode(), pinFocus = FocusNode();
-  String? slot, code, failure, titleError, pinError;
-  final bookingPin = TextEditingController();
-  bool protected = false;
+  final title = TextEditingController();
+  final titleFocus = FocusNode();
+  String? slot, code, failure, titleError;
+  bool protected = true;
   _RoomType type = _RoomType.meeting;
-  String? editing;
+  Timer? boundary;
 
   Future<void> _cancel(JsonMap meeting) async {
     final confirmed = await _glass<bool>(
@@ -38,8 +37,7 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
     if (!mounted || confirmed != true) return;
     await _run(() async {
       await app.changeSchedule(meeting['joinCode']);
-      code = null;
-      pin.clear();
+      if (mounted && code != null) Navigator.pop(context);
     });
   }
 
@@ -49,26 +47,14 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
   void initState() {
     super.initState();
     code = widget.initialCode;
-    _run(() async {
-      await app.loadSchedule(day: widget.initialDay);
-      if (!mounted || code == null) return;
-      final current = (app.schedule?['meetings'] as List? ?? [])
-          .whereType<JsonMap>()
-          .where((e) => e['joinCode'] == code)
-          .firstOrNull;
-      if (current != null) {
-        type = _RoomType.of(app, current);
-      }
-    });
+    _run(() => app.loadSchedule(day: widget.initialDay));
   }
 
   @override
   void dispose() {
+    boundary?.cancel();
     titleFocus.dispose();
-    pinFocus.dispose();
     title.dispose();
-    pin.dispose();
-    bookingPin.dispose();
     super.dispose();
   }
 
@@ -87,6 +73,174 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
     }
   }
 
+  Future<void> _copyCode(String value) async {
+    try {
+      await Clipboard.setData(ClipboardData(text: value));
+      if (mounted) app.success('Đã sao chép mã phòng.');
+    } catch (_) {
+      if (mounted) setState(() => failure = 'Không thể sao chép mã phòng.');
+    }
+  }
+
+  Widget _details(JsonMap m, List<String> slots) {
+    final scheme = Theme.of(context).colorScheme;
+    final kind = _RoomType.of(app, m);
+    final start = DateTime.parse(m['startsAt']);
+    final end = start.add(const Duration(minutes: 10));
+    final day = _vietnamDay(start);
+    final date = [
+      day.day,
+      day.month,
+      day.year,
+    ].map((v) => v.toString().padLeft(2, '0')).join('/');
+    final now = DateTime.now();
+    final reserved = m['reserved'] == true;
+    final early = reserved && now.isBefore(start);
+    final expired = reserved && !now.isBefore(end);
+    final value = m['joinCode'] as String;
+    boundary?.cancel();
+    if (reserved && !expired) {
+      boundary = Timer((early ? start : end).difference(now), () {
+        if (mounted) setState(() {});
+      });
+    }
+    final cancel = TextButton(
+      style: TextButton.styleFrom(foregroundColor: scheme.error),
+      onPressed: busy ? null : () => _cancel(m),
+      child: const Text('Hủy lịch'),
+    );
+    final edit = OutlinedButton(
+      onPressed: busy ? null : () => Navigator.pop(context, m),
+      child: const Text('Chỉnh sửa'),
+    );
+    final open = FilledButton(
+      onPressed: busy || early || expired
+          ? null
+          : () => _run(() async {
+              await app.openSchedule(value);
+              if (mounted) Navigator.pop(context);
+            }),
+      child: Text(m['reserved'] == false ? 'Vào phòng' : 'Mở phòng'),
+    );
+    final narrow = MediaQuery.sizeOf(context).width < 470;
+    return AlertDialog(
+      insetPadding: const EdgeInsets.all(12),
+      contentPadding: EdgeInsets.all(narrow ? 16 : 24),
+      content: SizedBox(
+        width: 440,
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Semantics(
+                button: true,
+                hint: 'Sao chép mã phòng',
+                child: InkWell(
+                  onTap: () => _copyCode(value),
+                  borderRadius: BorderRadius.circular(14),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 48,
+                        height: 48,
+                        decoration: BoxDecoration(
+                          color: kind.color.withValues(alpha: .13),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Icon(kind.icon, color: kind.color),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              m['title'],
+                              style: const TextStyle(
+                                fontSize: 20,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            Text(
+                              kind.label,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 20),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: scheme.surface.withValues(alpha: .78),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    Text(
+                      '$date  ${clock(m['startsAt'])}',
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    Text(
+                      early
+                          ? 'Chưa đến giờ'
+                          : expired
+                          ? 'Đã hết hạn'
+                          : reserved
+                          ? 'Có thể mở phòng'
+                          : 'Đã mở',
+                      style: TextStyle(
+                        color: expired ? scheme.error : scheme.primary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (m['hasPin'] == true || early)
+                _RoomPinView(
+                  app,
+                  value,
+                  canReset: early,
+                  missing: m['hasPin'] == false,
+                )
+              else if (m['hasPin'] == false)
+                const Text('Phòng không có PIN'),
+              if (reserved) ...[
+                const SizedBox(height: 12),
+                Text(
+                  'Có thể mở phòng từ ${clock(m['startsAt'])} đến trước ${clock(end.toIso8601String())} (giờ Việt Nam).',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+              if (failure != null)
+                Text(failure!, style: TextStyle(color: scheme.error)),
+              if (busy) const LinearProgressIndicator(),
+              const SizedBox(height: 32),
+              if (early && narrow)
+                Align(alignment: Alignment.centerRight, child: edit),
+              Row(
+                children: [
+                  if (early) cancel,
+                  const Spacer(),
+                  if (early && !narrow) ...[edit, const SizedBox(width: 10)],
+                  open,
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   String clock(String iso) =>
       DateTime.parse(iso)
           .toUtc()
@@ -102,23 +256,27 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
           final start = DateTime.tryParse(m['startsAt'] as String? ?? '');
           return start != null && _dayKey(_vietnamDay(start)) == board?['date'];
         }).toList()..sort((a, b) => a['startsAt'].compareTo(b['startsAt']));
-    final needsPin =
-        meetings.where((m) => m['joinCode'] == code).firstOrNull?['hasPin'] !=
-        false;
-    final start = slots.contains(slot)
-        ? slot
-        : editing == null
-        ? slots.firstOrNull
-        : null;
+    if (code != null) {
+      final meeting = meetings.where((m) => m['joinCode'] == code).firstOrNull;
+      if (meeting == null) {
+        return AlertDialog(
+          content: busy
+              ? const LinearProgressIndicator()
+              : Text(failure ?? 'Cuộc họp không còn trong lịch.'),
+        );
+      }
+      return _details(meeting, slots);
+    }
+    final start = slots.contains(slot) ? slot : slots.firstOrNull;
     final scheme = Theme.of(context).colorScheme;
     return AlertDialog(
       insetPadding: const EdgeInsets.all(_Layout.gutter),
       title: Row(
         children: [
-          Expanded(
+          const Expanded(
             child: Text(
-              editing == null ? 'Lịch hẹn' : 'Chỉnh sửa lịch hẹn',
-              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+              'Lịch hẹn',
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
             ),
           ),
           const SizedBox(width: 8),
@@ -141,9 +299,8 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
                       initialDate: DateTime.parse(board['date'] as String),
                       firstDate: first,
                       lastDate:
-                          DateTime.parse(board['date'] as String).isAfter(
-                            first.add(const Duration(days: 365)),
-                          )
+                          DateTime.parse(board['date'] as String)
+                              .isAfter(first.add(const Duration(days: 365)))
                           ? DateTime.parse(board['date'] as String)
                           : first.add(const Duration(days: 365)),
                     );
@@ -183,10 +340,7 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
               if (failure != null)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
-                  child: Text(
-                    failure!,
-                    style: TextStyle(color: scheme.error),
-                  ),
+                  child: Text(failure!, style: TextStyle(color: scheme.error)),
                 ),
               if (!busy && failure == null && board != null && meetings.isEmpty)
                 Container(
@@ -268,17 +422,15 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
                         ),
                       ),
                     ),
-                    if (editing == null) ...[
-                      const SizedBox(width: 6),
-                      Tooltip(
-                        message: 'Yêu cầu PIN',
+                    const SizedBox(width: 6),
+                    Tooltip(
+                      message: 'Yêu cầu PIN',
                         child: InkWell(
                           borderRadius: BorderRadius.circular(12),
                           onTap: busy
                               ? null
                               : () => setState(() {
                                   protected = !protected;
-                                  if (!protected) bookingPin.clear();
                                 }),
                           child: Container(
                             padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -328,7 +480,6 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
                           ),
                         ),
                       ),
-                    ],
                   ],
                 ),
               ),
@@ -339,20 +490,10 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
                   style: TextStyle(color: scheme.error, fontSize: 12.5),
                 ),
               ],
-              if (editing == null && protected) ...[
-                const SizedBox(height: 8),
-                TextField(
-                  controller: bookingPin,
-                  obscureText: true,
-                  maxLength: 6,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  decoration: const InputDecoration(
-                    labelText: 'PIN 4–6 chữ số',
-                    isDense: true,
-                  ),
+              if (protected)
+                const Text(
+                  'Máy chủ tự tạo PIN 6 chữ số. Xem mã trong chi tiết lịch hẹn.',
                 ),
-              ],
               const SizedBox(height: 12),
               _TypePicker(type, busy ? null : (v) => setState(() => type = v)),
               const SizedBox(height: 12),
@@ -384,52 +525,20 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
                                 titleFocus.requestFocus();
                                 return;
                               }
-                              if (editing == null &&
-                                  protected &&
-                                  !RegExp(
-                                    r'^[0-9]{4,6}$',
-                                  ).hasMatch(bookingPin.text)) {
-                                setState(
-                                  () => failure = 'PIN phải gồm 4–6 chữ số.',
-                                );
-                                return;
-                              }
-                              if (editing != null) {
-                                await app.changeSchedule(
-                                  editing!,
-                                  title: title.text.trim(),
-                                  start: start,
-                                  roomType: type.code,
-                                );
-                                editing = null;
-                              } else {
-                                await app.bookSchedule(
-                                  title.text.trim(),
-                                  start,
-                                  roomType: type.code,
-                                  pin: protected ? bookingPin.text : '',
-                                );
-                                bookingPin.clear();
-                                protected = false;
-                              }
+                              await app.bookSchedule(
+                                title.text.trim(),
+                                start,
+                                roomType: type.code,
+                                requirePin: protected,
+                              );
+                              protected = true;
                               title.clear();
                             }),
-                      child: Text(editing == null ? 'Đặt lịch' : 'Lưu thay đổi'),
+                      child: const Text('Đặt lịch'),
                     ),
                   ),
                 ],
               ),
-              if (editing != null)
-                TextButton(
-                  onPressed: busy
-                      ? null
-                      : () => setState(() {
-                          editing = null;
-                          title.clear();
-                          slot = null;
-                        }),
-                  child: const Text('Dừng chỉnh sửa'),
-                ),
               for (final m in meetings)
                 ListTile(
                   leading: Tooltip(
@@ -442,8 +551,7 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
                   title: Text(m['title'] as String),
                   subtitle: Text(clock(m['startsAt'])),
                   trailing:
-                      editing == null &&
-                          m['reserved'] == true &&
+                      m['reserved'] == true &&
                           DateTime.parse(m['startsAt']).isAfter(DateTime.now())
                       ? PopupMenuButton<String>(
                           tooltip: 'Quản lý lịch hẹn',
@@ -453,21 +561,7 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
                               _cancel(m);
                               return;
                             }
-                            setState(() {
-                              editing = m['joinCode'];
-                              type = _RoomType.of(app, m);
-                              code = null;
-                              pin.clear();
-                              title.text = m['title'];
-                              slot = slots
-                                  .where(
-                                    (s) => DateTime.parse(s).isAtSameMomentAs(
-                                      DateTime.parse(m['startsAt']),
-                                    ),
-                                  )
-                                  .firstOrNull;
-                              titleFocus.requestFocus();
-                            });
+                            Navigator.pop(context, m);
                           },
                           itemBuilder: (_) => const [
                             PopupMenuItem(
@@ -481,50 +575,132 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
                           ],
                         )
                       : null,
-                  selected: code == m['joinCode'],
                   onTap: busy
                       ? null
                       : () => setState(() {
                           code = m['joinCode'] as String;
-                          pin.clear();
-                          pinError = null;
                         }),
                 ),
-              if (code != null && editing == null) ...[
-                if (needsPin)
-                  TextField(
-                    controller: pin,
-                    obscureText: true,
-                    maxLength: 6,
-                    focusNode: pinFocus,
-                    keyboardType: TextInputType.number,
-                    onChanged: (_) {
-                      if (pinError != null) setState(() => pinError = null);
-                    },
-                    decoration: InputDecoration(
-                      errorText: pinError,
-                      labelText: 'PIN mở phòng',
-                    ),
-                  ),
-                FilledButton(
-                  onPressed: busy || failure != null
-                      ? null
-                      : () => _run(() async {
-                          if (needsPin && pin.text.trim().isEmpty) {
-                            setState(() => pinError = 'Nhập PIN đã đặt.');
-                            pinFocus.requestFocus();
-                            return;
-                          }
-                          await app.openSchedule(code!, pin.text.trim());
-                          if (context.mounted) Navigator.pop(context);
-                        }),
-                  child: const Text('Mở phòng'),
-                ),
-              ],
             ],
           ),
         ),
       ),
     );
   }
+}
+
+class _RoomPinView extends StatefulWidget {
+  final bool canReset, missing;
+  _RoomPinView(
+    this.app,
+    this.code, {
+    this.canReset = false,
+    this.missing = false,
+  }) : super(key: ValueKey('room-pin-$code'));
+  final AppController app;
+  final String code;
+
+  @override
+  State<_RoomPinView> createState() => _RoomPinViewState();
+}
+
+class _RoomPinViewState extends State<_RoomPinView> {
+  Timer? timeout;
+  String? result;
+  bool loading = false;
+  bool needsReset = false;
+  bool created = false;
+
+  Future<void> reset() async {
+    final confirmed = await _glass<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Tạo PIN mới'),
+        content: const Text(
+          'Tạo PIN 6 chữ số cho lịch này? Hãy gửi mã mới cho khách. Mã phòng và giờ hẹn vẫn giữ nguyên.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Tạo PIN'),
+          ),
+        ],
+      ),
+    );
+    if (mounted && confirmed == true) await reveal(replace: true);
+  }
+
+  @override
+  void dispose() {
+    timeout?.cancel();
+    super.dispose();
+  }
+
+  void hide() {
+    timeout?.cancel();
+    setState(() => result = null);
+  }
+
+  Future<void> reveal({bool replace = false}) async {
+    timeout?.cancel();
+    setState(() {
+      loading = true;
+      needsReset = false;
+    });
+    String text;
+    try {
+      if (replace) {
+        await widget.app.resetSchedulePin(widget.code);
+        created = true;
+      }
+      if (!mounted) return;
+      final pin = await widget.app.viewRoomPin(widget.code);
+      text = pin.isEmpty ? 'Phòng không có PIN' : 'PIN: $pin  ·  Ẩn';
+    } catch (error) {
+      if (!mounted) return;
+      needsReset =
+          widget.canReset &&
+          error is MeetingException &&
+          error.code == 'PIN_UNAVAILABLE';
+      text = widget.app.describe(error);
+    }
+    if (!mounted) return;
+    setState(() {
+      loading = false;
+      result = text;
+    });
+    if (!needsReset) timeout = Timer(const Duration(seconds: 15), hide);
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      (needsReset || (widget.missing && !created && result == null)) &&
+          widget.canReset
+      ? TextButton.icon(
+          onPressed: loading ? null : reset,
+          icon: const Icon(Icons.lock_reset, size: 18),
+          label: Text(
+            needsReset
+                ? 'PIN cũ không thể xem lại · Đặt lại PIN'
+                : 'Chưa có PIN · Tạo PIN',
+          ),
+        )
+      : TextButton.icon(
+          onPressed: loading
+              ? null
+              : result == null
+              ? reveal
+              : hide,
+          icon: Icon(
+            result == null
+                ? Icons.visibility_outlined
+                : Icons.visibility_off_outlined,
+            size: 18,
+          ),
+          label: Text(loading ? 'Đang tải…' : result ?? 'Xem PIN'),
+        );
 }

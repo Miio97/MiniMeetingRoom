@@ -280,17 +280,25 @@ public final class RoomRepository {
                 });
     }
 
-    StoredRoom findByCode(String instanceId, String code) throws SQLException {
-        try (Connection connection = connections.getConnection();
-                PreparedStatement statement =
-                        connection.prepareStatement(
-                                ROOM_SELECT + "WHERE x.Instance_ID=? AND r.Ma_Phong_Tham_Gia=?")) {
-            statement.setString(1, instanceId);
-            statement.setString(2, code);
-            try (ResultSet rows = statement.executeQuery()) {
-                return rows.next() ? room(rows) : null;
+    String hostPinRecord(SessionPrincipal principal, String instanceId, String code, Instant now)
+            throws SQLException {
+        return transaction(connection -> {
+            // Viewing room details does not acquire or transfer a meeting seat.
+            lockSession(connection, principal, now);
+            try (var query = connection.prepareStatement("""
+                    SELECT r.Ma_PIN_Bam FROM Phong_Hop r
+                    JOIN MMR_Phong_Van_Hanh x ON x.Ma_Phong=r.Ma_Phong
+                    WHERE x.Instance_ID=? AND r.Ma_Phong_Tham_Gia=? AND r.Ma_Chu_Phong=?
+                    """)) {
+                query.setString(1, instanceId);
+                query.setString(2, code);
+                query.setLong(3, principal.userId());
+                try (var rows = query.executeQuery()) {
+                    if (!rows.next()) throw new RoomException("HOST_REQUIRED");
+                    return rows.getString(1);
+                }
             }
-        }
+        });
     }
 
     CreateResult create(
@@ -1135,6 +1143,39 @@ public final class RoomRepository {
         });
     }
 
+    void replaceSchedulePin(SessionPrincipal principal, String instance, String code,
+                            String previous, String replacement, Instant now) throws SQLException {
+        transaction(connection -> {
+            lockSession(connection, principal, now);
+            try (var query = connection.prepareStatement("""
+                    SELECT p.Ma_Phong, l.Bat_Dau_Luc, x.Server_Epoch
+                    FROM Lich_Hen l JOIN MMR_Lich_Dat_Phong s USING (Ma_Lich_Hen)
+                    JOIN Phong_Hop p ON p.Ma_Phong=l.Ma_Phong
+                    JOIN MMR_Phong_Van_Hanh x ON x.Ma_Phong=p.Ma_Phong
+                    WHERE p.Ma_Phong_Tham_Gia=? AND s.Instance_ID=? AND l.Ma_Nguoi_Tao=?
+                      AND p.Ma_Chu_Phong=l.Ma_Nguoi_Tao AND l.Ngay_Xoa IS NULL FOR UPDATE
+                    """)) {
+                query.setString(1, code);
+                query.setString(2, instance);
+                query.setLong(3, principal.userId());
+                try (var rows = query.executeQuery()) {
+                    if (!rows.next()) throw new RoomException("SCHEDULE_NOT_FOUND");
+                    if (!"reserved".equals(rows.getString(3))) throw new RoomException("SCHEDULE_ALREADY_OPENED");
+                    if (!rows.getTimestamp(2, utc()).toInstant().isAfter(now)) throw new RoomException("SCHEDULE_EXPIRED");
+                    try (var update = connection.prepareStatement(
+                            "UPDATE Phong_Hop SET Ma_PIN_Bam=? WHERE Ma_Phong=? AND " +
+                                    (previous == null ? "Ma_PIN_Bam IS NULL" : "Ma_PIN_Bam=?"))) {
+                        update.setString(1, replacement);
+                        update.setLong(2, rows.getLong(1));
+                        if (previous != null) update.setString(3, previous);
+                        if (update.executeUpdate() != 1) throw new RoomException("PIN_ALREADY_SET");
+                    }
+                }
+            }
+            return null;
+        });
+    }
+
     void changeSchedule(SessionPrincipal principal, String instance, String code, String title,
                         Instant start, Instant now, boolean cancel, String roomType) throws SQLException {
         transaction(connection -> {
@@ -1210,7 +1251,7 @@ public final class RoomRepository {
 
     StoredRoom activateSchedule(
             SessionPrincipal principal, String instance, String epoch, String code,
-            java.util.function.Predicate<String> pinMatches, boolean admissionAllowed, Instant now) throws SQLException {
+            boolean admissionAllowed, Instant now) throws SQLException {
         return transaction(connection -> {
             lockSession(connection, principal, now);
             requireCurrentJoinSession(connection, principal, now);
@@ -1235,7 +1276,6 @@ public final class RoomRepository {
             StoredRoom room = loadRoomForUpdate(connection, roomId);
             if (room == null || room.hostId() != principal.userId())
                 throw new RoomException("HOST_REQUIRED");
-            if (room.pinHash() != null && !pinMatches.test(room.pinHash())) throw new RoomException("WRONG_PIN");
             if (epoch.equals(room.epoch()) && room.status() != RoomStatus.CLOSED) return room;
             if (!"reserved".equals(room.epoch())) throw new RoomException("SCHEDULE_ALREADY_OPENED");
             if (now.isBefore(start)) throw new RoomException("SCHEDULE_TOO_EARLY");

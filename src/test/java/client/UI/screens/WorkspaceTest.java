@@ -47,21 +47,16 @@ class WorkspaceTest {
             assertTrue(submit.isDisabled());
             form.slots(List.of(Instant.now().plusSeconds(3600).toString()));
             assertFalse(submit.isDisabled());
+            assertTrue(form.protect.isSelected());
             form.protect.fire();
-            assertTrue(submit.isDisabled());
-            for (int n = 1; n <= 6; n++) {
-                form.pin.setText("0".repeat(n));
-                assertEquals(n < 4, submit.isDisabled());
-            }
-            form.protect.fire();
-            assertTrue(form.secret().isEmpty());
-            assertFalse(form.pin.isManaged());
+            assertFalse(form.protect.isSelected());
+            assertFalse(submit.isDisabled());
+            assertNull(form.lookup(".password-field"));
             form.title.setText("x".repeat(101));
             assertTrue(submit.isDisabled());
             form.reset();
             assertTrue(submit.isDisabled());
-            assertFalse(form.protect.isSelected());
-            assertFalse(BookingForm.valid("Tên", "slot", true, "0".repeat(7)));
+            assertTrue(form.protect.isSelected());
         });
     }
 
@@ -92,6 +87,39 @@ class WorkspaceTest {
         });
     }
 
+    @Test void exploreKeepsWallpaperVisibleBelowHeader() throws Exception {
+        var auth = new AuthClient("127.0.0.1", 1, SSLContext.getDefault(), 500);
+        fx(() -> {
+            var manager = new SceneManager(new Stage(), auth, new FileTransferClient(),
+                    (token, expiry) -> new MeetingSession(token, expiry, listener -> {
+                        throw new IOException("offline");
+                    }), DeviceSessionStore.noop());
+            try {
+                manager.acceptSession(AuthResponse.ok("OK", new AuthUser(1, "test", "Test", null),
+                        "test-session", Instant.now().plusSeconds(900).toString()));
+                var screen = new ExploreWorkspace(manager);
+                try {
+                    new Scene(screen, 1280, 720);
+                    screen.applyCss();
+                    screen.layout();
+                    var editor = (javafx.scene.web.WebView) screen.lookup("WebView");
+                    assertEquals(javafx.scene.paint.Color.TRANSPARENT, editor.getPageFill());
+                    var header = screen.lookup(".topbar");
+                    for (var layer : screen.lookupAll(".workspace-background")) {
+                        if (layer.getEffect() instanceof javafx.scene.effect.BoxBlur) {
+                            assertTrue(layer.getClip().getBoundsInParent().getMaxY()
+                                    <= header.getBoundsInParent().getMaxY() + 22);
+                        }
+                    }
+                } finally {
+                    screen.dispose();
+                }
+            } finally {
+                manager.shutdown();
+            }
+        });
+    }
+
     @Test void exploreEscapeRestoresSearchAndFocus() throws Exception {
         var auth = new AuthClient("127.0.0.1", 1, SSLContext.getDefault(), 500);
         fx(() -> {
@@ -110,7 +138,11 @@ class WorkspaceTest {
                 search.setText("abc");
                 var explore = (Button) screen.lookupAll(".tab-link").stream()
                         .filter(n -> "Khám phá".equals(((Button)n).getText())).findFirst().orElseThrow();
-                explore.fire();
+                var close = new Button("Đóng");
+                var panel = new javafx.scene.layout.VBox(close);
+                var dismiss = screen.overlay(panel, explore, false, () -> {});
+                close.setOnAction(e -> dismiss.run());
+                close.requestFocus();
                 assertNotNull(screen.lookup(".shade"));
                 scene.getFocusOwner().fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.ESCAPE,
                         false, false, false, false));

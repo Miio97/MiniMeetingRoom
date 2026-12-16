@@ -264,6 +264,15 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                     rooms.assertMember(connection.id(), request.roomId());
                     if (video == null) throw new SignalException("MEDIA_NOT_READY");
                     response = video.handle(connection, request);
+                    if ("SCREEN_PUBLISH".equals(request.type())) {
+                        rooms.withChatMember(connection.id(), request.roomId(), () -> {
+                            interactions.clear(request.roomId(), "screen");
+                            var reset = new JsonObject();
+                            reset.addProperty("layer", "screen");
+                            push(request.roomId(), null, "WB_CLEARED", reset);
+                            return null;
+                        });
+                    }
                     type = request.type().substring(0, request.type().lastIndexOf('_')) + "_REPLY";
                 }
                 case "CHAT_SEND", "CHAT_HISTORY" -> {
@@ -298,6 +307,14 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                     response.add("room", JSON.toJsonTree(room));
                     type = "ROOM_CREATED";
                 }
+                case "RESET_SCHEDULE_PIN" -> {
+                    rooms.resetSchedulePin(connection.principal(), text(body, "joinCode", 20));
+                    type = "SCHEDULE_PIN_RESET";
+                }
+                case "VIEW_ROOM_PIN" -> {
+                    response.addProperty("pin", rooms.viewRoomPin(connection.principal(), text(body, "joinCode", 20)));
+                    type = "ROOM_PIN";
+                }
                 case "SCHEDULE_VIEW" -> {
                     response = JSON.toJsonTree(rooms.scheduleView(connection.principal(),
                             body.has("date") ? text(body, "date", 10) : null)).getAsJsonObject();
@@ -306,7 +323,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                 case "SCHEDULE_BOOK" -> {
                     var meeting = rooms.book(connection.principal(), request.requestId(),
                             text(body, "title", 100), text(body, "startsAt", 40),
-                            body.has("pin") ? text(body, "pin", 6) : "",
+                            bool(body, "requirePin", body.has("pin") && !text(body, "pin", 6).isEmpty()),
                             body.has("roomType") ? text(body, "roomType", 30) : null);
                     response.add("meeting", JSON.toJsonTree(meeting));
                     type = "SCHEDULE_BOOKED";
@@ -320,8 +337,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                     type = cancel ? "SCHEDULE_CANCELLED" : "SCHEDULE_EDITED";
                 }
                 case "SCHEDULE_OPEN" -> {
-                    var room = rooms.openSchedule(connection.principal(),
-                            text(body, "joinCode", 20), text(body, "pin", 6));
+                    var room = rooms.openSchedule(connection.principal(), text(body, "joinCode", 20));
                     response.add("room", JSON.toJsonTree(room));
                     type = "SCHEDULE_OPENED";
                 }
@@ -764,7 +780,12 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
 
     private void push(String roomId, String exceptConnection, String type, JsonObject body) {
         JsonObject notice = null;
-        if (java.util.Set.of("WB_STROKE", "WB_TEXT_UPDATED", "WB_UNDONE", "WB_CLEARED").contains(type)) {
+        if (java.util.Set.of("WB_STROKE", "WB_UNDONE", "WB_CLEARED").contains(type)
+                && body.has("layer") && "screen".equals(body.get("layer").getAsString())) {
+            // Desktop shared-screen ink is independent of Flutter/desktop whiteboard subscriptions.
+            interactions.stampScreenChange(roomId, body);
+            type = "SCREEN_ANNOTATION_" + type.substring(3);
+        } else if (java.util.Set.of("WB_STROKE", "WB_TEXT_UPDATED", "WB_UNDONE", "WB_CLEARED").contains(type)) {
             interactions.stampBoardChange(roomId, body);
             notice = new JsonObject();
             notice.add("boardRevision", body.get("boardRevision"));
@@ -791,7 +812,8 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
     private SignalMessage interact(SignalingServer.Connection connection, SignalMessage request) throws Exception {
         String roomId = request.roomId();
         boolean board = switch (request.type()) {
-            case "INTERACTION_SYNC" -> bool(request.body(), "includeBoard", true);
+            case "INTERACTION_SYNC" -> !bool(request.body(), "screenOnly", false)
+                    && bool(request.body(), "includeBoard", true);
             case "WB_STROKE", "WB_ERASE", "WB_CLEAR", "WB_UNDO" ->
                     "board".equals(RoomInteractionStore.layer(request.body()));
             case "WB_TEXT_UPDATE" -> true;
@@ -934,6 +956,10 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                         push(roomId, null, "WB_PERMISSION", interactions.permissions(roomId));
                     }
                     case "INTERACTION_SYNC" -> {
+                        if (bool(body, "screenOnly", false)) {
+                            interactions.screenPage(roomId, body.has("after") ? integer(body, "after") : 0, out);
+                            break;
+                        }
                         boardView(connection, body);
                         boolean boardOnly = bool(body, "boardOnly", false);
                         interactions.page(roomId, body.has("after") ? integer(body, "after") : 0, out,

@@ -61,8 +61,6 @@ public final class AuthScreen extends StackPane {
         this.manager = manager;
         String savedTheme = Workspace.saved("light", "");
         if (!savedTheme.isBlank()) ThemeManager.setLight(Boolean.parseBoolean(savedTheme));
-        var logo = new StackPane(Ui.brandIcon(IconButton.icon("camera")));
-        logo.getStyleClass().add("auth-logo");
         var theme = ThemeManager.toggleButton();
         theme.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
         Runnable themeIcon = () -> theme.setGraphic(symbol(ThemeManager.isLight()
@@ -74,8 +72,8 @@ public final class AuthScreen extends StackPane {
             ThemeManager.setLight(!ThemeManager.isLight());
             Workspace.remember("light", Boolean.toString(ThemeManager.isLight()));
         });
-        var bar = Ui.row(12, logo, Ui.label("MiniMeeting", "auth-name"), Ui.spacer(), theme);
-        bar.getStyleClass().add("auth-bar");
+        StackPane.setAlignment(theme, Pos.BOTTOM_RIGHT);
+        StackPane.setMargin(theme, new Insets(0, 24, 24, 0));
         var brand = Ui.column(12, Ui.label("MiniMeeting", "auth-wordmark"),
                 Ui.label("Kết nối dễ dàng. Gặp gỡ mọi nơi.", "auth-tagline"));
         brand.setAlignment(Pos.CENTER);
@@ -99,11 +97,9 @@ public final class AuthScreen extends StackPane {
         }
         columns.addRow(0, scroll, brand);
         GridPane.setVgrow(scroll, Priority.ALWAYS);
-        var content = new StackPane(forest, columns);
+        var content = new StackPane(forest, columns, theme);
         content.setMinHeight(0);
-        var layout = new BorderPane(content);
-        layout.setTop(bar);
-        getChildren().add(layout);
+        getChildren().add(content);
         addEventFilter(javafx.scene.input.MouseEvent.MOUSE_MOVED, e -> {
             var p = panda.sceneToLocal(e.getSceneX(), e.getSceneY());
             panda.look(p.getX() - panda.getWidth() / 2, p.getY() - panda.getHeight() / 2);
@@ -205,24 +201,35 @@ public final class AuthScreen extends StackPane {
     private void addSavedAccounts() {
         var saved = manager.savedSessions();
         if (saved.isEmpty()) return;
-        VBox accounts = new VBox(6);
+        VBox accounts = new VBox(8);
         accounts.setId("auth-saved-accounts");
-        accounts.getChildren().add(Ui.label("Tài khoản đã lưu trên thiết bị này", "field-label"));
+        accounts.getChildren().add(Ui.label("Đăng nhập nhanh", "auth-saved-label"));
         for (var session : saved) {
-            Button resume =
-                    Ui.button(
-                            session.displayName() + " (@" + session.username() + ")",
-                            "secondary",
-                            () -> resumeSavedSession(session));
+            var name = Ui.label(session.displayName(), "auth-saved-name");
+            var handle = Ui.label("@" + session.username(), "auth-saved-handle");
+            var text = Ui.column(2, name, handle);
+            text.setAlignment(Pos.CENTER_LEFT);
+            text.setMaxHeight(Region.USE_PREF_SIZE);
+            var content = Ui.row(12, Ui.avatar(session.displayName(), 34), text);
+            content.setAlignment(Pos.CENTER_LEFT);
+            content.setMaxHeight(Region.USE_PREF_SIZE);
+            Button resume = new Button();
+            resume.setGraphic(content);
+            resume.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
+            resume.getStyleClass().add("auth-saved-resume");
+            resume.setOnAction(e -> resumeSavedSession(session));
             resume.setId("auth-resume-" + session.userId());
-            resume.setGraphic(Ui.avatar(session.displayName(), 30));
+            resume.setAccessibleText("Đăng nhập nhanh " + session.displayName() + " (@" + session.username() + ")");
             resume.setMinWidth(0);
             resume.setMaxWidth(Double.MAX_VALUE);
+            resume.setMinHeight(Region.USE_PREF_SIZE);
+            resume.setPrefHeight(44);
+            resume.setMaxHeight(Region.USE_PREF_SIZE);
             HBox.setHgrow(resume, Priority.ALWAYS);
             Button remove =
                     Ui.button(
                             "✕",
-                            "small-button",
+                            "auth-saved-remove",
                             () ->
                                     request(
                                             () -> {
@@ -247,8 +254,21 @@ public final class AuthScreen extends StackPane {
             remove.setId("auth-remove-" + session.userId());
             remove.setAccessibleText("Gỡ tài khoản " + session.username());
             remove.setTooltip(new Tooltip("Gỡ tài khoản khỏi thiết bị này"));
-            accounts.getChildren().add(Ui.row(6, resume, remove));
+            var card = Ui.row(4, resume, remove);
+            card.getStyleClass().add("auth-saved-card");
+            card.setAlignment(Pos.CENTER_LEFT);
+            accounts.getChildren().add(card);
         }
+        var leftLine = new Region();
+        leftLine.getStyleClass().add("auth-divider-line");
+        HBox.setHgrow(leftLine, Priority.ALWAYS);
+        var rightLine = new Region();
+        rightLine.getStyleClass().add("auth-divider-line");
+        HBox.setHgrow(rightLine, Priority.ALWAYS);
+        var divider = Ui.row(12, leftLine, Ui.label("hoặc đăng nhập khác", "auth-divider-text"), rightLine);
+        divider.getStyleClass().add("auth-divider");
+        divider.setAlignment(Pos.CENTER);
+        accounts.getChildren().add(divider);
         form.getChildren().add(accounts);
     }
 

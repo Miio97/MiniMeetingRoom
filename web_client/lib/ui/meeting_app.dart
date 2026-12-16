@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -7,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/gestures.dart' show DragStartBehavior;
 
+import 'room_type_picker.dart';
 import '../core/api_client.dart';
 import '../files/file_service.dart';
 import '../media/meeting_media.dart';
@@ -14,8 +14,6 @@ import '../media/meeting_media.dart';
 import '../platform/platform.dart';
 import '../signaling/signaling_client.dart';
 import '../state/app_controller.dart';
-
-
 
 part 'auth_view.dart';
 part 'account_features.dart';
@@ -26,11 +24,13 @@ part 'schedule_quick.dart';
 part 'schedule_view.dart';
 part 'schedule_week.dart';
 part 'meeting_view.dart';
+part 'screen_ink_view.dart';
 part 'mini_game.dart';
 part 'game_art.dart';
 part 'meeting_notifications.dart';
 part 'recording_view.dart';
 part 'collaboration_view.dart';
+part 'motion_widgets.dart';
 
 // Shared layout and control tokens in logical pixels.
 abstract final class _Layout {
@@ -487,6 +487,27 @@ class _LobbyPhotoBackdrop extends StatelessWidget {
                           const Color(0xffe9f2e9).withValues(alpha: .58),
                           const Color(0xffc6ddc4).withValues(alpha: .24),
                         ],
+                ),
+              ),
+            ),
+          ),
+        // Keep navigation legible over the photo without a hard header edge.
+        if (showPhoto)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: 124,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Theme.of(context).colorScheme.surface
+                        .withValues(alpha: .68),
+                    Colors.transparent,
+                  ],
                 ),
               ),
             ),

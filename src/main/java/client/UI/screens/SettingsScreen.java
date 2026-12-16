@@ -59,8 +59,7 @@ public final class SettingsScreen extends Workspace {
         super(manager, account ? "account" : "settings");
         if (account) {
             accountPane = new AccountSettingsPane(manager, this::header);
-            main.getChildren().addAll(Ui.row(10, Ui.label("Hồ sơ", "title"), Ui.spacer(),
-                    Ui.button("Cài đặt", "secondary", manager::settings)), accountPane);
+            main.getChildren().addAll(Ui.label("Hồ sơ", "title"), accountPane);
             return;
         }
         accountPane = null;

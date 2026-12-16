@@ -17,11 +17,15 @@ class _WeekSchedule extends StatefulWidget {
   final Widget Function(Widget, VoidCallback?) layout;
   final bool full;
   final DateTime? initial;
+  final JsonMap? initialEditing;
   final ValueChanged<DateTime>? openCalendar;
+  final ValueChanged<JsonMap>? openEdit;
   const _WeekSchedule({
     this.full = false,
     this.initial,
+    this.initialEditing,
     this.openCalendar,
+    this.openEdit,
     required this.app,
     required this.online,
     required this.layout,
@@ -33,6 +37,7 @@ class _WeekSchedule extends StatefulWidget {
 class _WeekScheduleState extends State<_WeekSchedule> {
   late DateTime selected = widget.initial ?? _vietnamDay(DateTime.now());
   late DateTime week = selected.subtract(Duration(days: selected.weekday - 1));
+  late JsonMap? editing = widget.initialEditing;
   JsonMap? board;
   bool loading = false;
   String? failure;
@@ -68,7 +73,14 @@ class _WeekScheduleState extends State<_WeekSchedule> {
       }
       if (mounted && current == request) {
         widget.app.schedule = value;
-        setState(() => board = value);
+        final listMeetings = (value['meetings'] as List).whereType<JsonMap>();
+        setState(() {
+          board = value;
+          if (editing != null &&
+              !listMeetings.any((m) => m['joinCode'] == editing!['joinCode'])) {
+            editing = null;
+          }
+        });
       }
     } catch (e) {
       if (mounted && current == request) {
@@ -86,15 +98,33 @@ class _WeekScheduleState extends State<_WeekSchedule> {
       }).toList()..sort((a, b) => a['startsAt'].compareTo(b['startsAt']));
 
   Future<void> _details({String? code}) async {
-    await _glass<void>(
+    final target = await _glass<JsonMap>(
       context: context,
+      barrierDismissible: true,
       builder: (_) => _ScheduleDialog(
         app: widget.app,
         initialDay: _dayKey(selected),
         initialCode: code,
       ),
     );
-    if (mounted && widget.online) await _reload();
+    if (!mounted) return;
+    if (target != null) {
+      if (widget.full) {
+        final start = DateTime.tryParse(target['startsAt'] as String? ?? '');
+        setState(() {
+          list = false;
+          editing = target;
+          if (start != null) {
+            selected = _vietnamDay(start);
+            week = selected.subtract(Duration(days: selected.weekday - 1));
+          }
+        });
+      } else {
+        widget.openEdit?.call(target);
+        return;
+      }
+    }
+    if (widget.online) await _reload();
   }
 
   bool list = false;
@@ -350,9 +380,14 @@ class _WeekScheduleState extends State<_WeekSchedule> {
                   _QuickSchedule(
                     app: widget.app,
                     day: selected,
+                    editing: editing,
+                    onCancelEdit: () => setState(() => editing = null),
                     saved: () {
                       if (!mounted) return;
-                      setState(() => board = widget.app.schedule);
+                      setState(() {
+                        editing = null;
+                        board = widget.app.schedule;
+                      });
                     },
                   ),
                 ],
@@ -980,17 +1015,20 @@ class _WeekScheduleState extends State<_WeekSchedule> {
               Flexible(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxHeight: 64 * 2 + 8),
-                  child: SingleChildScrollView(
-                    key: ValueKey('lobby-agenda-${_dayKey(selected)}'),
-                    primary: false,
-                    child: Column(
-                      children: [
-                        for (final (index, meeting) in entries.indexed)
-                          Padding(
-                            padding: EdgeInsets.only(
-                              bottom: index == entries.length - 1 ? 0 : 8,
-                            ),
-                            child: Material(
+                  child: _SmoothViewSwitcher(
+                    child: SingleChildScrollView(
+                      key: ValueKey('lobby-agenda-${_dayKey(selected)}'),
+                      primary: false,
+                      child: Column(
+                        children: [
+                          for (final (index, meeting) in entries.indexed)
+                            _FadeSlideIn(
+                              delay: Duration(milliseconds: index * 45),
+                              child: Padding(
+                                padding: EdgeInsets.only(
+                                  bottom: index == entries.length - 1 ? 0 : 8,
+                                ),
+                                child: Material(
                               color:
                                   Theme.of(context).brightness ==
                                       Brightness.dark
@@ -1091,10 +1129,12 @@ class _WeekScheduleState extends State<_WeekSchedule> {
                               ),
                             ),
                           ),
+                        ),
                       ],
                     ),
                   ),
                 ),
+              ),
               ),
           ],
         ),

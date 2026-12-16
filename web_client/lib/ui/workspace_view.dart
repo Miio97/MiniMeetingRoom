@@ -16,7 +16,6 @@ class _WorkspaceState extends State<_Workspace> {
   String? codeError, pinError;
   final code = TextEditingController(),
       pin = TextEditingController(),
-      videoSearch = TextEditingController(),
       search = TextEditingController();
   AppController get app => widget.app;
   @override
@@ -26,7 +25,6 @@ class _WorkspaceState extends State<_Workspace> {
     code.dispose();
     pin.dispose();
     search.dispose();
-    videoSearch.dispose();
     super.dispose();
   }
 
@@ -59,11 +57,23 @@ class _WorkspaceState extends State<_Workspace> {
           subtitle: '',
           children: [_AccountPane(app: app)],
         ),
-        3 => _videos(),
-        5 => SizedBox.expand(key: const ValueKey('effects-studio'), child: effectStudio(app.user!['id'].toString(), app.signal.effectCatalog)),
+        5 => Padding(
+          padding: EdgeInsets.all(compact ? 8 : 20),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(20),
+            child: SizedBox.expand(
+              key: const ValueKey('effects-studio'),
+              child: effectStudio(
+                app.user!['id'].toString(),
+                app.signal.effectCatalog,
+              ),
+            ),
+          ),
+        ),
         4 => _WeekSchedule(
           full: true,
           initial: calendarDate,
+          initialEditing: calendarEdit,
           app: app,
           online: online,
           layout: (cal, book) => Padding(
@@ -88,256 +98,191 @@ class _WorkspaceState extends State<_Workspace> {
         ),
         _ => _lobby(c.maxWidth),
       };
-      const items = {
-        0: 'Sảnh chính',
-        3: 'Bản ghi',
-        5: 'Khám phá',
-        4: 'Lịch',
-        2: 'Cài đặt',
-      };
+      const items = {0: 'Sảnh chính', 5: 'Khám phá', 4: 'Lịch', 2: 'Cài đặt'};
       void open(int id) => navigate(id);
 
-      return Column(
-        children: [
-          Material(
-            color: Theme.of(context).colorScheme.surface,
-            child: SizedBox(
-              height: compact ? 62 : 72,
-              child: Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: compact
-                      ? 8
-                      : math.max(12.0, _lobbyInset(c.maxWidth) - 40),
-                ),
-                child: Row(
-                  children: [
-                    if (compact)
-                      PopupMenuButton<int>(
-                        tooltip: 'Điều hướng',
-                        icon: const Icon(Icons.menu),
-                        onSelected: open,
-                        itemBuilder: (_) => [
-                          for (final e in items.entries)
-                            PopupMenuItem(value: e.key, child: Text(e.value)),
-                        ],
-                      ),
-                    Expanded(
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: InkWell(
-                          onTap: () => open(0),
-                          child: const _Brand(),
-                        ),
-                      ),
-                    ),
-                    if (!compact)
-                      for (final e in items.entries)
-                        Tooltip(
-                          message: e.value,
-                          child: TextButton(
-                            style: TextButton.styleFrom(
-                              backgroundColor: page == e.key ? _ink : null,
-                              foregroundColor: page == e.key
-                                  ? Colors.white
-                                  : Theme.of(context).colorScheme.onSurface,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 18,
-                                vertical: 16,
-                              ),
-                              shape: const StadiumBorder(),
-                            ),
-                            onPressed: () => open(e.key),
-                            child: Text(e.value),
-                          ),
-                        ),
-                    if (compact) ...[
-                      _bell(context, app),
-                      _accountMenu(),
-                    ] else
-                      Expanded(
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            _bell(context, app),
-                            Flexible(child: _accountMenu()),
+      return _LobbyPhotoBackdrop(
+        showPhoto: items.containsKey(page),
+        child: Column(
+          children: [
+            Material(
+              color: MediaQuery.highContrastOf(context)
+                  ? Theme.of(context).colorScheme.surface
+                  : Colors.transparent,
+              child: SizedBox(
+                height: compact ? 62 : 72,
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: compact
+                        ? 8
+                        : math.max(12.0, _lobbyInset(c.maxWidth) - 40),
+                  ),
+                  child: Row(
+                    children: [
+                      if (compact)
+                        PopupMenuButton<int>(
+                          tooltip: 'Điều hướng',
+                          icon: const Icon(Icons.menu),
+                          onSelected: open,
+                          itemBuilder: (_) => [
+                            for (final e in items.entries)
+                              PopupMenuItem(value: e.key, child: Text(e.value)),
                           ],
                         ),
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: InkWell(
+                            onTap: () => open(0),
+                            child: const _Brand(),
+                          ),
+                        ),
                       ),
-                  ],
+                      if (!compact)
+                        for (final e in items.entries)
+                          Tooltip(
+                            message: e.value,
+                            child: TextButton(
+                              style: TextButton.styleFrom(
+                                backgroundColor: page == e.key ? _ink : null,
+                                foregroundColor: page == e.key
+                                    ? Colors.white
+                                    : Theme.of(context).colorScheme.onSurface,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 18,
+                                  vertical: 16,
+                                ),
+                                shape: const StadiumBorder(),
+                              ),
+                              onPressed: () => open(e.key),
+                              child: Text(e.value),
+                            ),
+                          ),
+                      if (compact) ...[
+                        _bell(context, app),
+                        _accountMenu(),
+                      ] else
+                        Expanded(
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.end,
+                            children: [
+                              _bell(context, app),
+                              Flexible(child: _accountMenu()),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
-          Expanded(
-            child: _LobbyPhotoBackdrop(
-              showPhoto:
-                  page == 5 ||
-                  page == 0 ||
-                  page == 2 ||
-                  page == 3 ||
-                  page == 4,
-              child: content,
+            Expanded(
+              child: _SmoothViewSwitcher(
+                child: KeyedSubtree(
+                  key: ValueKey('workspace-page-$page'),
+                  child: content,
+                ),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       );
     },
   );
   Widget _accountMenu() {
     final scheme = Theme.of(context).colorScheme;
     final name = app.user?['displayName'] as String? ?? 'Tài khoản';
-    final email = app.user?['email'] as String? ?? '';
-    final detail = email.isNotEmpty
-        ? email
-        : app.user?['username'] as String? ?? '';
-
-    PopupMenuItem<String> action(
-      String id,
-      String label,
-      IconData icon, {
-      bool danger = false,
-    }) {
-      final color = danger ? scheme.error : scheme.onSurface;
-      return PopupMenuItem<String>(
-        value: id,
-        height: 48,
-        padding: const EdgeInsets.symmetric(horizontal: 18),
-        child: Row(
-          children: [
-            Icon(icon, size: 20, color: danger ? color : scheme.primary),
-            const SizedBox(width: 13),
-            Expanded(
-              child: Text(
-                label,
-                style: TextStyle(
-                  color: color,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                ),
+    Widget action(String id, String label, IconData icon, {Color? color}) =>
+        Builder(
+          builder: (menu) => ListTile(
+            onTap: () => Navigator.pop(menu, id),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 18),
+            leading: Icon(icon, size: 20, color: color ?? scheme.primary),
+            title: Text(
+              label,
+              style: TextStyle(
+                color: color ?? scheme.onSurface,
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
               ),
             ),
-          ],
+          ),
+        );
+
+    Future<void> openMenu(BuildContext source) async {
+      final value = await _headerMenu<String>(
+        source,
+        288,
+        (_) => SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              action(
+                'theme',
+                app.darkMode ? 'Giao diện sáng' : 'Giao diện tối',
+                app.darkMode
+                    ? Icons.light_mode_outlined
+                    : Icons.dark_mode_outlined,
+              ),
+              action(
+                'account',
+                'Thiết lập tài khoản',
+                Icons.manage_accounts_outlined,
+              ),
+              action(
+                'logout',
+                'Đăng xuất',
+                Icons.logout_rounded,
+                color: scheme.error,
+              ),
+            ],
+          ),
         ),
       );
+      if (!mounted) return;
+      switch (value) {
+        case 'theme':
+          app.toggleTheme();
+        case 'account':
+          navigate(6);
+        case 'logout':
+          app.perform(app.logout);
+      }
     }
 
-    return PopupMenuButton<String>(
+    return Tooltip(
       key: const ValueKey('mobile-account'),
-      tooltip: 'Tài khoản',
-      enabled: !app.busy,
-      position: PopupMenuPosition.under,
-      offset: const Offset(0, 10),
-      constraints: BoxConstraints.tightFor(
-        width: math.min(288, MediaQuery.sizeOf(context).width - 24),
-      ),
-      elevation: 4,
-      shadowColor: _ink.withValues(alpha: .14),
-      color: scheme.surface,
-      surfaceTintColor: Colors.transparent,
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-        side: BorderSide(color: _line(context)),
-      ),
-      onSelected: (value) {
-        switch (value) {
-          case 'theme':
-            app.toggleTheme();
-          case 'history':
-            navigate(1);
-          case 'account':
-            navigate(6);
-          case 'settings':
-            navigate(2);
-          case 'logout':
-            app.perform(app.logout);
-        }
-      },
-      itemBuilder: (_) => [
-        PopupMenuItem<String>(
-          enabled: false,
-          padding: const EdgeInsets.symmetric(horizontal: 9),
-          child: Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: _elevated(context),
-              borderRadius: BorderRadius.circular(14),
-            ),
+      message: 'Tài khoản',
+      child: Builder(
+        builder: (source) => InkWell(
+          borderRadius: BorderRadius.circular(24),
+          onTap: app.busy ? null : () => openMenu(source),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 4),
             child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
                 _avatar(),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
+                if (MediaQuery.sizeOf(context).width >= 980) ...[
+                  const SizedBox(width: 9),
+                  Flexible(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 110),
+                      child: Text(
                         name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: scheme.onSurface,
-                        ),
+                        style: const TextStyle(fontWeight: FontWeight.w600),
                       ),
-                      if (detail.isNotEmpty)
-                        Text(
-                          detail,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w400,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                    ],
+                    ),
                   ),
-                ),
+                  const SizedBox(width: 4),
+                  const Icon(Icons.keyboard_arrow_down_rounded, size: 20),
+                ],
               ],
             ),
           ),
-        ),
-        action(
-          'account',
-          'Thiết lập tài khoản',
-          Icons.manage_accounts_outlined,
-        ),
-        action('history', 'Lịch sử', Icons.history_rounded),
-        action(
-          'theme',
-          app.darkMode ? 'Giao diện sáng' : 'Giao diện tối',
-          app.darkMode ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
-        ),
-        action('settings', 'Cài đặt', Icons.settings_outlined),
-        const PopupMenuDivider(height: 10),
-        action('logout', 'Đăng xuất', Icons.logout_rounded, danger: true),
-      ],
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 4),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _avatar(),
-            if (MediaQuery.sizeOf(context).width >= 980) ...[
-              const SizedBox(width: 9),
-              Flexible(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 110),
-                  child: Text(
-                    name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 4),
-              const Icon(Icons.keyboard_arrow_down_rounded, size: 20),
-            ],
-          ],
         ),
       ),
     );
@@ -351,56 +296,54 @@ class _WorkspaceState extends State<_Workspace> {
     final dark = Theme.of(context).brightness == Brightness.dark;
     Widget themeOption(bool isDark, String label, IconData icon) {
       final selected = app.darkMode == isDark;
-      return Expanded(
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: () {
-            if (app.darkMode != isDark) app.toggleTheme();
-          },
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-            decoration: BoxDecoration(
+      return InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () {
+          if (app.darkMode != isDark) app.toggleTheme();
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+          decoration: BoxDecoration(
+            color: selected
+                ? scheme.primary.withValues(alpha: dark ? 0.22 : 0.12)
+                : (dark ? _elevated(context) : const Color(0xfff4f7f5)),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
               color: selected
-                  ? scheme.primary.withValues(alpha: dark ? 0.22 : 0.12)
-                  : (dark ? _elevated(context) : const Color(0xfff4f7f5)),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: selected
-                    ? scheme.primary.withValues(alpha: 0.45)
-                    : scheme.outlineVariant,
-                width: selected ? 1.4 : 1,
+                  ? scheme.primary.withValues(alpha: 0.45)
+                  : scheme.outlineVariant,
+              width: selected ? 1.4 : 1,
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                icon,
+                size: 18,
+                color: selected ? scheme.primary : _muted(context),
               ),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  icon,
-                  size: 18,
-                  color: selected ? scheme.primary : _muted(context),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    label,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w700,
-                      color: selected ? scheme.primary : scheme.onSurface,
-                    ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  label,
+
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: selected ? scheme.primary : scheme.onSurface,
                   ),
                 ),
-                if (selected)
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      color: scheme.primary,
-                      shape: BoxShape.circle,
-                    ),
+              ),
+              if (selected)
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: scheme.primary,
+                    shape: BoxShape.circle,
                   ),
-              ],
-            ),
+                ),
+            ],
           ),
         ),
       );
@@ -409,86 +352,87 @@ class _WorkspaceState extends State<_Workspace> {
     final left = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Card(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(22),
-            side: BorderSide(color: scheme.outlineVariant),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(22),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Giao diện',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Chọn chế độ hiển thị cho MiniMeeting.',
-                  style: TextStyle(color: _muted(context), fontSize: 13),
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
+        _SettingsCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Giao diện',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Chọn chế độ hiển thị cho MiniMeeting.',
+                style: TextStyle(color: _muted(context), fontSize: 13),
+              ),
+              const SizedBox(height: 16),
+              LayoutBuilder(
+                builder: (context, area) {
+                  final options = [
                     themeOption(
                       false,
                       'Giao diện sáng',
                       Icons.light_mode_outlined,
                     ),
-                    const SizedBox(width: 12),
-                    themeOption(true, 'Giao diện tối', Icons.dark_mode_outlined),
-                  ],
-                ),
-              ],
-            ),
+                    themeOption(
+                      true,
+                      'Giao diện tối',
+                      Icons.dark_mode_outlined,
+                    ),
+                  ];
+                  if (area.maxWidth <
+                      2 * (76 + MediaQuery.textScalerOf(context).scale(108))) {
+                    return Column(spacing: 12, children: options);
+                  }
+                  return Row(
+                    spacing: 12,
+                    children: [
+                      for (final option in options) Expanded(child: option),
+                    ],
+                  );
+                },
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 16),
-        Card(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(22),
-            side: BorderSide(color: scheme.outlineVariant),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(22),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Thông báo',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Xem và quản lý thông báo của ứng dụng.',
-                  style: TextStyle(color: _muted(context), fontSize: 13),
-                ),
-                const SizedBox(height: 14),
-                OutlinedButton(
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size(0, 42),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 18,
-                      vertical: 10,
-                    ),
-                    shape: const StadiumBorder(),
-                    backgroundColor: dark
-                        ? _elevated(context)
-                        : const Color(0xfff1f7f3),
-                    foregroundColor: scheme.primary,
-                    side: BorderSide(
-                      color: scheme.outlineVariant.withValues(alpha: 0.8),
-                    ),
+        _SettingsCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Thông báo',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Xem và quản lý thông báo của ứng dụng.',
+                style: TextStyle(color: _muted(context), fontSize: 13),
+              ),
+              const SizedBox(height: 14),
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 42),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 10,
                   ),
-                  onPressed: () => _openInbox(context, app, manage: true),
-                  child: const Text(
-                    'Quản lý thông báo',
-                    style: TextStyle(fontWeight: FontWeight.w700),
+                  shape: const StadiumBorder(),
+                  backgroundColor: dark
+                      ? _elevated(context)
+                      : const Color(0xfff1f7f3),
+                  foregroundColor: scheme.primary,
+                  side: BorderSide(
+                    color: scheme.outlineVariant.withValues(alpha: 0.8),
                   ),
                 ),
-              ],
-            ),
+                onPressed: () => _openInbox(context, app, manage: true),
+                child: const Text(
+                  'Quản lý thông báo',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
           ),
         ),
       ],
@@ -587,6 +531,7 @@ class _WorkspaceState extends State<_Workspace> {
     ),
   );
   DateTime? calendarDate;
+  JsonMap? calendarEdit;
   String fold(String input) {
     var result = input.toLowerCase();
     for (final group in [
@@ -672,44 +617,56 @@ class _WorkspaceState extends State<_Workspace> {
           '${_weekdayName(today)}, ${today.day} tháng ${today.month} năm ${today.year}',
       trailing: _Status(connected: online, recovering: app.recovering),
       children: [
-        _WeekSchedule(
-          app: app,
-          online: online,
-          openCalendar: (date) {
-            calendarDate = date;
-            navigate(4);
-          },
-          layout: (calendar, book) => LayoutBuilder(
-            builder: (context, bounds) {
-              final hero = _lobbyActions(book, rooms.length);
-              if (bounds.maxWidth < 956) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [hero, const SizedBox(height: 16), calendar],
-                );
-              }
-              final calendarWidth = (bounds.maxWidth - 16) / 3;
-              // Let the hero determine the height, including validation messages.
-              return Stack(
-                children: [
-                  Padding(
-                    padding: EdgeInsets.only(right: calendarWidth + 16),
-                    child: hero,
-                  ),
-                  Positioned(
-                    top: 0,
-                    bottom: 0,
-                    right: 0,
-                    width: calendarWidth,
-                    child: calendar,
-                  ),
-                ],
-              );
+        _FadeSlideIn(
+          child: _WeekSchedule(
+            app: app,
+            online: online,
+            openCalendar: (date) {
+              calendarDate = date;
+              calendarEdit = null;
+              navigate(4);
             },
+            openEdit: (meeting) {
+              final start = DateTime.tryParse(meeting['startsAt'] as String? ?? '');
+              if (start != null) calendarDate = _vietnamDay(start);
+              calendarEdit = meeting;
+              navigate(4);
+            },
+            layout: (calendar, book) => LayoutBuilder(
+              builder: (context, bounds) {
+                final hero = _lobbyActions(book, rooms.length);
+                if (bounds.maxWidth < 956) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [hero, const SizedBox(height: 16), calendar],
+                  );
+                }
+                final calendarWidth = (bounds.maxWidth - 16) / 3;
+                // Let the hero determine the height, including validation messages.
+                return Stack(
+                  children: [
+                    Padding(
+                      padding: EdgeInsets.only(right: calendarWidth + 16),
+                      child: hero,
+                    ),
+                    Positioned(
+                      top: 0,
+                      bottom: 0,
+                      right: 0,
+                      width: calendarWidth,
+                      child: calendar,
+                    ),
+                  ],
+                );
+              },
+            ),
           ),
         ),
         const SizedBox(height: 16),
-        _openRooms(recent),
+        _FadeSlideIn(
+          delay: const Duration(milliseconds: 90),
+          child: _openRooms(recent),
+        ),
       ],
     );
   }
@@ -739,7 +696,7 @@ class _WorkspaceState extends State<_Workspace> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.circle, size: 8, color: _lime),
+                _PulsingDot(color: _lime, size: 8, active: online),
                 const SizedBox(width: 8),
                 Flexible(
                   child: Text(
@@ -792,26 +749,30 @@ class _WorkspaceState extends State<_Workspace> {
             spacing: 10,
             runSpacing: 8,
             children: [
-              FilledButton.icon(
-                onPressed: enabled ? _createRoom : null,
-                style: primary,
-                icon: const Icon(Icons.add),
-                label: const Text('Tạo phòng mới'),
-              ),
-              OutlinedButton.icon(
-                onPressed: book,
-                style: OutlinedButton.styleFrom(
-                  shape: const StadiumBorder(),
-                  foregroundColor: Colors.white,
-                  disabledForegroundColor: Colors.white54,
-                  side: const BorderSide(color: Colors.white70),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 16,
-                  ),
+              _HoverScale(
+                child: FilledButton.icon(
+                  onPressed: enabled ? _createRoom : null,
+                  style: primary,
+                  icon: const Icon(Icons.add),
+                  label: const Text('Tạo phòng mới'),
                 ),
-                icon: const Icon(Icons.calendar_today_outlined, size: 17),
-                label: const Text('Đặt lịch'),
+              ),
+              _HoverScale(
+                child: OutlinedButton.icon(
+                  onPressed: book,
+                  style: OutlinedButton.styleFrom(
+                    shape: const StadiumBorder(),
+                    foregroundColor: Colors.white,
+                    disabledForegroundColor: Colors.white54,
+                    side: const BorderSide(color: Colors.white70),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 16,
+                    ),
+                  ),
+                  icon: const Icon(Icons.calendar_today_outlined, size: 17),
+                  label: const Text('Đặt lịch'),
+                ),
               ),
             ],
           ),
@@ -880,24 +841,26 @@ class _WorkspaceState extends State<_Workspace> {
           ],
         ),
       );
-      final join = FilledButton.icon(
-        style: primary.copyWith(
-          minimumSize: WidgetStatePropertyAll(
-            Size(b.maxWidth >= 720 ? 164 : 124, 48),
-          ),
-          backgroundColor: const WidgetStatePropertyAll(Color(0xffdafa88)),
-          textStyle: const WidgetStatePropertyAll(
-            TextStyle(
-              fontFamily: 'Noto Sans',
-              fontSize: 16,
-              fontWeight: FontWeight.w800,
+      final join = _HoverScale(
+        child: FilledButton.icon(
+          style: primary.copyWith(
+            minimumSize: WidgetStatePropertyAll(
+              Size(b.maxWidth >= 720 ? 164 : 124, 48),
+            ),
+            backgroundColor: const WidgetStatePropertyAll(Color(0xffdafa88)),
+            textStyle: const WidgetStatePropertyAll(
+              TextStyle(
+                fontFamily: 'Noto Sans',
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+              ),
             ),
           ),
+          onPressed: enabled ? _prepare : null,
+          icon: const Icon(Icons.arrow_forward),
+          iconAlignment: IconAlignment.end,
+          label: const Text('Tham gia'),
         ),
-        onPressed: enabled ? _prepare : null,
-        icon: const Icon(Icons.arrow_forward),
-        iconAlignment: IconAlignment.end,
-        label: const Text('Tham gia'),
       );
       return Container(
         padding: EdgeInsets.all(pad),
@@ -987,17 +950,19 @@ class _WorkspaceState extends State<_Workspace> {
                 style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
               ),
             ),
-            TextButton.icon(
-              key: const ValueKey('view-all-recent'),
-              onPressed: _showRecentRooms,
-              style: TextButton.styleFrom(
-                foregroundColor: Theme.of(context).colorScheme.primary,
-                backgroundColor: Theme.of(context).colorScheme.surface
-                    .withValues(alpha: .88),
+            _HoverScale(
+              child: TextButton.icon(
+                key: const ValueKey('view-all-recent'),
+                onPressed: _showRecentRooms,
+                style: TextButton.styleFrom(
+                  foregroundColor: Theme.of(context).colorScheme.primary,
+                  backgroundColor: Theme.of(context).colorScheme.surface
+                      .withValues(alpha: .88),
+                ),
+                icon: const Icon(Icons.arrow_forward_rounded, size: 20),
+                iconAlignment: IconAlignment.end,
+                label: const Text('Xem tất cả'),
               ),
-              icon: const Icon(Icons.arrow_forward_rounded, size: 20),
-              iconAlignment: IconAlignment.end,
-              label: const Text('Xem tất cả'),
             ),
           ],
         ),
@@ -1245,98 +1210,104 @@ class _WorkspaceState extends State<_Workspace> {
     final stateColor = live
         ? (locked ? const Color(0xffdc8b14) : scheme.primary)
         : scheme.onSurfaceVariant;
-    return Material(
-      color: live
-          ? Color.alphaBlend(
-              scheme.primary.withValues(alpha: .06),
-              scheme.surface,
-            )
-          : scheme.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(18),
-        side: BorderSide(
-          color: live ? scheme.primary.withValues(alpha: .45) : _line(context),
+    return _HoverLift(
+      borderRadius: 18,
+      child: Material(
+        color: live
+            ? Color.alphaBlend(
+                scheme.primary.withValues(alpha: .06),
+                scheme.surface,
+              )
+            : scheme.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: BorderSide(
+            color: live
+                ? scheme.primary.withValues(alpha: .45)
+                : _line(context),
+          ),
         ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(15, 10, 12, 15),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Row(
-                children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: type.color.withValues(alpha: .13),
-                      borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(15, 10, 12, 15),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Row(
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: type.color.withValues(alpha: .13),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Tooltip(
+                        message: type.label,
+                        child: Icon(type.icon, color: type.color, size: 22),
+                      ),
                     ),
-                    child: Tooltip(
-                      message: type.label,
-                      child: Icon(type.icon, color: type.color, size: 22),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Tooltip(
-                      message: name,
-                      child: Text(
-                        name,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 15,
-                          height: 1.35,
-                          fontWeight: FontWeight.w700,
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Tooltip(
+                        message: name,
+                        child: Text(
+                          name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            height: 1.35,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
+                    ),
+                  ],
+                ),
+              ),
+              Row(
+                children: [
+                  Icon(Icons.circle, size: 8, color: stateColor),
+                  const SizedBox(width: 7),
+                  Flexible(
+                    child: Text(
+                      live
+                          ? '$status  •  ${room['people'] ?? 0} người'
+                          : closed
+                          ? room['participantCount'] == null
+                                ? 'Đã kết thúc'
+                                : "Đã kết thúc  •  ${room['participantCount']} người"
+                          : 'Chưa xác định trạng thái',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: stateColor,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                 ],
               ),
-            ),
-            Row(
-              children: [
-                Icon(Icons.circle, size: 8, color: stateColor),
-                const SizedBox(width: 7),
-                Flexible(
-                  child: Text(
-                    live
-                        ? '$status  •  ${room['people'] ?? 0} người'
-                        : closed
-                        ? room['participantCount'] == null
-                              ? 'Đã kết thúc'
-                              : "Đã kết thúc  •  ${room['participantCount']} người"
-                        : 'Chưa xác định trạng thái',
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: stateColor,
-                      fontWeight: FontWeight.w600,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(child: _roomAvatars(room)),
-                if (live || (closed && _owned(room))) const SizedBox(width: 6),
-                if (live)
-                  _roomArrow(
-                    'Tham gia',
-                    app.busy || !online ? null : () => _prepareJoin(roomCode),
-                    live: true,
-                  )
-                else if (closed && _owned(room))
-                  _reopenButton(room, compact: true),
-              ],
-            ),
-          ],
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(child: _roomAvatars(room)),
+                  if (live || (closed && _owned(room)))
+                    const SizedBox(width: 6),
+                  if (live)
+                    _roomArrow(
+                      'Tham gia',
+                      app.busy || !online ? null : () => _prepareJoin(roomCode),
+                      live: true,
+                    )
+                  else if (closed && _owned(room))
+                    _reopenButton(room, compact: true),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1366,7 +1337,7 @@ class _WorkspaceState extends State<_Workspace> {
   Future<void> _createRoom() async {
     final name = TextEditingController(), roomPin = TextEditingController();
     final form = GlobalKey<FormState>();
-    var capacity = 10;
+    var capacity = math.min(10, app.signal.maxParticipants);
     var protected = false;
     final emails = TextEditingController();
     var type = _RoomType.meeting;
@@ -1410,113 +1381,122 @@ class _WorkspaceState extends State<_Workspace> {
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                        Expanded(
-                          child: _fieldLabel(
-                            'Số người tối đa (bao gồm chủ phòng)',
-                            DropdownButtonFormField<int>(
-                              initialValue: capacity,
-                              style: Theme.of(context).textTheme.bodyMedium,
-                              items: [
-                                for (
-                                  var i = 2;
-                                  i <= app.signal.maxParticipants;
-                                  i++
-                                )
-                                  DropdownMenuItem(
-                                    value: i,
-                                    child: Text('$i người'),
-                                  ),
-                              ],
-                              onChanged: (v) => update(() => capacity = v!),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        SizedBox(
-                          width: 140,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Text(
-                                'Bảo mật',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 13,
-                                ),
-                              ),
-                              const SizedBox(height: _Layout.gap),
-                              Expanded(
-                                child: InkWell(
-                                  borderRadius: BorderRadius.circular(12),
-                                  onTap: () =>
-                                      update(() => protected = !protected),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
+                          Expanded(
+                            child: _fieldLabel(
+                              'Số người tối đa (bao gồm chủ phòng)',
+                              DropdownButtonFormField<int>(
+                                key: ValueKey(type == _RoomType.personal),
+                                initialValue: type == _RoomType.personal
+                                    ? 2
+                                    : capacity,
+                                style: Theme.of(context).textTheme.bodyMedium,
+                                items: [
+                                  for (
+                                    var i = 2;
+                                    i <= app.signal.maxParticipants;
+                                    i++
+                                  )
+                                    DropdownMenuItem(
+                                      value: i,
+                                      child: Text('$i người'),
                                     ),
-                                decoration: BoxDecoration(
-                                  color: protected
-                                      ? (Theme.of(context).brightness ==
-                                                Brightness.dark
-                                            ? Theme.of(context)
-                                                  .colorScheme
-                                                  .primary
-                                                  .withValues(alpha: 0.24)
-                                            : const Color(0xffe8f5ee))
-                                      : (Theme.of(context).brightness ==
-                                                Brightness.dark
-                                            ? const Color(0xff15271f)
-                                            : const Color(0xfffafbf8)),
-                                  borderRadius: BorderRadius.circular(12),
-                                  border: Border.all(
-                                    color: protected
-                                        ? Theme.of(context).colorScheme.primary
-                                        : Theme.of(
-                                            context,
-                                          ).colorScheme.outline,
-                                    width: protected ? 1.5 : 1,
-                                  ),
-                                ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    protected
-                                        ? Icons.lock
-                                        : Icons.lock_open_outlined,
-                                    size: 16,
-                                    color: protected
-                                        ? Theme.of(context).colorScheme.primary
-                                        : Theme.of(
-                                            context,
-                                          ).colorScheme.onSurface,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    'Yêu cầu PIN',
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                      color: protected
-                                          ? Theme.of(
-                                              context,
-                                            ).colorScheme.primary
-                                          : Theme.of(
-                                              context,
-                                            ).colorScheme.onSurface,
-                                    ),
-                                  ),
                                 ],
+                                onChanged: type == _RoomType.personal
+                                    ? null
+                                    : (v) => update(() => capacity = v!),
                               ),
                             ),
+                          ),
+                          const SizedBox(width: 10),
+                          SizedBox(
+                            width: 140,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Text(
+                                  'Bảo mật',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                                const SizedBox(height: _Layout.gap),
+                                Expanded(
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(12),
+                                    onTap: () =>
+                                        update(() => protected = !protected),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: protected
+                                            ? (Theme.of(context).brightness ==
+                                                      Brightness.dark
+                                                  ? Theme.of(context)
+                                                        .colorScheme
+                                                        .primary
+                                                        .withValues(alpha: 0.24)
+                                                  : const Color(0xffe8f5ee))
+                                            : (Theme.of(context).brightness ==
+                                                      Brightness.dark
+                                                  ? const Color(0xff15271f)
+                                                  : const Color(0xfffafbf8)),
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: protected
+                                              ? Theme.of(context)
+                                                    .colorScheme
+                                                    .primary
+                                              : Theme.of(context)
+                                                    .colorScheme
+                                                    .outline,
+                                          width: protected ? 1.5 : 1,
+                                        ),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            protected
+                                                ? Icons.lock
+                                                : Icons.lock_open_outlined,
+                                            size: 16,
+                                            color: protected
+                                                ? Theme.of(context)
+                                                      .colorScheme
+                                                      .primary
+                                                : Theme.of(context)
+                                                      .colorScheme
+                                                      .onSurface,
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Text(
+                                            'Yêu cầu PIN',
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w600,
+                                              color: protected
+                                                  ? Theme.of(context)
+                                                        .colorScheme
+                                                        .primary
+                                                  : Theme.of(context)
+                                                        .colorScheme
+                                                        .onSurface,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                          ],
-                        ),
-                        ),
-                      ],
-                    ),
+                        ],
+                      ),
                     ),
                     if (protected) ...[
                       const SizedBox(height: 12),
@@ -1542,7 +1522,11 @@ class _WorkspaceState extends State<_Workspace> {
                       ),
                     ],
                     const SizedBox(height: 16),
-                    _TypePicker(type, (v) => update(() => type = v)),
+                    _TypePicker(
+                      type,
+                      (v) => update(() => type = v),
+                      showHint: false,
+                    ),
                     const SizedBox(height: 14),
                     Row(
                       children: [
@@ -1573,7 +1557,9 @@ class _WorkspaceState extends State<_Workspace> {
                             shape: const StadiumBorder(),
                           ),
                           onPressed: () {
-                            if (_validateForm(form)) Navigator.pop(context, true);
+                            if (_validateForm(form)) {
+                              Navigator.pop(context, true);
+                            }
                           },
                           child: const Text('Tạo phòng'),
                         ),
@@ -1752,8 +1738,15 @@ class _WorkspaceState extends State<_Workspace> {
                     _roomOptions(item),
                   ],
                 ),
-                subtitle: Text(
-                  '${item['code']} · ${_date(item['startedAt'] as String?)}\n${_duration(item['duration'] as int? ?? 0)} · ${item['people']} người · ${item['host'] == true ? 'Chủ phòng' : 'Thành viên'}',
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${item['code']} · ${_date(item['startedAt'] as String?)}\n${_duration(item['duration'] as int? ?? 0)} · ${item['people']} người · ${item['host'] == true ? 'Chủ phòng' : 'Thành viên'}',
+                    ),
+                    if (item['host'] == true && item['code'] is String)
+                      _RoomPinView(app, item['code'] as String),
+                  ],
                 ),
                 isThreeLine: true,
               ),
@@ -1763,28 +1756,7 @@ class _WorkspaceState extends State<_Workspace> {
           Align(
             alignment: Alignment.centerRight,
             child: TextButton.icon(
-              onPressed: () async {
-                final clear = await _glass<bool>(
-                  context: context,
-                  builder: (context) => AlertDialog(
-                    title: const Text('Xóa lịch sử trên trình duyệt?'),
-                    content: const Text(
-                      'Các mục lịch sử đã lưu cho tài khoản này sẽ được xóa.',
-                    ),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(context),
-                        child: const Text('Hủy'),
-                      ),
-                      FilledButton(
-                        onPressed: () => Navigator.pop(context, true),
-                        child: const Text('Xóa lịch sử'),
-                      ),
-                    ],
-                  ),
-                );
-                if (clear == true) app.clearMeetingHistory();
-              },
+              onPressed: _clearHistory,
               icon: const Icon(Icons.delete_outline),
               label: const Text('Xóa lịch sử'),
             ),
@@ -1793,219 +1765,27 @@ class _WorkspaceState extends State<_Workspace> {
     );
   }
 
-  String get libraryKey => "video-library-${app.user?['id']}";
-  List<JsonMap> get library {
-    try {
-      return (jsonDecode(readPreference(libraryKey) ?? '[]') as List)
-          .whereType<JsonMap>()
-          .toList();
-    } catch (_) {
-      return [];
-    }
-  }
-
-  final sessionFiles = <String, PickedFile>{};
-  String filterVideo = '';
-  DateTime? recordedDay;
-  Future<void> chooseVideo() async {
-    final key = libraryKey;
-    final file = await pickFile(9007199254740991, accept: 'video/*');
-    if (!mounted || file == null || key != libraryKey) return;
-    if (!file.mimeType.startsWith('video/')) {
-      app.warning('Hãy chọn tệp video.');
-      return;
-    }
-    final id = '${file.name}:${file.size}';
-    final rows = library..removeWhere((r) => r['key'] == id);
-    rows.insert(0, {
-      'key': id,
-      'name': file.name,
-      'size': file.size,
-      'added': DateTime.now().toIso8601String(),
-    });
-    writePreference(key, jsonEncode(rows.take(100).toList()));
-    setState(() {
-      sessionFiles[id] = file;
-      recordedDay = null;
-    });
-    await playVideo(file);
-  }
-
-  Future<void> playVideo(PickedFile file) => showDialog<void>(
-    context: context,
-    builder: (ctx) => Dialog(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 960),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              title: Text(
-                file.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              trailing: IconButton(
-                tooltip: 'Đóng video',
-                icon: const Icon(Icons.close),
-                onPressed: () => Navigator.pop(ctx),
-              ),
-            ),
-            Flexible(
-              child: AspectRatio(aspectRatio: 16 / 9, child: localVideo(file)),
-            ),
-          ],
+  Future<void> _clearHistory() async {
+    final clear = await _glass<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Xóa lịch sử trên trình duyệt?'),
+        content: const Text(
+          'Các mục lịch sử đã lưu cho tài khoản này sẽ được xóa.',
         ),
-      ),
-    ),
-  );
-  Widget _videos() {
-    final rows = library
-        .where(
-          (r) =>
-              fold(r['name']).contains(fold(filterVideo)) &&
-              (recordedDay == null ||
-                  DateUtils.isSameDay(
-                    recordedDay,
-                    DateTime.tryParse(r['added']),
-                  )),
-        )
-        .toList();
-    return _page(
-      title: 'Bản ghi',
-      subtitle: 'Video cục bộ · Chọn lại tệp sau khi tải lại trang. Video không được tải lên máy chủ.',
-      children: [
-        Wrap(
-          spacing: 12,
-          runSpacing: 8,
-          children: [
-            SizedBox(
-              width: 280,
-              child: TextField(
-                decoration: const InputDecoration(
-                  prefixIcon: Icon(Icons.search),
-                  hintText: 'Tìm video',
-                ),
-                controller: videoSearch,
-                onChanged: (v) => setState(() => filterVideo = v),
-              ),
-            ),
-            OutlinedButton.icon(
-              icon: const Icon(Icons.calendar_today_outlined),
-              label: Text(
-                recordedDay == null
-                    ? 'Ngày thêm'
-                    : '${recordedDay!.day}/${recordedDay!.month} ×',
-              ),
-              onPressed: () async {
-                final day = recordedDay != null
-                    ? null
-                    : await showDatePicker(
-                        context: context,
-                        firstDate: DateTime(2000),
-                        lastDate: DateTime.now(),
-                        initialDate: DateTime.now(),
-                      );
-                if (mounted) setState(() => recordedDay = day);
-              },
-            ),
-            FilledButton.icon(
-              onPressed: chooseVideo,
-              icon: const Icon(Icons.video_file_outlined),
-              label: const Text('Mở tệp video'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 24),
-        if (rows.isEmpty)
-          _empty(
-            Icons.video_library_outlined,
-            'Chưa có video phù hợp',
-            'Mở tệp đã ghi trên thiết bị để xem lại.',
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Hủy'),
           ),
-        Wrap(
-          spacing: 16,
-          runSpacing: 16,
-          children: [
-            for (final r in rows)
-              SizedBox(
-                width: 310,
-                child: Card(
-                  clipBehavior: Clip.antiAlias,
-                  child: Column(
-                    children: [
-                      AspectRatio(
-                        aspectRatio: 16 / 9,
-                        child: sessionFiles[r['key']] == null
-                            ? ColoredBox(
-                                color: _ink,
-                                child: Center(
-                                  child: TextButton.icon(
-                                    icon: const Icon(
-                                      Icons.folder_open,
-                                      color: _lime,
-                                    ),
-                                    label: const Text(
-                                      'Chọn lại tệp',
-                                      style: TextStyle(color: _lime),
-                                    ),
-                                    onPressed: chooseVideo,
-                                  ),
-                                ),
-                              )
-                            : localVideo(sessionFiles[r['key']]!),
-                      ),
-                      ListTile(
-                        title: Text(r['name'], overflow: TextOverflow.ellipsis),
-                        subtitle: Text(
-                          "${r['added'].split('T').first} · ${(r['size'] / 1048576).toStringAsFixed(1)} MiB",
-                        ),
-                        trailing: IconButton(
-                          tooltip: 'Xóa khỏi thư viện',
-                          icon: const Icon(Icons.delete_outline),
-                          onPressed: () async {
-                            if (await _glass<bool>(
-                                      context: context,
-                                      builder: (ctx) => AlertDialog(
-                                        title: const Text('Xóa khỏi thư viện?'),
-                                        content: const Text(
-                                          'Tệp gốc vẫn ở trên thiết bị.',
-                                        ),
-                                        actions: [
-                                          TextButton(
-                                            onPressed: () => Navigator.pop(ctx),
-                                            child: const Text('Hủy'),
-                                          ),
-                                          FilledButton(
-                                            onPressed: () =>
-                                                Navigator.pop(ctx, true),
-                                            child: const Text('Xóa'),
-                                          ),
-                                        ],
-                                      ),
-                                    ) ==
-                                    true &&
-                                mounted) {
-                              writePreference(
-                                libraryKey,
-                                jsonEncode(
-                                  library
-                                    ..removeWhere((v) => v['key'] == r['key']),
-                                ),
-                              );
-                              setState(() => sessionFiles.remove(r['key']));
-                            }
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ],
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Xóa lịch sử'),
+          ),
+        ],
+      ),
     );
+    if (clear == true) app.clearMeetingHistory();
   }
 }
 
@@ -2170,64 +1950,86 @@ class _PrejoinState extends State<_Prejoin> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(28, 24, 28, 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'TRƯỚC KHI VÀO PHÒNG',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: _muted(context),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                const Text(
-                  'Bạn đã sẵn sàng?',
-                  style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '${widget.preview['name'] ?? 'Phòng họp'}  ·  ${widget.code}',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: _muted(context)),
-                ),
-              ],
-            ),
-          ),
           Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(28, 8, 28, 20),
-              child: LayoutBuilder(
-                builder: (context, c) {
-                  final settings = _DeviceSettings(
-                    app: widget.app,
-                    prejoin: true,
-                  );
-                  return c.maxWidth >= 850
-                      ? Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+            child: LayoutBuilder(
+              builder: (context, viewport) {
+                final desktop = viewport.maxWidth >= 900;
+                final inset = desktop ? 32.0 : 16.0;
+                final settings = _DeviceSettings(
+                  app: widget.app,
+                  prejoin: true,
+                );
+                final camera = _preview();
+                return SingleChildScrollView(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: inset,
+                    vertical: 20,
+                  ),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: math.max(0, viewport.maxHeight - 40),
+                    ),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: desktop
+                              ? (viewport.maxHeight * 1.65).clamp(920.0, 1280.0)
+                              : 620,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Expanded(child: _preview()),
-                            const SizedBox(width: 34),
-                            SizedBox(
-                              width: math.min(460, c.maxWidth * .38),
-                              child: settings,
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      const Text(
+                                        'Bạn đã sẵn sàng?',
+                                        style: TextStyle(
+                                          fontSize: 26,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        '${widget.preview['name'] ?? 'Phòng họp'}  ·  ${widget.code}',
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: _muted(context),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                if (desktop) const _Brand(),
+                              ],
                             ),
+                            const SizedBox(height: 22),
+                            if (desktop)
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(flex: 3, child: camera),
+                                  const SizedBox(width: 24),
+                                  Expanded(flex: 2, child: settings),
+                                ],
+                              )
+                            else ...[
+                              camera,
+                              const SizedBox(height: 16),
+                              settings,
+                            ],
                           ],
-                        )
-                      : Column(
-                          children: [
-                            _preview(),
-                            const SizedBox(height: 14),
-                            settings,
-                          ],
-                        );
-                },
-              ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
             ),
           ),
           Container(
@@ -2750,4 +2552,39 @@ class _RecentRoomsDialogState extends State<_RecentRoomsDialog> {
       );
     },
   );
+}
+
+class _SettingsCard extends StatelessWidget {
+  const _SettingsCard({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final solid = MediaQuery.highContrastOf(context);
+    final radius = BorderRadius.circular(22);
+    return ClipRRect(
+      borderRadius: radius,
+      child: BackdropFilter(
+        enabled: !solid,
+        filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+        child: Card(
+          color: theme.colorScheme.surface.withValues(
+            alpha: solid ? 1 : (dark ? .80 : .74),
+          ),
+          shape: RoundedRectangleBorder(
+            borderRadius: radius,
+            side: BorderSide(
+              color: solid
+                  ? theme.colorScheme.outline
+                  : Colors.white.withValues(alpha: dark ? .22 : .78),
+            ),
+          ),
+          child: Padding(padding: const EdgeInsets.all(22), child: child),
+        ),
+      ),
+    );
+  }
 }

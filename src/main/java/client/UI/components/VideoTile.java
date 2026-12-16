@@ -74,6 +74,7 @@ public final class VideoTile extends StackPane {
         StackPane.setAlignment(footer, Pos.BOTTOM_CENTER);
         getChildren().addAll(realVideo, placeholder, footer);
         pulse = new Timeline();
+        animateEntrance();
     }
 
     public void portrait(ProfilePictures pictures, long userId) {
@@ -146,6 +147,17 @@ public final class VideoTile extends StackPane {
                                 Duration.millis(900), new KeyValue(border.opacityProperty(), 1)));
         pulse.setAutoReverse(true);
         pulse.setCycleCount(Animation.INDEFINITE);
+        animateEntrance();
+    }
+
+    private void animateEntrance() {
+        setOpacity(0);
+        var fade = new FadeTransition(Duration.millis(180), this);
+        fade.setFromValue(0);
+        fade.setToValue(1);
+        fade.setInterpolator(Interpolator.EASE_OUT);
+        fade.setOnFinished(e -> setOpacity(1));
+        fade.play();
     }
 
     private void clipCorners() {

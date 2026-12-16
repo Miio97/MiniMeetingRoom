@@ -9,16 +9,35 @@ import java.util.concurrent.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RoomInteractionUpdatesTest {
-    @Test void deletedScreenAnnotationsAreRejectedWithoutChangingWhiteboard() throws Exception {
+    @Test void screenAnnotationsSyncAndClearIndependentlyOfWhiteboard() throws Exception {
         try (var store = new RoomInteractionStore()) {
             store.stroke("room","owner",textStroke());
-            var unsupported = textStroke();
-            unsupported.addProperty("layer","screen");
-            assertThrows(SignalException.class, () -> store.stroke("room","owner",unsupported));
-            var snapshot = new JsonObject();
-            store.page("room",0,snapshot);
-            assertEquals(1,snapshot.getAsJsonArray("strokes").size());
-            assertFalse(snapshot.has("screenStrokes"));
+            var ink = textStroke();
+            ink.addProperty("layer","screen");
+            var change = store.stroke("room", "owner", ink);
+            store.stampScreenChange("room", change);
+            var desktop = new RoomInteraction();
+            desktop.onEvent("SCREEN_ANNOTATION_STROKE", change);
+            assertEquals(1, desktop.strokes("screen").size());
+            assertTrue(desktop.strokes().isEmpty());
+            var screen = new JsonObject();
+            store.screenPage("room", 0, screen);
+            assertEquals(1, screen.getAsJsonArray("strokes").size());
+            assertTrue(desktop.replaceScreen(screen.getAsJsonArray("strokes"), screen.get("screenRevision").getAsLong()));
+            var board = new JsonObject();
+            store.page("room",0,board);
+            assertEquals(0, board.get("boardRevision").getAsLong());
+            assertEquals(1, board.getAsJsonArray("strokes").size());
+            store.clear("room", "screen");
+            var reset = new JsonObject();
+            reset.addProperty("layer", "screen");
+            store.stampScreenChange("room", reset);
+            desktop.onEvent("SCREEN_ANNOTATION_CLEARED", reset);
+            assertTrue(desktop.strokes("screen").isEmpty());
+            assertFalse(desktop.replaceScreen(screen.getAsJsonArray("strokes"), screen.get("screenRevision").getAsLong()));
+            var boardAfter = new JsonObject();
+            store.page("room",0,boardAfter);
+            assertEquals(board, boardAfter);
         }
     }
     @Test void eraserRemovesAuthorizedStrokeAndIsIdempotent() throws Exception {

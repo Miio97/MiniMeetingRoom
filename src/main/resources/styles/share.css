@@ -3,7 +3,7 @@
     -fx-font-family: "Segoe UI"; -fx-font-size: 13px; -fx-background-color: transparent;
 }
 .share-shell { -fx-padding: 10; -fx-spacing: 8; -fx-alignment: top-center; -fx-background-color: transparent; }
-.share-bar {
+.share-bar, .share-draw-bar {
     -fx-padding: 8 12; -fx-background-color: -glass; -fx-background-radius: 22;
     -fx-border-radius: 22; -fx-border-color: -border;
     -fx-effect: dropshadow(gaussian, rgba(0,0,0,.35), 16, 0, 0, 4);
@@ -52,3 +52,9 @@
 .share-source-dialog .combo-box .list-cell { -fx-text-fill: -text-main; -fx-background-color: -bg-elevated; }
 .share-preview { -fx-background-color: -bg-main; -fx-background-radius: 14; -fx-border-color: -border; -fx-border-radius: 14; -fx-padding: 10; }
 .share-preview-tag { -fx-background-color: -bg-selected; -fx-text-fill: -text-selected !important; -fx-font-size: 11px; -fx-padding: 5 8; -fx-background-radius: 8; }
+
+.share-draw-bar { -fx-background-radius: 16; -fx-border-radius: 16; }
+.share-swatch, .share-width { -fx-background-color: transparent; -fx-border-color: transparent; -fx-padding: 3; -fx-min-width: 28; -fx-min-height: 28; }
+.share-swatch:selected, .share-width:selected { -fx-background-color: -bg-selected; -fx-border-color: -primary; -fx-border-radius: 8; }
+.share-clear, .share-clear .share-icon { -fx-text-fill: -danger; -fx-stroke: -danger; }
+.screen-annot-bar { -fx-padding: 8; }

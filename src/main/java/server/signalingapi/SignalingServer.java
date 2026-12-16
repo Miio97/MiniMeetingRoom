@@ -670,6 +670,7 @@ public final class SignalingServer implements AutoCloseable {
                                                 if (java.util.Set.of(
                                                                         "CREATE_ROOM",
                                                                         "SCHEDULE_OPEN",
+                                                                        "RESET_SCHEDULE_PIN",
                                                                         "LOOKUP_ROOM",
                                                                         "JOIN_ROOM")
                                                                 .contains(request.type())

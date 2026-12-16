@@ -174,7 +174,6 @@ class _DeviceSettingsState extends State<_DeviceSettings> {
 
     if (widget.workspace) {
       final p = preview;
-      final wideCam = MediaQuery.sizeOf(context).width >= 640;
       final previewBox = AspectRatio(
         aspectRatio: 16 / 10,
         child: Container(
@@ -224,87 +223,77 @@ class _DeviceSettingsState extends State<_DeviceSettings> {
           ),
         ],
       );
-      return Card(
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(22),
-          side: BorderSide(color: scheme.outlineVariant),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(22),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'Thiết bị',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+      return _SettingsCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Thiết lập thiết bị',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Chọn camera, micro và loa mặc định.',
+              style: TextStyle(color: _muted(context), fontSize: 13),
+            ),
+            const SizedBox(height: 16),
+            if (loading) const LinearProgressIndicator(),
+            if (error != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text(
+                  error!,
+                  style: TextStyle(color: scheme.error),
+                ),
               ),
-              const SizedBox(height: 4),
-              Text(
-                'Chọn camera, micro và loa mặc định.',
-                style: TextStyle(color: _muted(context), fontSize: 13),
-              ),
-              const SizedBox(height: 16),
-              if (loading) const LinearProgressIndicator(),
-              if (error != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: Text(
-                    error!,
-                    style: TextStyle(color: scheme.error),
+            LayoutBuilder(builder: (context, area) => area.maxWidth >= 440
+                ? Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(width: 230, child: previewBox),
+                  const SizedBox(width: 18),
+                  Expanded(child: camControls),
+                ],
+              )
+                : Column(children: [previewBox, const SizedBox(height: 14), camControls])),
+
+            const SizedBox(height: 18),
+            _fieldLabel(
+              micItem.$3,
+              Row(
+                children: [
+                  Expanded(child: deviceField(micItem, withLabel: false)),
+                  const SizedBox(width: 10),
+                  actionPill(
+                    p?.microphone == true ? 'Dừng mic' : 'Test mic',
+                    testing || widget.app.busy
+                        ? null
+                        : () => _togglePreview(false),
+                    active: p?.microphone == true,
                   ),
-                ),
-              if (wideCam)
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SizedBox(width: 230, child: previewBox),
-                    const SizedBox(width: 18),
-                    Expanded(child: camControls),
-                  ],
-                )
-              else ...[
-                previewBox,
-                const SizedBox(height: 14),
-                camControls,
-              ],
-              const SizedBox(height: 18),
-              _fieldLabel(
-                micItem.$3,
-                Row(
-                  children: [
-                    Expanded(child: deviceField(micItem, withLabel: false)),
-                    const SizedBox(width: 10),
-                    actionPill(
-                      p?.microphone == true ? 'Dừng mic' : 'Test mic',
-                      testing || widget.app.busy
-                          ? null
-                          : () => _togglePreview(false),
-                      active: p?.microphone == true,
-                    ),
-                  ],
-                ),
+                ],
               ),
-              const SizedBox(height: 16),
-              _fieldLabel(
-                outItem.$3,
-                Row(
-                  children: [
-                    Expanded(child: deviceField(outItem, withLabel: false)),
-                    const SizedBox(width: 10),
-                    actionPill(
-                      'Test loa',
-                      widget.app.busy
-                          ? null
-                          : () => widget.app.perform(
-                              widget.app.media.enablePlayback,
-                            ),
-                    ),
-                  ],
-                ),
+            ),
+            const SizedBox(height: 16),
+            _fieldLabel(
+              outItem.$3,
+              Row(
+                children: [
+                  Expanded(child: deviceField(outItem, withLabel: false)),
+                  const SizedBox(width: 10),
+                  actionPill(
+                    'Test loa',
+                    widget.app.busy
+                        ? null
+                        : () => widget.app.perform(
+                            widget.app.media.enablePlayback,
+                          ),
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       );
     }
@@ -318,9 +307,9 @@ class _DeviceSettingsState extends State<_DeviceSettings> {
           children: [
             if (widget.prejoin) ...[
               Text(
-                'Thiết bị',
+                'Thiết lập thiết bị',
                 style: TextStyle(
-                  fontSize: widget.prejoin ? 13 : 20,
+                  fontSize: 18,
                   fontWeight: FontWeight.bold,
                 ),
               ),
@@ -350,6 +339,7 @@ class _DeviceSettingsState extends State<_DeviceSettings> {
               const SizedBox(height: 14),
               deviceField(outItem),
             ],
+            if (!widget.prejoin) ...[
             const SizedBox(height: 16),
             Wrap(
               spacing: 8,
@@ -369,6 +359,7 @@ class _DeviceSettingsState extends State<_DeviceSettings> {
                   ),
               ],
             ),
+            ],
           ],
         ),
       ),
@@ -384,8 +375,23 @@ class _DocumentEditor extends StatefulWidget {
   State<_DocumentEditor> createState() => _DocumentEditorState();
 }
 
+class _DocPage {
+  String title;
+  String text;
+  final bool shared;
+  _DocPage({required this.title, required this.text, required this.shared});
+}
+
 class _DocumentEditorState extends State<_DocumentEditor> {
   JsonMap get initial => widget.app.documentDraft ?? widget.app.document;
+  late final List<_DocPage> _pages = [
+    _DocPage(
+      title: initial['title'] as String? ?? '',
+      text: initial['text'] as String? ?? '',
+      shared: true,
+    ),
+  ];
+  int _activePage = 0;
   late final title = TextEditingController(
     text: initial['title'] as String? ?? '',
   );
@@ -396,7 +402,13 @@ class _DocumentEditorState extends State<_DocumentEditor> {
   AppController get app => widget.app;
   final history = UndoHistoryController();
   final focus = FocusNode();
-  bool preview = false, uploading = false;
+  bool uploading = false;
+  bool _templatesDismissed = false;
+  bool _readOnly = false;
+  bool _fullscreen = false;
+  bool _showSlashMenu = false;
+  bool _hasSelection = false;
+  Timer? _autoSaveTimer;
   String? uploadError;
   late final VoidCallback stopPaste, stopDrop;
   final images = <String, Future<Uint8List>>{};
@@ -407,15 +419,20 @@ class _DocumentEditorState extends State<_DocumentEditor> {
   void initState() {
     super.initState();
     void receive(PickedFile file) {
-      if (mounted && ModalRoute.of(context)?.isCurrent == true) _insert(file);
+      if (mounted && ModalRoute.of(context)?.isCurrent == true && !_readOnly) {
+        _insert(file);
+      }
     }
 
+    text.addListener(_onSelectionChanged);
     stopPaste = listenBoardPaste(receive);
     stopDrop = listenNoteDrop(receive);
   }
 
   @override
   void dispose() {
+    _autoSaveTimer?.cancel();
+    text.removeListener(_onSelectionChanged);
     stopPaste();
     stopDrop();
     history.dispose();
@@ -425,12 +442,44 @@ class _DocumentEditorState extends State<_DocumentEditor> {
     super.dispose();
   }
 
+  void _onSelectionChanged() {
+    final sel = text.selection;
+    final hasSel = sel.isValid && !sel.isCollapsed && !_readOnly;
+    if (hasSel != _hasSelection && mounted) {
+      setState(() => _hasSelection = hasSel);
+    }
+  }
+
   void _changed() {
-    app.editNotes(title.text, text.text, revision);
+    _pages[_activePage].title = title.text;
+    _pages[_activePage].text = text.text;
+    final pos = text.selection.isValid ? text.selection.baseOffset : -1;
+    final slashTrigger =
+        !_readOnly &&
+        pos > 0 &&
+        pos <= text.text.length &&
+        text.text[pos - 1] == '/' &&
+        (pos == 1 || text.text[pos - 2] == '\n' || text.text[pos - 2] == ' ');
+    _showSlashMenu = slashTrigger;
+    if (_pages[_activePage].shared) {
+      app.editNotes(title.text, text.text, revision);
+      _autoSaveTimer?.cancel();
+      if (!app.noteConflict) {
+        _autoSaveTimer = Timer(const Duration(milliseconds: 900), () {
+          if (mounted &&
+              app.documentDraft != null &&
+              !app.savingNotes &&
+              !app.noteConflict) {
+            app.saveNotes();
+          }
+        });
+      }
+    }
     setState(() {});
   }
 
   void _reload() {
+    _autoSaveTimer?.cancel();
     app.discardNotes();
     _sync();
     setState(() {});
@@ -439,11 +488,13 @@ class _DocumentEditorState extends State<_DocumentEditor> {
   void _sync() {
     revision = initial['revision'] as int? ?? 0;
     if (app.documentDraft != null) return;
-    if (title.text != initial['title']) {
-      title.text = initial['title'] as String? ?? '';
-    }
-    if (text.text != initial['text']) {
-      text.text = initial['text'] as String? ?? '';
+    final nextTitle = initial['title'] as String? ?? '';
+    final nextText = initial['text'] as String? ?? '';
+    _pages[0].title = nextTitle;
+    _pages[0].text = nextText;
+    if (_activePage == 0) {
+      if (title.text != nextTitle) title.text = nextTitle;
+      if (text.text != nextText) text.text = nextText;
     }
   }
 
@@ -453,7 +504,42 @@ class _DocumentEditorState extends State<_DocumentEditor> {
     _sync();
   }
 
+  void _addPage() {
+    setState(() {
+      _pages.add(_DocPage(title: '', text: '', shared: false));
+      _templatesDismissed = false;
+      _switchPage(_pages.length - 1);
+    });
+  }
+
+  void _closePage(int idx) {
+    if (idx <= 0 || idx >= _pages.length) return;
+    setState(() {
+      _pages.removeAt(idx);
+      if (_activePage >= _pages.length) _activePage = _pages.length - 1;
+      _switchPage(_activePage);
+    });
+  }
+
+  void _switchPage(int idx) {
+    _activePage = idx;
+    title.text = _pages[idx].title;
+    text.text = _pages[idx].text;
+    _showSlashMenu = false;
+    _hasSelection = false;
+  }
+
+  void _applyTemplate(String sampleTitle, String sampleBody) {
+    if (_readOnly) return;
+    _templatesDismissed = true;
+    if (sampleTitle.isNotEmpty) title.text = sampleTitle;
+    if (sampleBody.isNotEmpty) text.text = sampleBody;
+    _changed();
+    focus.requestFocus();
+  }
+
   void _replace(int start, int end, String value, {int? caret}) {
+    if (_readOnly) return;
     final next = text.text.replaceRange(start, end, value);
     if (next.length > 16000) {
       setState(() => uploadError = 'Ghi chú vượt 16.000 ký tự.');
@@ -467,6 +553,7 @@ class _DocumentEditorState extends State<_DocumentEditor> {
   }
 
   void _wrap(String prefix, [String suffix = '']) {
+    if (_readOnly) return;
     final selection = text.selection;
     var start = selection.isValid ? selection.start : text.text.length;
     final end = selection.isValid ? selection.end : start;
@@ -480,6 +567,29 @@ class _DocumentEditorState extends State<_DocumentEditor> {
       caret: end + prefix.length,
     );
     focus.requestFocus();
+  }
+
+  void _insertBlock(String snippet) {
+    if (_readOnly) return;
+    final offset = text.selection.isValid ? text.selection.end : text.text.length;
+    _replace(offset, offset, snippet);
+    focus.requestFocus();
+  }
+
+  void _applySlash(String snippet) {
+    final pos = text.selection.isValid ? text.selection.baseOffset : text.text.length;
+    if (pos > 0 && text.text[pos - 1] == '/') {
+      _replace(pos - 1, pos, snippet);
+    } else {
+      _insertBlock(snippet);
+    }
+    setState(() => _showSlashMenu = false);
+  }
+
+  Future<void> _pickImage() async {
+    if (uploading || _readOnly) return;
+    final file = await pickFile(524288, accept: 'image/png,image/jpeg');
+    if (file != null && mounted) await _insert(file);
   }
 
   Future<void> _insert(PickedFile image) async {
@@ -524,7 +634,6 @@ class _DocumentEditorState extends State<_DocumentEditor> {
           ? text.selection.end
           : text.text.length;
       _replace(offset, offset, '\n![75](mm:$id)\n');
-      setState(() => preview = true);
     } catch (e) {
       if (mounted) {
         setState(
@@ -538,266 +647,587 @@ class _DocumentEditorState extends State<_DocumentEditor> {
     }
   }
 
-  Widget _formatted(String line) {
-    final heading = line.startsWith('# ');
-    if (heading) {
-      line = line.substring(2);
-    } else if (line.startsWith('- ')) {
-      line = '• ${line.substring(2)}';
-    }
-    final spans = <InlineSpan>[];
-    var start = 0;
-    for (final m in emphasis.allMatches(line)) {
-      spans.add(TextSpan(text: line.substring(start, m.start)));
-      spans.add(
-        TextSpan(
-          text: m[1] ?? m[2],
-          style: m[1] == null
-              ? const TextStyle(fontStyle: FontStyle.italic)
-              : const TextStyle(fontWeight: FontWeight.bold),
+  Widget _templateChip(
+    BuildContext context,
+    String label,
+    Color dotColor,
+    String sampleTitle,
+    String sampleBody,
+  ) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return InkWell(
+      borderRadius: BorderRadius.circular(999),
+      onTap: () => _applyTemplate(sampleTitle, sampleBody),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: dark ? const Color(0xff21252f) : const Color(0xfff4f7f5),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.7),
+          ),
         ),
-      );
-      start = m.end;
-    }
-    spans.add(TextSpan(text: line.substring(start)));
-    return Text.rich(
-      TextSpan(children: spans),
-      style: heading
-          ? const TextStyle(fontSize: 21, fontWeight: FontWeight.bold)
-          : null,
-    );
-  }
-
-  Widget _line(String line, int start) {
-    final match = picture.firstMatch(line);
-    if (match != null) {
-      final id = match[2]!;
-      final file = app.roomFiles
-          .where(
-            (f) =>
-                f['id'].toString() == id &&
-                (f['sizeBytes'] as num) <= 524288 &&
-                f['mimeType'].toString().startsWith('image/'),
-          )
-          .firstOrNull;
-      final size = int.parse(match[1]!);
-      if (file == null && !images.containsKey(id)) {
-        return const Text('Ảnh chưa khả dụng');
-      }
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          FractionallySizedBox(
-            widthFactor: size / 100,
-            child: FutureBuilder<Uint8List>(
-              future: images.putIfAbsent(id, () => app.files.download(file!)),
-              builder: (_, snapshot) => snapshot.hasData
-                  ? Image.memory(
-                      snapshot.data!,
-                      cacheWidth: 1024,
-                      errorBuilder: (_, _, _) => const Text('Ảnh không hợp lệ'),
-                    )
-                  : Text(
-                      snapshot.hasError
-                          ? 'Không tải được ảnh'
-                          : 'Đang tải ảnh…',
-                    ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
             ),
-          ),
-          Row(
-            children: [
-              DropdownButton<int>(
-                value: size,
-                items: [
-                  for (final n in [25, 50, 75, 100])
-                    DropdownMenuItem(value: n, child: Text('$n%')),
-                ],
-                onChanged: (v) {
-                  if (v != null) {
-                    _replace(start, start + line.length, '![$v](mm:$id)');
-                  }
-                },
-              ),
-              IconButton(
-                tooltip: 'Gỡ ảnh',
-                onPressed: () => _replace(start, start + line.length, ''),
-                icon: const Icon(Icons.delete_outline),
-              ),
-            ],
-          ),
-        ],
-      );
-    }
-    if (line.startsWith('- [ ] ') || line.startsWith('- [x] ')) {
-      return Row(
-        children: [
-          Checkbox(
-            value: line[3] == 'x',
-            onChanged: (v) =>
-                _replace(start + 3, start + 4, v == true ? 'x' : ' '),
-          ),
-          Expanded(child: _formatted(line.substring(6))),
-        ],
-      );
-    }
-    return _formatted(line);
-  }
-
-  Widget _preview() {
-    final lines = text.text.split('\n');
-    var offset = 0;
-    final starts = [
-      for (final line in lines) (offset += line.length + 1) - line.length - 1,
-    ];
-    return ListView.builder(
-      itemCount: lines.length,
-      itemBuilder: (_, i) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: _line(lines[i], starts[i]),
+            const SizedBox(width: 6),
+            Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500)),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _tool(String name, IconData icon, VoidCallback? action) => IconButton(
-    visualDensity: VisualDensity.compact,
-    tooltip: name,
-    onPressed: action,
-    icon: Icon(icon, size: 19),
-  );
-
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.all(12),
-    child: Column(
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: title,
-                maxLength: 120,
-                decoration: const InputDecoration(
-                  labelText: 'Tiêu đề',
-                  counterText: '',
-                ),
-                onChanged: (_) => _changed(),
-              ),
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final surface = dark ? const Color(0xff14181f) : Colors.white;
+    final glassBg = dark
+        ? const Color(0xff1e2430).withValues(alpha: 0.86)
+        : const Color(0xfff6f9f7).withValues(alpha: 0.88);
+    final border = scheme.outlineVariant.withValues(alpha: 0.65);
+    final showTemplates = !_templatesDismissed && text.text.trim().isEmpty;
+
+    final syncText = uploading
+        ? 'Đang tải ảnh…'
+        : app.savingNotes
+        ? 'Đang lưu…'
+        : app.noteConflict
+        ? 'Có xung đột'
+        : app.documentDraft != null
+        ? 'Đang soạn…'
+        : '✓ Đã lưu';
+    final isSaved = syncText == '✓ Đã lưu';
+
+    return Container(
+      decoration: BoxDecoration(
+        color: surface,
+        borderRadius: BorderRadius.circular(_fullscreen ? 0 : 12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 1. Top Tab Bar
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: dark ? const Color(0xff1a1f29) : const Color(0xfff8faf9),
+              border: Border(bottom: BorderSide(color: border)),
             ),
-            if (widget.onClose != null)
-              _tool('Đóng tài liệu', Icons.close, widget.onClose),
-          ],
-        ),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              _tool(
-                preview ? 'Soạn thảo' : 'Xem trước',
-                preview ? Icons.edit_outlined : Icons.visibility_outlined,
-                () => setState(() => preview = !preview),
-              ),
-              if (!preview) ...[
-                _tool('Tiêu đề đoạn', Icons.title, () => _wrap('# ')),
-                _tool('In đậm', Icons.format_bold, () => _wrap('**', '**')),
-                _tool('In nghiêng', Icons.format_italic, () => _wrap('*', '*')),
-                _tool(
-                  'Danh sách',
-                  Icons.format_list_bulleted,
-                  () => _wrap('- '),
+            child: Row(
+              children: [
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (var i = 0; i < _pages.length; i++)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 4),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: () => setState(() => _switchPage(i)),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: i == _activePage
+                                      ? surface
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: i == _activePage
+                                      ? Border.all(color: border)
+                                      : null,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.description_outlined,
+                                      size: 14,
+                                      color: scheme.primary,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    ConstrainedBox(
+                                      constraints: const BoxConstraints(maxWidth: 140),
+                                      child: Text(
+                                        _pages[i].title.trim().isEmpty
+                                            ? (_pages[i].shared
+                                                ? 'Biên bản cuộc họp'
+                                                : 'Trang mới ${i + 1}')
+                                            : _pages[i].title.trim(),
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                    if (!_pages[i].shared) ...[
+                                      const SizedBox(width: 4),
+                                      InkWell(
+                                        onTap: () => _closePage(i),
+                                        child: Icon(
+                                          Icons.close,
+                                          size: 14,
+                                          color: _muted(context),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: 'Trang mới',
+                          onPressed: _addPage,
+                          icon: const Icon(Icons.add, size: 17),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-                _tool(
-                  'Việc cần làm',
-                  Icons.check_box_outlined,
-                  () => _wrap('- [ ] '),
+                Text(
+                  syncText,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: isSaved ? FontWeight.w600 : FontWeight.w500,
+                    color: isSaved ? scheme.primary : _muted(context),
+                  ),
                 ),
-                _tool(
-                  'Thêm ảnh',
-                  Icons.add_photo_alternate_outlined,
-                  uploading
-                      ? null
-                      : () async {
-                          final file = await pickFile(
-                            524288,
-                            accept: 'image/png,image/jpeg',
-                          );
-                          if (file != null && mounted) await _insert(file);
-                        },
+                const SizedBox(width: 4),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: _fullscreen ? 'Thu gọn' : 'Toàn màn hình',
+                  onPressed: () => setState(() => _fullscreen = !_fullscreen),
+                  icon: Icon(
+                    _fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+                    size: 18,
+                  ),
                 ),
-                _tool('Hoàn tác', Icons.undo, history.undo),
-                _tool('Làm lại', Icons.redo, history.redo),
+                if (widget.onClose != null)
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: 'Đóng tài liệu',
+                    onPressed: widget.onClose,
+                    icon: const Icon(Icons.close, size: 18),
+                  ),
               ],
-            ],
+            ),
           ),
-        ),
-        if (app.noteConflict)
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              const Text(
-                'Có bản mới. Hãy sao chép bản nháp trước khi tải lại.',
-              ),
-              TextButton(
-                onPressed: app.savingNotes ? null : _reload,
-                child: const Text('Bỏ bản nháp và tải bản mới'),
-              ),
-            ],
-          ),
-        if (uploadError != null || app.noteError != null)
-          Text(uploadError ?? app.noteError!),
-        Expanded(
-          child: IndexedStack(
-            index: preview ? 1 : 0,
-            sizing: StackFit.expand,
-            children: [
-              TextField(
-                controller: text,
-                focusNode: focus,
-                undoController: history,
-                expands: true,
-                maxLines: null,
-                minLines: null,
-                maxLength: 16000,
-                textAlignVertical: TextAlignVertical.top,
-                decoration: const InputDecoration(
-                  hintText: 'Ghi chú, thêm việc cần làm hoặc dán ảnh…',
-                  counterText: '',
+
+          // 2. Compact Glassmorphic Toolbar Row
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+            child: Row(
+              children: [
+                Flexible(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: BackdropFilter(
+                        filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: glassBg,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: border),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              PopupMenuButton<String>(
+                                tooltip: 'Định dạng chữ',
+                                onSelected: (v) {
+                                  if (v == 'h1') _wrap('# ');
+                                  if (v == 'h2') _wrap('## ');
+                                  if (v == 'b') _wrap('**', '**');
+                                  if (v == 'i') _wrap('*', '*');
+                                },
+                                itemBuilder: (_) => const [
+                                  PopupMenuItem(value: 'h1', child: Text('Tiêu đề lớn (H1)')),
+                                  PopupMenuItem(value: 'h2', child: Text('Tiêu đề phụ (H2)')),
+                                  PopupMenuItem(value: 'b', child: Text('In đậm')),
+                                  PopupMenuItem(value: 'i', child: Text('In nghiêng')),
+                                ],
+                                child: const Padding(
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 6,
+                                  ),
+                                  child: Text(
+                                    'T',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                                ),
+                                onPressed: uploading || _readOnly ? null : _pickImage,
+                                icon: const Icon(Icons.image_outlined, size: 16),
+                                label: const Text('Ảnh', style: TextStyle(fontSize: 12)),
+                              ),
+                              TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                                ),
+                                onPressed: _readOnly
+                                    ? null
+                                    : () => _insertBlock(
+                                        '\n| Cột 1 | Cột 2 | Cột 3 |\n| --- | --- | --- |\n|  |  |  |\n',
+                                      ),
+                                icon: const Icon(Icons.table_chart_outlined, size: 16),
+                                label: const Text('Bảng', style: TextStyle(fontSize: 12)),
+                              ),
+                              PopupMenuButton<String>(
+                                tooltip: 'Chèn khối',
+                                onSelected: (v) {
+                                  if (v == 'check') _wrap('- [ ] ');
+                                  if (v == 'list') _wrap('- ');
+                                  if (v == 'hr') _insertBlock('\n---\n');
+                                  if (v == 'code') _insertBlock('\n```\n\n```\n');
+                                },
+                                itemBuilder: (_) => const [
+                                  PopupMenuItem(value: 'check', child: Text('Checklist')),
+                                  PopupMenuItem(value: 'list', child: Text('Danh sách')),
+                                  PopupMenuItem(value: 'hr', child: Text('Đường phân cách')),
+                                  PopupMenuItem(value: 'code', child: Text('Khối mã')),
+                                ],
+                                child: const Padding(
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 6,
+                                  ),
+                                  child: Icon(Icons.add, size: 17),
+                                ),
+                              ),
+                              PopupMenuButton<String>(
+                                tooltip: 'Tùy chọn khác',
+                                onSelected: (v) {
+                                  if (v == 'undo') history.undo();
+                                  if (v == 'redo') history.redo();
+                                  if (v == 'reload') _reload();
+                                },
+                                itemBuilder: (_) => const [
+                                  PopupMenuItem(value: 'undo', child: Text('Hoàn tác')),
+                                  PopupMenuItem(value: 'redo', child: Text('Làm lại')),
+                                  PopupMenuItem(value: 'reload', child: Text('Tải lại từ phòng')),
+                                ],
+                                child: const Padding(
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 6,
+                                  ),
+                                  child: Icon(Icons.more_horiz, size: 17),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
-                onChanged: (_) => _changed(),
-              ),
-              if (preview) _preview() else const SizedBox(),
-            ],
+                const SizedBox(width: 8),
+                PopupMenuButton<bool>(
+                  tooltip: 'Phân quyền',
+                  onSelected: (locked) => setState(() => _readOnly = locked),
+                  itemBuilder: (_) => [
+                    CheckedPopupMenuItem(
+                      value: false,
+                      checked: !_readOnly,
+                      child: const Text('Tất cả thành viên có thể sửa'),
+                    ),
+                    CheckedPopupMenuItem(
+                      value: true,
+                      checked: _readOnly,
+                      child: const Text('Chỉ xem (khóa soạn thảo)'),
+                    ),
+                  ],
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: glassBg,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: border),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          _readOnly ? Icons.lock_outline : Icons.group_outlined,
+                          size: 14,
+                          color: _muted(context),
+                        ),
+                        const SizedBox(width: 4),
+                        const Text(
+                          'Phân quyền',
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                        ),
+                        const Icon(Icons.arrow_drop_down, size: 16),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Text(
-              uploading
-                  ? 'Đang tải ảnh…'
-                  : app.savingNotes
-                  ? 'Đang lưu…'
-                  : app.documentDraft != null
-                  ? 'Bản nháp'
-                  : 'Đã đồng bộ',
-              style: Theme.of(context).textTheme.bodySmall,
+
+          // Conflict banner (only shown on conflict)
+          if (app.noteConflict)
+            Container(
+              margin: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: scheme.errorContainer.withValues(alpha: 0.35),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: scheme.error.withValues(alpha: 0.5)),
+              ),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Có bản mới từ thành viên khác. Hãy sao chép bản nháp trước khi tải lại.',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: app.savingNotes ? null : _reload,
+                    child: const Text('Tải bản mới'),
+                  ),
+                ],
+              ),
             ),
-            FilledButton.icon(
-              onPressed:
-                  app.documentDraft == null ||
-                      app.savingNotes ||
-                      app.noteConflict
-                  ? null
-                  : app.saveNotes,
-              icon: const Icon(Icons.save_outlined),
-              label: const Text('Lưu cho mọi người'),
+
+          if (uploadError != null || app.noteError != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 6, 18, 0),
+              child: Text(
+                uploadError ?? app.noteError!,
+                style: TextStyle(color: scheme.error, fontSize: 12),
+              ),
             ),
-          ],
-        ),
-      ],
-    ),
-  );
+
+          // 3. Clean Distraction-free Editor Canvas
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    controller: title,
+                    readOnly: _readOnly,
+                    maxLength: 120,
+                    style: const TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w700,
+                    ),
+                    decoration: const InputDecoration(
+                      hintText: 'Tiêu đề tài liệu',
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      filled: false,
+                      counterText: '',
+                      contentPadding: EdgeInsets.symmetric(vertical: 4),
+                    ),
+                    onChanged: (_) => _changed(),
+                  ),
+                  if (showTemplates)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6, bottom: 10),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          _templateChip(
+                            context,
+                            'Công việc',
+                            const Color(0xff22c55e),
+                            'Danh sách công việc',
+                            '- [ ] Việc cần làm 1\n- [ ] Việc cần làm 2\n- [ ] Việc cần làm 3\n',
+                          ),
+                          _templateChip(
+                            context,
+                            'Biên bản',
+                            const Color(0xff3b82f6),
+                            'Biên bản cuộc họp',
+                            '# Thành phần tham dự\n- \n\n# Nội dung chính\n- \n\n# Hành động tiếp theo\n- [ ] \n',
+                          ),
+                          _templateChip(
+                            context,
+                            'Kế hoạch',
+                            const Color(0xff8b5cf6),
+                            'Kế hoạch dự án',
+                            '# Mục tiêu\n- \n\n# Mốc thời gian\n| Giai đoạn | Phụ trách | Hạn |\n| --- | --- | --- |\n|  |  |  |\n',
+                          ),
+                          _templateChip(
+                            context,
+                            'Tiến độ',
+                            const Color(0xfff59e0b),
+                            'Báo cáo tiến độ',
+                            '# Đã hoàn thành\n- \n\n# Đang thực hiện\n- \n\n# Vướng mắc\n- \n',
+                          ),
+                          _templateChip(
+                            context,
+                            'Trang trống',
+                            const Color(0xff94a3b8),
+                            '',
+                            '',
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (_hasSelection)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: glassBg,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: border),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                tooltip: 'In đậm',
+                                onPressed: () => _wrap('**', '**'),
+                                icon: const Icon(Icons.format_bold, size: 17),
+                              ),
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                tooltip: 'In nghiêng',
+                                onPressed: () => _wrap('*', '*'),
+                                icon: const Icon(Icons.format_italic, size: 17),
+                              ),
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                tooltip: 'Tiêu đề',
+                                onPressed: () => _wrap('# '),
+                                icon: const Icon(Icons.title, size: 17),
+                              ),
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                tooltip: 'Danh sách',
+                                onPressed: () => _wrap('- '),
+                                icon: const Icon(Icons.format_list_bulleted, size: 17),
+                              ),
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                tooltip: 'Checklist',
+                                onPressed: () => _wrap('- [ ] '),
+                                icon: const Icon(Icons.check_box_outlined, size: 17),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (_showSlashMenu)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: glassBg,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: border),
+                      ),
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          ActionChip(
+                            label: const Text('H1 Tiêu đề', style: TextStyle(fontSize: 12)),
+                            onPressed: () => _applySlash('# '),
+                          ),
+                          ActionChip(
+                            label: const Text('☑ Checklist', style: TextStyle(fontSize: 12)),
+                            onPressed: () => _applySlash('- [ ] '),
+                          ),
+                          ActionChip(
+                            label: const Text('• Danh sách', style: TextStyle(fontSize: 12)),
+                            onPressed: () => _applySlash('- '),
+                          ),
+                          ActionChip(
+                            label: const Text('▦ Bảng', style: TextStyle(fontSize: 12)),
+                            onPressed: () => _applySlash(
+                              '| Cột 1 | Cột 2 |\n| --- | --- |\n|  |  |\n',
+                            ),
+                          ),
+                          ActionChip(
+                            label: const Text('</> Khối mã', style: TextStyle(fontSize: 12)),
+                            onPressed: () => _applySlash('```\n\n```\n'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  Expanded(
+                    child: TextField(
+                      controller: text,
+                      readOnly: _readOnly,
+                      focusNode: focus,
+                      undoController: history,
+                      expands: true,
+                      maxLines: null,
+                      minLines: null,
+                      maxLength: 16000,
+                      textAlignVertical: TextAlignVertical.top,
+                      style: const TextStyle(fontSize: 14, height: 1.55),
+                      decoration: const InputDecoration(
+                        hintText: 'Nhập nội dung hoặc gõ / để chọn công cụ...',
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        filled: false,
+                        counterText: '',
+                        contentPadding: EdgeInsets.zero,
+                      ),
+                      onChanged: (_) => _changed(),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _Whiteboard extends StatefulWidget {

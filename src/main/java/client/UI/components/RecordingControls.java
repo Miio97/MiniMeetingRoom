@@ -39,6 +39,7 @@ public final class RecordingControls extends MenuButton implements AutoCloseable
     private final javafx.beans.property.ReadOnlyStringWrapper status = new javafx.beans.property.ReadOnlyStringWrapper("");
     public javafx.beans.property.ReadOnlyStringProperty statusProperty() { return status.getReadOnlyProperty(); }
     private final Timeline clock = new Timeline(new KeyFrame(Duration.seconds(1), e -> updateIndicator()));
+    private FadeTransition recordPulse;
     private final ComboBox<RecordingProfile> quality = new ComboBox<>();
     private final Label menuState = Ui.label("Chưa ghi hình", "recording-menu-state");
     private final Label menuTime = Ui.label("", "recording-time");
@@ -67,6 +68,12 @@ public final class RecordingControls extends MenuButton implements AutoCloseable
         setId("meeting-recording"); setAccessibleText("Ghi hình và quyền ghi hình");
         getStyleClass().addAll("icon-button", "meeting-recording-button");
         setGraphic(IconButton.icon("record")); setText(""); setTooltip(tip); setPopupSide(Side.TOP);
+        recordPulse = new FadeTransition(Duration.millis(850), getGraphic());
+        recordPulse.setFromValue(1.0);
+        recordPulse.setToValue(0.45);
+        recordPulse.setAutoReverse(true);
+        recordPulse.setCycleCount(Animation.INDEFINITE);
+        recordPulse.setInterpolator(Interpolator.EASE_BOTH);
         getStylesheets().add(getClass().getResource("/styles/recording.css").toExternalForm());
         buildMenu();
         setOnShowing(e -> refresh());
@@ -147,6 +154,14 @@ public final class RecordingControls extends MenuButton implements AutoCloseable
             label = "Ⅱ Tạm dừng ghi · Đang kết nối lại";
         status.set(label + (duration.isEmpty() ? "" : " · " + duration));
         pseudoClassStateChanged(PseudoClass.getPseudoClass("recording"), active);
+        if (recordPulse != null) {
+            if (active) {
+                if (recordPulse.getStatus() != Animation.Status.RUNNING) recordPulse.play();
+            } else if (recordPulse.getStatus() == Animation.Status.RUNNING) {
+                recordPulse.stop();
+                if (getGraphic() != null) getGraphic().setOpacity(1.0);
+            }
+        }
         pseudoClassStateChanged(PseudoClass.getPseudoClass("requested"), !allowed() && contains("requested", session.selfParticipantId()));
         tip.setText(label.isEmpty() ? "Ghi hình cuộc họp" : label);
         setAccessibleText(tip.getText());
@@ -341,6 +356,8 @@ public final class RecordingControls extends MenuButton implements AutoCloseable
     }
     @Override public void close() {
         closed = true; hide(); stop(); clock.stop();
+        if (recordPulse != null) recordPulse.stop();
+        if (getGraphic() != null) getGraphic().setOpacity(1.0);
         session.recordingProperty().removeListener(changes); session.stateProperty().removeListener(connection);
         session.roomProperty().removeListener(roomChanges);
     }

@@ -600,83 +600,65 @@ class _AuthViewState extends State<_AuthView> {
           fit: StackFit.expand,
           children: [
             _BambooForest(dark: app.darkMode),
-            Column(
-              children: [
-                Padding(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: wide ? 32 : 16,
-                    vertical: 8,
-                  ),
-                  child: Row(
-                    children: [
-                      const Expanded(
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: _Brand(),
-                        ),
-                      ),
-                      IconButton.filledTonal(
-                        tooltip: app.darkMode
-                            ? 'Giao diện sáng'
-                            : 'Giao diện tối',
-                        onPressed: app.toggleTheme,
-                        icon: Icon(
-                          app.darkMode
-                              ? Icons.light_mode_outlined
-                              : Icons.dark_mode_outlined,
-                          size: 19,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 1120),
-                      child: wide
-                          ? Row(
-                              children: [
-                                Expanded(child: formPane),
-                                Expanded(
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 44,
-                                    ),
-                                    child: SingleChildScrollView(
-                                      child: Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          const Text(
-                                            'MiniMeeting',
-                                            textAlign: TextAlign.center,
-                                            style: TextStyle(
-                                              fontSize: 32,
-                                              fontWeight: FontWeight.w800,
-                                              letterSpacing: -1,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 14),
-                                          Text(
-                                            'Kết nối dễ dàng. Gặp gỡ mọi nơi.',
-                                            textAlign: TextAlign.center,
-                                            style: TextStyle(
-                                              fontSize: 16,
-                                              color: _muted(context),
-                                            ),
-                                          ),
-                                        ],
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1120),
+                child: wide
+                    ? Row(
+                        children: [
+                          Expanded(child: formPane),
+                          Expanded(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 44,
+                              ),
+                              child: SingleChildScrollView(
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Text(
+                                      'MiniMeeting',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontSize: 32,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: -1,
                                       ),
                                     ),
-                                  ),
+                                    const SizedBox(height: 14),
+                                    Text(
+                                      'Kết nối dễ dàng. Gặp gỡ mọi nơi.',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontSize: 16,
+                                        color: _muted(context),
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                              ],
-                            )
-                          : formPane,
-                    ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      )
+                    : formPane,
+              ),
+            ),
+            Positioned(
+              right: 20,
+              bottom: 20,
+              child: SafeArea(
+                child: IconButton.filledTonal(
+                  tooltip: app.darkMode ? 'Giao diện sáng' : 'Giao diện tối',
+                  onPressed: app.toggleTheme,
+                  icon: Icon(
+                    app.darkMode
+                        ? Icons.light_mode_outlined
+                        : Icons.dark_mode_outlined,
+                    size: 19,
                   ),
                 ),
-              ],
+              ),
             ),
           ],
         ),
@@ -811,13 +793,6 @@ class _AccountPaneState extends State<_AccountPane> {
             runSpacing: 8,
             children: [
               _profileImage(widget.app),
-              OutlinedButton.icon(
-                onPressed: widget.app.busy
-                    ? null
-                    : () => widget.app.perform(widget.app.logout),
-                icon: const Icon(Icons.logout),
-                label: const Text('Đăng xuất'),
-              ),
             ],
           ),
           const SizedBox(height: 12),

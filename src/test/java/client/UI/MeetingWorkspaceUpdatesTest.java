@@ -145,7 +145,7 @@ class MeetingWorkspaceUpdatesTest {
             var pane = ref[0];
             try {
                 assertEquals("Bản đang soạn", ((TextArea) pane.lookup("#meeting-document-text")).getText());
-                assertTrue(((Button) pane.lookup("#meeting-document-save")).isDisabled());
+                assertTrue(pane.lookup(".doc-conflict-banner").isVisible());
             } finally { pane.close(); sessions[0].close(); }
         });
     }

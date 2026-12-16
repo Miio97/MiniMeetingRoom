@@ -112,3 +112,65 @@
 
 .auth-screen #auth-submit .progress-indicator { -fx-progress-color: white; }
 .auth-screen .auth-form:disabled { -fx-opacity: 1; }
+.auth-screen .auth-saved-label {
+    -fx-font-size: 13px;
+    -fx-font-weight: 600;
+    -fx-text-fill: -text-muted;
+    -fx-padding: 0 0 0 2;
+}
+.auth-screen .auth-saved-card {
+    -fx-background-color: -auth-soft;
+    -fx-border-color: -auth-stroke;
+    -fx-border-radius: 13;
+    -fx-background-radius: 13;
+    -fx-padding: 6 10 6 14;
+}
+.auth-screen .auth-saved-card:hover { -fx-border-color: -auth-green; }
+.auth-screen .button.auth-saved-resume {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-effect: none;
+    -fx-padding: 4 0;
+    -fx-alignment: center-left;
+}
+.auth-screen .button.auth-saved-resume:hover,
+.auth-screen .button.auth-saved-resume:armed,
+.auth-screen .button.auth-saved-resume:focused {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+}
+.auth-screen .auth-saved-name {
+    -fx-font-size: 15px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -auth-ink;
+}
+.auth-screen .auth-saved-handle {
+    -fx-font-size: 13px;
+    -fx-text-fill: -text-muted;
+}
+.auth-screen .auth-saved-remove {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-text-fill: -text-muted;
+    -fx-font-size: 13px;
+    -fx-min-width: 28;
+    -fx-min-height: 28;
+    -fx-padding: 0;
+    -fx-background-radius: 9999;
+    -fx-border-radius: 9999;
+}
+.auth-screen .auth-saved-remove:hover {
+    -fx-background-color: derive(-auth-soft, -10%);
+    -fx-text-fill: -auth-ink;
+}
+.auth-screen .auth-divider { -fx-padding: 6 0 2 0; }
+.auth-screen .auth-divider-line {
+    -fx-min-height: 1;
+    -fx-max-height: 1;
+    -fx-background-color: -auth-stroke;
+    -fx-opacity: 0.45;
+}
+.auth-screen .auth-divider-text {
+    -fx-font-size: 12.5px;
+    -fx-text-fill: -text-muted;
+}
