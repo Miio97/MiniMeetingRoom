@@ -4,7 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/gestures.dart';
-import 'package:material_ui/material_ui.dart' show FilledButton, Icons;
+import 'package:material_ui/material_ui.dart'
+    show FilledButton, Icons, ListTile;
 import 'package:minimeeting_web/core/api_client.dart';
 import 'package:minimeeting_web/media/meeting_media.dart';
 
@@ -56,7 +57,7 @@ class _Api extends ApiClient {
       decisions.add((body!['action'] as String, body['target'] as int));
     }
     return {
-      'preview': {'roomId': 'r'},
+      'preview': {'roomId': 'r', 'name': 'Preview'},
     };
   }
 }
@@ -217,6 +218,53 @@ void main() {
     expect(app.host, isTrue);
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets(
+    'Inbox invitation previews before joining with the server grant',
+    (tester) async {
+      signal.replies['INBOX_SYNC'] = (_) => {
+        'items': [
+          {
+            'id': 7,
+            'read': false,
+            'kind': 'INVITATION',
+            'detail': 'Mời họp video',
+            'created': 1000,
+            'invitationId': 'grant',
+            'joinCode': 'CODE',
+          },
+        ],
+        'unread': 1,
+      };
+      signal.replies['INBOX_READ'] = (_) => {};
+      await tester.pumpWidget(MeetingApp(controller: app));
+      await tester.pumpAndSettle();
+      await tester.runAsync(() async {
+        signal.pushes.add({
+          'type': 'INBOX_CHANGED',
+          'body': <String, dynamic>{'detail': 'Mời họp video'},
+        });
+        await Future<void>.delayed(Duration.zero);
+      });
+      await tester.pumpAndSettle();
+      expect(app.unread, 1);
+      await tester.tap(find.byTooltip('Thông báo (1 chưa đọc)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, 'Mời họp video'));
+      await tester.pumpAndSettle();
+      expect(signal.sent('INBOX_READ').single['id'], 7);
+      expect(signal.sent('JOIN_ROOM'), isEmpty);
+      expect(find.text('Bạn đã sẵn sàng?'), findsOneWidget);
+      final enter = find.text('Vào phòng họp');
+      await tester.ensureVisible(enter);
+      await tester.pumpAndSettle();
+      await tester.tap(enter);
+      await tester.pumpAndSettle();
+      expect(signal.sent('JOIN_ROOM').single['invitationId'], 'grant');
+      expect(signal.sent('JOIN_ROOM').single['pin'], '');
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   test('A room reopened on another device can still be joined', () async {
     signal.replies['REOPEN_ROOM'] = (_) =>
@@ -825,6 +873,7 @@ void main() {
         }
         await tester.tap(find.byKey(const ValueKey('meeting-game')));
       }
+
       await app.joinRoom('code', 'pin');
       app.room!['hostParticipantId'] = 'guest';
       await tester.pumpWidget(MeetingApp(controller: app));
@@ -875,6 +924,7 @@ void main() {
         }
         await tester.tap(find.byKey(const ValueKey('meeting-game')));
       }
+
       signal.replies['INTERACTION_SYNC'] = (_) => {
         'hands': <String>[],
         'wb': {'open': true},
@@ -915,6 +965,7 @@ void main() {
         }
         await tester.tap(find.byKey(const ValueKey('meeting-game')));
       }
+
       await app.joinRoom('code', 'pin');
       app.room!['participants'] = [
         person('self'),

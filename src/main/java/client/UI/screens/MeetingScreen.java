@@ -382,6 +382,7 @@ public final class MeetingScreen extends BorderPane {
             gameButton.setId("meeting-game");
             gameButton.setMinWidth(Region.USE_PREF_SIZE);
             top.getChildren().add(3, gameButton);
+            top.getChildren().add(InboxView.bell(manager));
         }
         autoHeader = new AutoHideMeetingHeader(top);
         updateLock();
@@ -400,6 +401,17 @@ public final class MeetingScreen extends BorderPane {
                         (pid, v) -> {
                             if (videoRoom) manager.sfuSession().video().audio().personVolume(pid, v);
                         });
+        if (videoRoom) {
+            participantPanel.pictures(manager.pictures());
+            admissions.pictures(manager.pictures());
+            var invite = Ui.button("Mời qua email", "secondary", () -> InboxView.compose(manager));
+            invite.visibleProperty().bind(javafx.beans.binding.Bindings.createBooleanBinding(
+                    mediaSession::isHost, mediaSession.roomProperty()));
+            invite.managedProperty().bind(invite.visibleProperty());
+            var queue = participantPanel.getTop();
+            participantPanel.setTop(null);
+            participantPanel.setTop(Ui.column(6, invite, queue));
+        }
         Tab participants = new Tab("Thành viên", participantPanel);
         filePanel = new FilePanel(manager, this::fileArrived);
         chatPanel = new ChatPanel(manager);
@@ -1025,6 +1037,9 @@ public final class MeetingScreen extends BorderPane {
                             participant.participantId().equals(mediaSelf),
                             mediaController.frames(participant.participantId()).imageProperty());
 
+            int index = displayedRoom.participants().indexOf(participant);
+            if (index >= 0) tile.portrait(manager.pictures(),
+                    displayedRoom.collaborationRoom().participants().get(index).userId());
             tiles.add(tile);
             activeVideoTiles.put(participant.participantId(), tile);
             tile.handRaised(shownHands.contains(participant.participantId()));

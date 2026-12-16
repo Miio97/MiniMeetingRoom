@@ -56,7 +56,7 @@ class _DashboardPreview extends AppController {
   }
 
   @override
-  Future<void> bookSchedule(String title, String start, String end) async {
+  Future<void> bookSchedule(String title, String start, String end, [String pin = '']) async {
     extra.add({
       'title': title,
       'joinCode': 'MMR-TEST2345EFGH6789',

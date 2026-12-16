@@ -18,6 +18,16 @@ public final class ParticipantPanel extends BorderPane {
     private final VBox queue = new VBox(8);
     private final Label status = Ui.label("", "caption");
     private boolean host;
+    private ProfilePictures pictures;
+
+    public void pictures(ProfilePictures pictures) {
+        this.pictures = pictures;
+    }
+
+    private StackPane portrait(Participant person, double size) {
+        return pictures == null ? Ui.avatar(person.name(), size)
+                : pictures.avatar(person.userId(), person.name(), size);
+    }
     private final ObservableList<Participant> people;
     private final java.util.function.Predicate<Participant> sharing;
     private HostMenuPopup activeMenu;
@@ -99,7 +109,7 @@ public final class ParticipantPanel extends BorderPane {
                                 HBox row =
                                         Ui.row(
                                                 8,
-                                                Ui.avatar(person.name(), 34),
+                                                portrait(person, 34),
                                                 name,
                                                 IconButton.icon(
                                                         person.microphone() ? "mic" : "mic-off"),

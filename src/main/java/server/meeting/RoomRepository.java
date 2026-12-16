@@ -980,7 +980,7 @@ public final class RoomRepository {
             throws SQLException {
         try (var connection = connections.getConnection();
                 var query = connection.prepareStatement("""
-                        SELECT p.Ma_Phong_Tham_Gia, l.Tieu_De, l.Bat_Dau_Luc, l.Ket_Thuc_Luc, x.Server_Epoch
+                        SELECT p.Ma_Phong_Tham_Gia, l.Tieu_De, l.Bat_Dau_Luc, l.Ket_Thuc_Luc, x.Server_Epoch, p.Ma_PIN_Bam
                         FROM Lich_Hen l JOIN MMR_Lich_Dat_Phong s USING (Ma_Lich_Hen)
                         JOIN Phong_Hop p ON p.Ma_Phong=l.Ma_Phong
                         JOIN MMR_Phong_Van_Hanh x ON x.Ma_Phong=p.Ma_Phong
@@ -997,7 +997,7 @@ public final class RoomRepository {
                     meetings.add(new ScheduledMeeting(
                             rows.getString(1), rows.getString(2), start.toString(),
                             rows.getTimestamp(4, utc()).toInstant().toString(),
-                            "reserved".equals(rows.getString(5))));
+                            "reserved".equals(rows.getString(5)), rows.getString(6) != null));
                 }
                 return meetings;
             }
@@ -1006,13 +1006,13 @@ public final class RoomRepository {
 
     ScheduledMeeting reserve(
             SessionPrincipal principal, String requestId, String instance, String opaque,
-            String code, String title, String pinHash, Instant start, Instant end, Instant now)
-            throws SQLException {
+            String code, String title, String pinHash, Instant start, Instant end, Instant now,
+            java.util.function.Predicate<String> samePin) throws SQLException {
         return transaction(connection -> {
             lockSession(connection, principal, now);
             try (var query = connection.prepareStatement("""
                     SELECT p.Ma_Phong_Tham_Gia, l.Tieu_De, l.Bat_Dau_Luc, l.Ket_Thuc_Luc,
-                           s.Instance_ID, x.Server_Epoch
+                           s.Instance_ID, x.Server_Epoch, p.Ma_PIN_Bam
                     FROM MMR_Lich_Dat_Phong s JOIN Lich_Hen l USING (Ma_Lich_Hen)
                     JOIN Phong_Hop p ON p.Ma_Phong=l.Ma_Phong
                     JOIN MMR_Phong_Van_Hanh x ON x.Ma_Phong=p.Ma_Phong
@@ -1025,11 +1025,12 @@ public final class RoomRepository {
                         if (!title.equals(rows.getString(2))
                                 || !start.equals(rows.getTimestamp(3, utc()).toInstant())
                                 || !end.equals(rows.getTimestamp(4, utc()).toInstant())
-                                || !instance.equals(rows.getString(5)))
+                                || !instance.equals(rows.getString(5))
+                                || !samePin.test(rows.getString(7)))
                             throw new RoomException("REQUEST_ID_REUSE");
                         return new ScheduledMeeting(rows.getString(1), title,
                                 start.toString(), end.toString(),
-                                "reserved".equals(rows.getString(6)));
+                                "reserved".equals(rows.getString(6)), rows.getString(7) != null);
                     }
                 }
             }
@@ -1098,13 +1099,13 @@ public final class RoomRepository {
                 timestamp(insert, 5, start.minus(ScheduleTimes.REMINDER_LEAD));
                 insert.executeUpdate();
             }
-            return new ScheduledMeeting(code, title, start.toString(), end.toString(), true);
+            return new ScheduledMeeting(code, title, start.toString(), end.toString(), true, pinHash != null);
         });
     }
 
     StoredRoom activateSchedule(
             SessionPrincipal principal, String instance, String epoch, String code,
-            boolean pinMatches, boolean admissionAllowed, Instant now) throws SQLException {
+            java.util.function.Predicate<String> pinMatches, boolean admissionAllowed, Instant now) throws SQLException {
         return transaction(connection -> {
             lockSession(connection, principal, now);
             requireCurrentJoinSession(connection, principal, now);
@@ -1129,7 +1130,7 @@ public final class RoomRepository {
             StoredRoom room = loadRoomForUpdate(connection, roomId);
             if (room == null || room.hostId() != principal.userId())
                 throw new RoomException("HOST_REQUIRED");
-            if (!pinMatches) throw new RoomException("WRONG_PIN");
+            if (room.pinHash() != null && !pinMatches.test(room.pinHash())) throw new RoomException("WRONG_PIN");
             if (epoch.equals(room.epoch()) && room.status() != RoomStatus.CLOSED) return room;
             if (!"reserved".equals(room.epoch())) throw new RoomException("SCHEDULE_ALREADY_OPENED");
             if (now.isBefore(start)) throw new RoomException("SCHEDULE_TOO_EARLY");
@@ -1152,13 +1153,13 @@ public final class RoomRepository {
         });
     }
 
-    record Reminder(long appointment, long owner, String code, String title, Instant start) {}
+    record Reminder(long appointment, long owner, String code, String title, Instant start, String pinHash) {}
 
     Reminder claimReminder(String instance, Instant now) throws SQLException {
         return transaction(connection -> {
             Reminder reminder;
             try (var query = connection.prepareStatement("""
-                    SELECT s.Ma_Lich_Hen, l.Ma_Nguoi_Tao, p.Ma_Phong_Tham_Gia, l.Tieu_De, l.Bat_Dau_Luc
+                    SELECT s.Ma_Lich_Hen, l.Ma_Nguoi_Tao, p.Ma_Phong_Tham_Gia, l.Tieu_De, l.Bat_Dau_Luc, p.Ma_PIN_Bam
                     FROM MMR_Lich_Dat_Phong s JOIN Lich_Hen l USING (Ma_Lich_Hen)
                     JOIN Phong_Hop p ON p.Ma_Phong=l.Ma_Phong
                     WHERE s.Instance_ID=? AND s.Da_Gui_Luc IS NULL AND s.Gui_Luc>? AND s.Gui_Luc<=?
@@ -1172,7 +1173,7 @@ public final class RoomRepository {
                 try (var rows = query.executeQuery()) {
                     if (!rows.next()) return null;
                     reminder = new Reminder(rows.getLong(1), rows.getLong(2), rows.getString(3),
-                            rows.getString(4), rows.getTimestamp(5, utc()).toInstant());
+                            rows.getString(4), rows.getTimestamp(5, utc()).toInstant(), rows.getString(6));
                 }
             }
             try (var update = connection.prepareStatement(

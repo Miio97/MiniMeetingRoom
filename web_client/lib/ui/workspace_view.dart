@@ -140,15 +140,8 @@ class _WorkspaceState extends State<_Workspace> {
     icon: _avatar(),
   );
 
-  Widget _avatar() => CircleAvatar(
-    radius: 18,
-    backgroundColor: Theme.of(context).colorScheme.primaryContainer,
-    foregroundColor: Theme.of(context).colorScheme.onPrimaryContainer,
-    child: Text(
-      _initials(app.user?['displayName'] as String? ?? ''),
-      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-    ),
-  );
+  Widget _avatar() =>
+      _portrait(app, app.user?['id'], app.user?['displayName'] ?? '', 18);
 
   Widget _topbar({required bool mobile}) => Container(
     height: 64,
@@ -169,6 +162,7 @@ class _WorkspaceState extends State<_Workspace> {
           ),
           const SizedBox(width: 24),
         ],
+        _bell(context, app),
         IconButton(
           tooltip: app.darkMode ? 'Giao diện sáng' : 'Giao diện tối',
           onPressed: app.toggleTheme,
@@ -540,7 +534,9 @@ class _WorkspaceState extends State<_Workspace> {
         },
         decoration: InputDecoration(
           hintText: secret
-              ? 'PIN'
+              ? narrow
+                    ? 'PIN'
+                    : 'PIN (nếu có)'
               : narrow
               ? 'Mã phòng'
               : 'Mã phòng hoặc liên kết',
@@ -642,7 +638,17 @@ class _WorkspaceState extends State<_Workspace> {
               child: narrow
                   ? Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [fields, const SizedBox(height: 10), join],
+                      children: [
+                        fields,
+                        const SizedBox(height: 6),
+                        const Text(
+                          'Để trống PIN nếu phòng không yêu cầu.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: Colors.white, fontSize: 12),
+                        ),
+                        const SizedBox(height: 10),
+                        join,
+                      ],
                     )
                   : Row(
                       children: [
@@ -1016,6 +1022,8 @@ class _WorkspaceState extends State<_Workspace> {
     final name = TextEditingController(), roomPin = TextEditingController();
     final form = GlobalKey<FormState>();
     var capacity = 10;
+    var protected = false;
+    final emails = TextEditingController();
     final accepted = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
@@ -1050,20 +1058,29 @@ class _WorkspaceState extends State<_Workspace> {
                       ),
                     ),
                     const SizedBox(height: 16),
-                    _fieldLabel(
-                      'PIN',
-                      TextFormField(
-                        controller: roomPin,
-                        obscureText: true,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          hintText: 'PIN gồm 4–6 chữ số',
-                        ),
-                        validator: (v) => RegExp(r'^\d{4,6}$').hasMatch(v ?? '')
-                            ? null
-                            : 'PIN phải gồm 4–6 chữ số.',
-                      ),
+                    _inviteField(emails),
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Yêu cầu PIN'),
+                      value: protected,
+                      onChanged: (v) => update(() => protected = v == true),
                     ),
+                    if (protected)
+                      _fieldLabel(
+                        'PIN',
+                        TextFormField(
+                          controller: roomPin,
+                          obscureText: true,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            hintText: 'PIN gồm 4–6 chữ số',
+                          ),
+                          validator: (v) =>
+                              RegExp(r'^\d{4,6}$').hasMatch(v ?? '')
+                              ? null
+                              : 'PIN phải gồm 4–6 chữ số.',
+                        ),
+                      ),
                     const SizedBox(height: 16),
                     _fieldLabel(
                       'Số người tối đa (bao gồm chủ phòng)',
@@ -1103,15 +1120,20 @@ class _WorkspaceState extends State<_Workspace> {
         ),
       ),
     );
-    final roomName = name.text.trim(), secret = roomPin.text;
+    final roomName = name.text.trim(),
+        secret = protected ? roomPin.text : '',
+        invitees = emails.text;
     // Wait until the dialog route has released its text fields.
     await Future<void>.delayed(const Duration(milliseconds: 250));
     name.dispose();
     roomPin.dispose();
+    emails.dispose();
     if (accepted == true && mounted && online) {
       app.startMic = false;
       app.startCamera = false;
-      await app.perform(() => app.createRoom(roomName, secret, capacity));
+      await app.perform(
+        () => app.createRoom(roomName, secret, capacity, invitees),
+      );
     }
   }
 
@@ -1129,9 +1151,7 @@ class _WorkspaceState extends State<_Workspace> {
           : RegExp(r'^MMR-[A-HJ-NP-Z2-9]{16}$').hasMatch(roomCode)
           ? null
           : 'Mã phòng gồm MMR- và 16 ký tự.';
-      pinError = secret.isEmpty
-          ? 'Nhập PIN.'
-          : RegExp(r'^[0-9]{4,6}$').hasMatch(secret)
+      pinError = secret.isEmpty || RegExp(r'^[0-9]{4,6}$').hasMatch(secret)
           ? null
           : 'PIN gồm 4–6 chữ số.';
     });
@@ -1280,6 +1300,11 @@ class _WorkspaceState extends State<_Workspace> {
         ],
       ),
       const SizedBox(height: 18),
+      ListTile(
+        leading: const Icon(Icons.notifications_outlined),
+        title: const Text('Quản lý thông báo'),
+        onTap: () => _openInbox(context, app, manage: true),
+      ),
       if (settingsTab == 0)
         _DeviceSettings(app: app, workspace: true)
       else
@@ -1333,12 +1358,14 @@ class _Status extends StatelessWidget {
 class _Prejoin extends StatefulWidget {
   final AppController app;
   final String code, pin;
+  final String? invitationId;
   final JsonMap preview;
   final bool reopen;
   const _Prejoin({
     required this.app,
     required this.code,
     required this.pin,
+    this.invitationId,
     required this.preview,
     this.reopen = false,
   });
@@ -1391,22 +1418,11 @@ class _PrejoinState extends State<_Prejoin> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      CircleAvatar(
-                        radius: MediaQuery.sizeOf(context).width < 380
-                            ? 32
-                            : 48,
-                        backgroundColor: _avatarColor(
-                          widget.app.user?['displayName'] as String? ?? '',
-                        ),
-                        child: Text(
-                          _initials(
-                            widget.app.user?['displayName'] as String? ?? '',
-                          ),
-                          style: const TextStyle(
-                            fontSize: 30,
-                            color: Colors.white,
-                          ),
-                        ),
+                      _portrait(
+                        widget.app,
+                        widget.app.user?['id'],
+                        widget.app.user?['displayName'] ?? '',
+                        MediaQuery.sizeOf(context).width < 380 ? 32 : 48,
                       ),
                       const SizedBox(height: 24),
                       Text(
@@ -1572,6 +1588,7 @@ class _PrejoinState extends State<_Prejoin> {
                                     : widget.app.joinRoom(
                                         widget.code,
                                         widget.pin,
+                                        invitationId: widget.invitationId,
                                       ),
                               );
                             },

@@ -13,6 +13,7 @@ public final class Icons {
 
     private static final Map<String, String> PATHS =
             Map.of(
+                    "bell", "M4 18H20L18 15V10A6 6 0 0 0 6 10V15Z M10 21Q12 23 14 21 M12 2V4",
                     "home", "M3 10L12 3L21 10V21H15V14H9V21H3Z",
                     "history", "M22 12A10 10 0 1 0 2 12A10 10 0 1 0 22 12 M12 6V12L16 14",
                     "settings",

@@ -27,6 +27,15 @@ public final class CreateRoomDialog extends Dialog<RoomInfo> {
         PasswordField pin = new PasswordField();
         pin.setPromptText("PIN gồm 4–6 chữ số");
         pin.setId("room-pin");
+        CheckBox protect = new CheckBox("Yêu cầu PIN");
+        protect.setSelected(!manager.usesSignalingRooms());
+        protect.setDisable(!manager.usesSignalingRooms());
+        var pinField = Ui.field("PIN", pin);
+        pinField.visibleProperty().bind(protect.selectedProperty());
+        pinField.managedProperty().bind(pinField.visibleProperty());
+        var emails = client.UI.components.InboxView.emailField();
+        emails.setVisible(manager.usesSignalingRooms());
+        emails.setManaged(emails.isVisible());
         Spinner<Integer> capacity =
                 new Spinner<>(
                         RoomValidation.MIN_CAPACITY,
@@ -43,7 +52,7 @@ public final class CreateRoomDialog extends Dialog<RoomInfo> {
                 Ui.column(
                         16,
                         Ui.field("Tên phòng", name),
-                        Ui.field("PIN", pin),
+                        protect, pinField, emails,
                         Ui.field("Số người tối đa (bao gồm chủ phòng)", capacity),
                         Ui.label("Mã phòng được máy chủ tạo tự động.", "caption"),
                         error);
@@ -67,7 +76,7 @@ public final class CreateRoomDialog extends Dialog<RoomInfo> {
                     event.consume();
                     if (pending) return;
                     String validation = RoomValidation.nameError(name.getText());
-                    if (validation == null) validation = RoomValidation.pinError(pin.getText());
+                    if (validation == null && protect.isSelected()) validation = RoomValidation.pinError(pin.getText());
                     if (validation == null)
                         validation = RoomValidation.capacityError(capacity.getValue());
                     if (validation != null) {
@@ -75,7 +84,7 @@ public final class CreateRoomDialog extends Dialog<RoomInfo> {
                         return;
                     }
                     String roomName = name.getText();
-                    String roomPin = pin.getText();
+                    String roomPin = protect.isSelected() ? pin.getText() : "";
                     int limit = capacity.getValue();
                     pending = true;
                     content.setDisable(true);
@@ -95,6 +104,8 @@ public final class CreateRoomDialog extends Dialog<RoomInfo> {
                                 cancel.setDisable(false);
                                 submit.setText("Tạo phòng");
                                 pin.clear();
+                                if (!emails.getText().isBlank())
+                                    client.UI.components.InboxView.invite(manager, emails.getText());
                                 setResult(room);
                                 close();
                             },

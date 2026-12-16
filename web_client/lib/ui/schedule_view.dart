@@ -13,6 +13,8 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
   final titleFocus = FocusNode(), pinFocus = FocusNode();
   String? slot, code, failure, titleError, pinError;
   int minutes = 60;
+  final bookingPin = TextEditingController();
+  bool protected = false;
   bool busy = false;
   AppController get app => widget.app;
   @override
@@ -28,6 +30,7 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
     pinFocus.dispose();
     title.dispose();
     pin.dispose();
+    bookingPin.dispose();
     super.dispose();
   }
 
@@ -61,6 +64,9 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
           final start = DateTime.tryParse(m['startsAt'] as String? ?? '');
           return start != null && _dayKey(_vietnamDay(start)) == board?['date'];
         }).toList()..sort((a, b) => a['startsAt'].compareTo(b['startsAt']));
+    final needsPin =
+        meetings.where((m) => m['joinCode'] == code).firstOrNull?['hasPin'] !=
+        false;
     final start = slots.contains(slot) ? slot : slots.firstOrNull;
     return AlertDialog(
       insetPadding: const EdgeInsets.all(_Layout.gutter),
@@ -138,6 +144,23 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
                   errorText: titleError,
                 ),
               ),
+              CheckboxListTile(
+                title: const Text('Yêu cầu PIN'),
+                value: protected,
+                onChanged: busy
+                    ? null
+                    : (v) => setState(() => protected = v == true),
+              ),
+              if (protected)
+                TextField(
+                  controller: bookingPin,
+                  obscureText: true,
+                  maxLength: 6,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'PIN 4–6 chữ số',
+                  ),
+                ),
               DropdownButton<String>(
                 isExpanded: true,
                 value: start,
@@ -160,12 +183,18 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
                 onChanged: busy ? null : (v) => setState(() => minutes = v!),
               ),
               FilledButton(
-                onPressed: busy || failure != null || start == null
+                onPressed: busy || start == null
                     ? null
                     : () => _run(() async {
                         if (title.text.trim().isEmpty) {
                           setState(() => titleError = 'Nhập tên cuộc họp.');
                           titleFocus.requestFocus();
+                          return;
+                        }
+                        if (protected &&
+                            !RegExp(r'^[0-9]{4,6}$')
+                                .hasMatch(bookingPin.text)) {
+                          setState(() => failure = 'PIN phải gồm 4–6 chữ số.');
                           return;
                         }
                         await app.bookSchedule(
@@ -175,7 +204,10 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
                               .add(Duration(minutes: minutes))
                               .toUtc()
                               .toIso8601String(),
+                          protected ? bookingPin.text : '',
                         );
+                        bookingPin.clear();
+                        protected = false;
                         title.clear();
                       }),
                 child: const Text('Đặt lịch'),
@@ -200,26 +232,27 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
                         }),
                 ),
               if (code != null) ...[
-                TextField(
-                  controller: pin,
-                  obscureText: true,
-                  maxLength: 6,
-                  focusNode: pinFocus,
-                  keyboardType: TextInputType.number,
-                  onChanged: (_) {
-                    if (pinError != null) setState(() => pinError = null);
-                  },
-                  decoration: InputDecoration(
-                    errorText: pinError,
-                    labelText: 'PIN trong email',
+                if (needsPin)
+                  TextField(
+                    controller: pin,
+                    obscureText: true,
+                    maxLength: 6,
+                    focusNode: pinFocus,
+                    keyboardType: TextInputType.number,
+                    onChanged: (_) {
+                      if (pinError != null) setState(() => pinError = null);
+                    },
+                    decoration: InputDecoration(
+                      errorText: pinError,
+                      labelText: 'PIN mở phòng',
+                    ),
                   ),
-                ),
                 FilledButton(
                   onPressed: busy || failure != null
                       ? null
                       : () => _run(() async {
-                          if (pin.text.trim().isEmpty) {
-                            setState(() => pinError = 'Nhập PIN trong email.');
+                          if (needsPin && pin.text.trim().isEmpty) {
+                            setState(() => pinError = 'Nhập PIN đã đặt.');
                             pinFocus.requestFocus();
                             return;
                           }

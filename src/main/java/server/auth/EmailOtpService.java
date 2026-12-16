@@ -381,11 +381,10 @@ INSERT INTO Nguoi_Dung (Ten_Dang_Nhap, Mat_Khau_Bam, Ten_Hien_Thi, Email) VALUES
                 storeVerification(connection, accountId, email, true);
                 consume(connection, email, REGISTER);
                 connection.commit();
-                return AuthResponse.ok(
+                return new AuthResponse(true, "OK",
                         "Xác thực email và đăng ký thành công. Hãy đăng nhập bằng tài khoản mới.",
-                        null,
-                        null,
-                        null);
+                        null, null, null, null, List.of(), null,
+                        avatars == null ? null : avatars.ticket(accountId));
             } catch (SQLException failure) {
                 rollback(connection, failure);
                 if (failure.getSQLState() != null && failure.getSQLState().startsWith("23")) {
@@ -406,6 +405,14 @@ INSERT INTO Nguoi_Dung (Ten_Dang_Nhap, Mat_Khau_Bam, Ten_Hien_Thi, Email) VALUES
         }
     }
 
+    private Inbox inbox;
+    private Avatars avatars;
+
+    void accountFeatures(Inbox inbox, Avatars avatars) {
+        this.inbox = inbox;
+        this.avatars = avatars;
+    }
+
     public AuthResponse resetPassword(String rawEmail, String code, String password)
             throws SQLException {
         String email = normalizedEmail(rawEmail);
@@ -414,6 +421,7 @@ INSERT INTO Nguoi_Dung (Ten_Dang_Nhap, Mat_Khau_Bam, Ten_Hien_Thi, Email) VALUES
         if (error != null) return AuthResponse.error("VALIDATION_ERROR", error);
         if (!validCode(code)) return invalidCode();
         String newHash = passwords.hash(password);
+        long resetOwner;
         List<String> revoked = new ArrayList<>();
         try (Connection connection = connections.getConnection()) {
             connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
@@ -465,12 +473,14 @@ INSERT INTO Nguoi_Dung (Ten_Dang_Nhap, Mat_Khau_Bam, Ten_Hien_Thi, Email) VALUES
                 }
                 storeVerification(connection, row.accountId(), email, true);
                 consume(connection, email, RESET);
+                resetOwner = row.accountId();
                 connection.commit();
             } catch (SQLException | RuntimeException failure) {
                 rollback(connection, failure);
                 throw failure;
             }
         }
+        if (inbox != null) inbox.notify(resetOwner, "SECURITY", "Mật khẩu vừa được đặt lại bằng OTP.", null);
         for (String tokenHash : revoked) {
             try {
                 revocations.revoked(tokenHash);

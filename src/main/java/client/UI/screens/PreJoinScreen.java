@@ -37,13 +37,18 @@ public final class PreJoinScreen extends BorderPane {
     }
 
     public PreJoinScreen(SceneManager manager) {
+        this(manager, null);
+    }
+
+    public PreJoinScreen(SceneManager manager, common.meeting.RoomPreview invitation) {
         getStyleClass().add("prejoin-screen");
         VBox heading =
                 Ui.column(
                         4,
                         Ui.label("TRƯỚC KHI VÀO PHÒNG", "eyebrow"),
                         Ui.label("Bạn đã sẵn sàng?", "title"),
-                        Ui.label(manager.room().name() + "  ·  " + manager.room().code(), "muted"));
+                        Ui.label(invitation == null ? manager.room().name() + "  ·  " + manager.room().code()
+                                : invitation.name() + "  ·  " + invitation.joinCode(), "muted"));
         heading.getStyleClass().add("prejoin-heading");
         setTop(heading);
         PreviewPane preview = new PreviewPane();
@@ -58,7 +63,7 @@ public final class PreJoinScreen extends BorderPane {
         settings.setMinWidth(0);
         settings.setMaxWidth(460);
         settings.setMaxHeight(USE_PREF_SIZE);
-        if (manager.hasVideoRoom()) {
+        if (manager.hasVideoRoom() || invitation != null) {
             var session = manager.sfuSession();
             var video = session.video();
             nativePreview = new ImageView();
@@ -76,7 +81,7 @@ public final class PreJoinScreen extends BorderPane {
                     .addListener((observable, before, after) -> updateViewport(preview));
             nativePreview
                     .imageProperty()
-                    .bind(video.frames(session.selfParticipantId()).imageProperty());
+                    .bind(video.previewFrames().imageProperty());
             updateViewport(preview);
             nativePreview
                     .visibleProperty()
@@ -112,9 +117,13 @@ public final class PreJoinScreen extends BorderPane {
                                     video.cameraPendingProperty(),
                                     video.cameraRequestedProperty()));
             placeholder.visibleProperty().bind(nativePreview.visibleProperty().not());
-            preview.getChildren().add(nativePreview);
+            var portrait = manager.pictures().self(96);
+            portrait.visibleProperty().bind(nativePreview.visibleProperty().not());
+            StackPane.setAlignment(placeholder, Pos.BOTTOM_CENTER);
+            StackPane.setMargin(placeholder, new javafx.geometry.Insets(16));
+            preview.getChildren().addAll(portrait, nativePreview);
         } else {
-            preview.getChildren().add(Ui.avatar(manager.user(), 96));
+            preview.getChildren().add(manager.pictures().self(96));
             StackPane.setAlignment(placeholder, Pos.BOTTOM_CENTER);
             StackPane.setMargin(placeholder, new javafx.geometry.Insets(16));
             Button mic = new Button(), camera = new Button();
@@ -192,6 +201,15 @@ public final class PreJoinScreen extends BorderPane {
                         () -> {
                             if (disposed || entering) return;
                             entering = true;
+                            if (invitation != null) {
+                                setDisable(true);
+                                manager.joinInvitation(message -> {
+                                    entering = false;
+                                    setDisable(false);
+                                    entryError.setText(message);
+                                });
+                                return;
+                            }
                             try {
                                 manager.meeting();
                             } finally {
@@ -216,6 +234,11 @@ public final class PreJoinScreen extends BorderPane {
                         () -> {
                             if (disposed || entering) return;
                             setDisable(true);
+                            if (invitation != null) {
+                                manager.cancelAdmission();
+                                manager.lobby();
+                                return;
+                            }
                             manager.leaveRoom(
                                     () -> {
                                         if (!disposed) manager.lobby();

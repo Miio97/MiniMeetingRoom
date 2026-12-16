@@ -13,6 +13,11 @@ import java.util.function.BiConsumer;
 public final class AdmissionPanel extends VBox {
     private List<Participant> shown;
     private boolean locked;
+    private ProfilePictures pictures;
+
+    public void pictures(ProfilePictures pictures) {
+        this.pictures = pictures;
+    }
 
     public AdmissionPanel() {
         super(8);
@@ -66,7 +71,9 @@ public final class AdmissionPanel extends VBox {
                         pending.run();
                         command.accept("ROOM_PENDING_REJECT", person.userId());
                     });
-            rows.getChildren().add(Ui.row(8, name, yes, no));
+            var row = Ui.row(8, name, yes, no);
+            if (pictures != null) row.getChildren().addFirst(pictures.avatar(person.userId(), person.name(), 30));
+            rows.getChildren().add(row);
         }
         ScrollPane scroll = Ui.scroll(rows);
         VBox.setVgrow(scroll, Priority.ALWAYS);

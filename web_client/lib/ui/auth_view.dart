@@ -128,6 +128,7 @@ class _AuthViewState extends State<_AuthView> {
       visible.clear();
       errors.clear();
       if (next != 'verify') challenge = null;
+      if (next == 'login') selectedAvatar = null;
       mode = next;
       gaze.value = Offset.zero;
     });
@@ -161,6 +162,7 @@ class _AuthViewState extends State<_AuthView> {
   }
 
   String? challenge;
+  Uint8List? selectedAvatar;
   String get title => switch (mode) {
     'register' => 'Tạo tài khoản',
     'verify' => 'Xác minh email',
@@ -205,12 +207,27 @@ class _AuthViewState extends State<_AuthView> {
             change('verify');
           }
         } else if (mode == 'verify') {
-          await app.account('VERIFY_REGISTRATION', {
+          final verified = await app.account('VERIFY_REGISTRATION', {
             'email': values['email'],
             'otp': values['otp'],
             'registrationChallenge': challenge,
           });
+          final image = selectedAvatar;
           change('login');
+          if (image != null) {
+            try {
+              await app.api.avatar(
+                'upload',
+                ticket: verified['registrationChallenge'],
+                image: image,
+              );
+            } catch (_) {
+              app.warning(
+                'Đã tạo tài khoản. Hãy tải lại ảnh trong Cài đặt sau khi đăng nhập.',
+              );
+              return;
+            }
+          }
           app.success('Tài khoản đã được tạo. Bạn có thể đăng nhập.');
         } else if (mode == 'reset') {
           await app.account('REQUEST_PASSWORD_RESET', {
@@ -430,7 +447,27 @@ class _AuthViewState extends State<_AuthView> {
             if (login || mode == 'register') ...[
               field('username', 'Tên đăng nhập'),
             ],
-            if (mode == 'register') field('displayName', 'Tên hiển thị'),
+            if (mode == 'register') ...[
+              field('displayName', 'Tên hiển thị'),
+              TextButton.icon(
+                icon: selectedAvatar == null
+                    ? const Icon(Icons.add_a_photo_outlined)
+                    : CircleAvatar(
+                        backgroundImage: MemoryImage(selectedAvatar!),
+                      ),
+                label: Text(
+                  selectedAvatar == null
+                      ? 'Ảnh đại diện (tùy chọn, tối đa 5 MB)'
+                      : 'Dùng ảnh mặc định',
+                ),
+                onPressed: () => app.perform(() async {
+                  final bytes = selectedAvatar == null
+                      ? await _pickAvatar()
+                      : null;
+                  if (mounted) setState(() => selectedAvatar = bytes);
+                }),
+              ),
+            ],
             if (mode != 'login') field('email', 'Email'),
             if (['verify', 'resetConfirm'].contains(mode))
               field('otp', 'Mã OTP 6 số'),
@@ -769,16 +806,22 @@ class _AccountPaneState extends State<_AccountPane> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Align(
-            alignment: Alignment.centerRight,
-            child: OutlinedButton.icon(
-              onPressed: widget.app.busy
-                  ? null
-                  : () => widget.app.perform(widget.app.logout),
-              icon: const Icon(Icons.logout),
-              label: const Text('Đăng xuất'),
-            ),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            runSpacing: 8,
+            children: [
+              _profileImage(widget.app),
+              OutlinedButton.icon(
+                onPressed: widget.app.busy
+                    ? null
+                    : () => widget.app.perform(widget.app.logout),
+                icon: const Icon(Icons.logout),
+                label: const Text('Đăng xuất'),
+              ),
+            ],
           ),
+          const SizedBox(height: 12),
           Form(
             key: form,
             child: Column(

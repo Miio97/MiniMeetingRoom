@@ -104,12 +104,20 @@ public final class AuthService {
         this.dummyHash = passwords.hash("dummy-credentials-" + randomToken());
     }
 
+    private Inbox inbox;
+
+    public void accountFeatures(Inbox inbox, Avatars avatars) {
+        this.inbox = inbox;
+        if (emailOtp != null) emailOtp.accountFeatures(inbox, avatars);
+    }
+
     public AuthResponse handle(AuthRequest request) throws SQLException {
         if (request == null || request.action() == null) {
             return AuthResponse.error("INVALID_REQUEST", "Yêu cầu không hợp lệ.");
         }
         try {
-            return switch (request.action().toUpperCase(Locale.ROOT)) {
+            String action = request.action().toUpperCase(Locale.ROOT);
+            AuthResponse result = switch (action) {
                 case "REGISTER" -> register(request);
                 case "VERIFY_REGISTRATION" ->
                         emailOtp == null
@@ -144,6 +152,16 @@ public final class AuthService {
                 case "RESET_ACCOUNT_PASSWORD" -> resetAccountPassword(request);
                 default -> AuthResponse.error("INVALID_REQUEST", "Chức năng không được hỗ trợ.");
             };
+            if (inbox != null && result.success() && result.user() != null) {
+                String detail = switch (action) {
+                    case "UPDATE_PROFILE" -> "Thông tin tài khoản của bạn vừa được cập nhật.";
+                    case "CHANGE_PASSWORD", "RESET_ACCOUNT_PASSWORD" -> "Mật khẩu của bạn vừa được thay đổi.";
+                    case "VERIFY_EMAIL" -> "Đã xác thực email của tài khoản.";
+                    default -> null;
+                };
+                if (detail != null) inbox.notify(result.user().id(), "SECURITY", detail, null);
+            }
+            return result;
         } catch (SQLException failure) {
             String detail = failure.getMessage();
             if (detail != null

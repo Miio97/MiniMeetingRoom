@@ -163,6 +163,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
     public void bindSignaling(SignalingServer signaling) {
         this.signaling = signaling;
         catalog.bind(signaling);
+        rooms.inbox().onChange(signaling::inboxChanged);
         this.dispatcher =
                 (connId, rId, body) -> signaling.event(connId, "CHAT_MESSAGE", rId, null, body);
     }
@@ -188,6 +189,21 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
         String type;
         try {
             switch (request.type()) {
+                case "INBOX_SYNC" -> {
+                    response = rooms.inbox().page(connection.principal().userId(),
+                            body.has("before") ? body.get("before").getAsLong() : 0);
+                    type = "INBOX_PAGE";
+                }
+                case "INBOX_READ", "INBOX_DELETE" -> {
+                    long id = bool(body, "all", false) ? 0 : positiveId(body);
+                    rooms.inbox().update(connection.principal().userId(), id, request.type().equals("INBOX_DELETE"));
+                    type = "INBOX_UPDATED";
+                }
+                case "INVITE_MEMBERS" -> {
+                    response = JSON.toJsonTree(rooms.invite(connection.id(), request.roomId(),
+                            text(body, "emails", 8192))).getAsJsonObject();
+                    type = "INVITATIONS_SENT";
+                }
                 case "ROOM_CATALOG_WATCH" -> {
                     var focus = new java.util.HashSet<Long>();
                     if (body.has("roomIds")) {
@@ -287,7 +303,8 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                 case "SCHEDULE_BOOK" -> {
                     var meeting = rooms.book(connection.principal(), request.requestId(),
                             text(body, "title", 100), text(body, "startsAt", 40),
-                            body.has("endsAt") ? text(body, "endsAt", 40) : null);
+                            body.has("endsAt") ? text(body, "endsAt", 40) : null,
+                            body.has("pin") ? text(body, "pin", 6) : "");
                     response.add("meeting", JSON.toJsonTree(meeting));
                     type = "SCHEDULE_BOOKED";
                 }
@@ -311,7 +328,8 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                             rooms.lookup(
                                     connection.principal(),
                                     text(body, "joinCode", 64),
-                                    text(body, "pin", 6));
+                                    text(body, "pin", 6),
+                                    body.has("invitationId") ? text(body, "invitationId", 64) : null);
                     response.add("preview", JSON.toJsonTree(preview));
                     type = "ROOM_PREVIEW";
                 }
@@ -328,7 +346,8 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                                     text(body, "joinCode", 64),
                                     text(body, "pin", 6),
                                     bool(body, "mic", false),
-                                    bool(body, "camera", false));
+                                    bool(body, "camera", false),
+                                    body.has("invitationId") ? text(body, "invitationId", 64) : null);
                     response.add("join", JSON.toJsonTree(joined));
                     type = "ROOM_JOINED";
                 }
@@ -898,6 +917,16 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
             }
             return connection.message("INTERACTION_REPLY", request.requestId(), roomId, null, out);
         });
+    }
+
+    private static long positiveId(JsonObject body) throws SignalException {
+        try {
+            long id = body.getAsJsonPrimitive("id").getAsBigDecimal().longValueExact();
+            if (id > 0) return id;
+        } catch (RuntimeException invalid) {
+            throw new SignalException("INVALID_REQUEST");
+        }
+        throw new SignalException("INVALID_REQUEST");
     }
 
     static String text(JsonObject body, String field, int maximum) throws SignalException {

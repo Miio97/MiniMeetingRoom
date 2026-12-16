@@ -270,6 +270,14 @@ public final class SignalingServer implements AutoCloseable {
             connection.send(connection.message(type, null, roomId, revision, body));
     }
 
+    public void inboxChanged(long owner, JsonObject change) {
+        for (var client : clients.values()) {
+            var session = client.principal;
+            if (session != null && session.userId() == owner)
+                client.event("INBOX_CHANGED", null, null, change);
+        }
+    }
+
     boolean isConnected(String connectionId) {
         Connection connection = clients.get(connectionId);
         return connection != null && !connection.isClosed() && connection.principal != null;

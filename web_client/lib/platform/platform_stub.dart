@@ -12,6 +12,8 @@ VoidCallback listenBoardPaste(void Function(PickedFile) paste) => () {};
 MeetingMedia createMedia(SignalingClient signal, ApiClient api) =>
     _UnavailableMedia();
 Widget mediaView(MediaFeed feed, {Key? key, String? label}) => const SizedBox();
+void playInboxSound() {}
+
 Future<PickedFile?> pickFile(int maximum) async => null;
 Future<void> saveFile(String name, Uint8List bytes) async {}
 

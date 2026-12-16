@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Browser control transport and production JavaFX signaling share real room/chat authority. */
-class WebRoomInteropTest {
+public class WebRoomInteropTest {
     @TempDir Path directory;
     private static final Gson JSON = new Gson();
 
@@ -48,10 +48,16 @@ class WebRoomInteropTest {
              var api = new WebApiServer(tls, new InetSocketAddress("127.0.0.1", 0),
                      request -> AuthResponse.ok("ok", null, null, null), new SessionValidator(connections, Clock.systemUTC()),
                      rooms, null, null, new WebOrigins("https://meeting.test"), "wss://meeting.test/signaling", directory);
+             var auth = new server.AuthServer(tls, new InetSocketAddress("127.0.0.1", 0),
+                     request -> AuthResponse.ok("ok", null, null, null), rooms);
              var http = HttpClient.newBuilder().sslContext(clientTls).build();
              var desktop = new SignalingClient(new SignalingClient.Settings("localhost", signaling.port(), directory.resolve("unused.cer"),
                      SignalWire.DEFAULT_MAX_BYTES), clientTls, desktopEvents::add)) {
             rooms.start(); current.set(signaling); signaling.start(); wss.startAndAwait(); api.start();
+            auth.start();
+            var profile = new client.auth.AuthClient("localhost", auth.port(), clientTls, 5000);
+            assertEquals("", profile.avatar("AVATAR_GET", token(1), 1, "", null).get("version").getAsString());
+            assertEquals("", post(http, api.port(), 1, "avatar/get", obj()).get("version").getAsString());
             JsonObject created = post(http, api.port(), 1, "rooms", obj("name", "Mixed clients", "pin", "1234", "capacity", 4));
             JsonObject room = created.getAsJsonObject("room");
             String roomId = room.get("roomId").getAsString(), code = room.get("joinCode").getAsString();
@@ -62,6 +68,19 @@ class WebRoomInteropTest {
                 String self = joined.getAsJsonObject("join").get("selfParticipantId").getAsString();
                 long stored = joined.getAsJsonObject("join").getAsJsonObject("room").getAsJsonObject("collaborationRoom").get("id").getAsLong();
                 desktop.connect(token(2));
+                var sent = host.request("INVITE_MEMBERS", roomId, obj("emails", "person2@example.org,wrong"));
+                assertEquals(1, sent.get("sent").getAsInt());
+                assertEquals(1, sent.get("skipped").getAsInt());
+                SignalMessage pushed;
+                do {
+                    pushed = desktopEvents.poll(5, TimeUnit.SECONDS);
+                    assertNotNull(pushed);
+                } while (!pushed.type().equals("INBOX_CHANGED"));
+                assertEquals("INVITATION", pushed.body().get("kind").getAsString());
+                assertFalse(pushed.body().has("pin"));
+                assertEquals(1, desktop.request("INBOX_SYNC", null, obj()).get(8, TimeUnit.SECONDS)
+                        .body().get("unread").getAsInt());
+                assertEquals(0, waiting.request("INBOX_SYNC", null, obj()).get("unread").getAsInt());
                 var guest = desktop.request("JOIN_ROOM", roomId, obj("joinCode", code, "pin", "1234")).get(8, TimeUnit.SECONDS);
                 String guestId = guest.body().getAsJsonObject("join").get("selfParticipantId").getAsString();
                 var gameDenied = assertThrows(ExecutionException.class,
@@ -202,9 +221,28 @@ class WebRoomInteropTest {
                         .get(8, TimeUnit.SECONDS);
                 var joined = ownerFlow.join(false, false).get(8, TimeUnit.SECONDS);
                 assertEquals(preview.roomId(), joined.roomId());
-                guestFlow.lookup(preview.joinCode(), "1234").get(8, TimeUnit.SECONDS);
+                post(http, api.port(), 1, "room-control", obj("action", "ROOM_SETTINGS",
+                        "roomId", joined.collaborationRoom().id(), "ticket", ownerFlow.selfParticipantId(), "approval", true));
+                ownerFlow.invite("person3@example.org;PERSON3@example.org,unknown@example.org")
+                        .get(8, TimeUnit.SECONDS);
+                var inbox = rooms.inbox().page(3, 0);
+                assertEquals(1, inbox.get("unread").getAsInt());
+                var item = inbox.getAsJsonArray("items").get(0).getAsJsonObject();
+                String invitation = item.get("invitationId").getAsString();
+                var other = new SessionValidator(connections, Clock.systemUTC()).validate(token(2)).orElseThrow();
+                assertEquals("INVITATION_EXPIRED", assertThrows(RoomException.class,
+                        () -> rooms.lookup(other, preview.joinCode(), "", invitation)).code());
+                assertEquals("WRONG_PIN", assertThrows(RoomException.class,
+                        () -> rooms.lookup(other, preview.joinCode(), "")).code());
+                guestFlow.lookup(preview.joinCode(), "", invitation).get(8, TimeUnit.SECONDS);
+                assertEquals(1, rooms.participantCount(), "Preview must not join or consume a seat");
+                assertEquals(1, rooms.inbox().page(3, 0).get("unread").getAsInt());
+                guestFlow.updateInbox(item.get("id").getAsLong(), false).get(8, TimeUnit.SECONDS);
+                assertEquals(0, rooms.inbox().page(3, 0).get("unread").getAsInt());
                 var guestRoom = guestFlow.join(false, false).get(8, TimeUnit.SECONDS);
                 assertEquals(2, guestRoom.participants().size());
+                assertThrows(ExecutionException.class, () ->
+                        guestFlow.invite("person2@example.org").get(8, TimeUnit.SECONDS));
                 var outcome = new CompletableFuture<common.meeting.MiniGame>();
                 guestFlow.interaction().addListener(new client.meeting.RoomInteraction.Listener() {
                     @Override public void gameChanged() {
@@ -224,7 +262,32 @@ class WebRoomInteropTest {
                 var reopened = ownerFlow.reopen(Long.toString(joined.collaborationRoom().id())).get(8, TimeUnit.SECONDS);
                 assertEquals(preview.joinCode(), reopened.joinCode());
                 assertEquals(reopened.roomId(), ownerFlow.join(false, false).get(8, TimeUnit.SECONDS).roomId());
+                var invited = new SessionValidator(connections, Clock.systemUTC()).validate(token(3)).orElseThrow();
+                assertEquals("INVITATION_EXPIRED", assertThrows(RoomException.class,
+                        () -> rooms.lookup(invited, preview.joinCode(), "", invitation)).code());
+                assertEquals("INVITATION_EXPIRED", assertThrows(RoomException.class,
+                        () -> rooms.join(invited, "connection-invited", 1, UUID.randomUUID().toString(),
+                                reopened.roomId(), preview.joinCode(), "", false, false, invitation)).code());
+                rooms.inbox().update(2, item.get("id").getAsLong(), true);
+                assertEquals(1, rooms.inbox().page(3, 0).getAsJsonArray("items").size());
+                rooms.inbox().update(3, 0, true);
+                assertEquals(0, rooms.inbox().page(3, 0).getAsJsonArray("items").size());
                 ownerFlow.leave(null, true).get(8, TimeUnit.SECONDS);
+                var noPin = rooms.create(other, UUID.randomUUID().toString(),
+                        new common.meeting.CreateRoomParams("No PIN", "", 4, false));
+                rooms.join(other, "other-owner", 1, UUID.randomUUID().toString(),
+                        noPin.roomId(), noPin.joinCode(), "", false, false);
+                assertEquals(noPin.roomId(), rooms.lookup(invited, noPin.joinCode(), "").roomId());
+                var guestInOpenRoom = rooms.join(invited, "invitee", 1, UUID.randomUUID().toString(),
+                        noPin.roomId(), noPin.joinCode(), "", false, false);
+                assertEquals(2, rooms.participantCount());
+                rooms.invite("other-owner", noPin.roomId(), "person3@example.org");
+                var grant = rooms.inbox().page(3, 0).getAsJsonArray("items").get(0)
+                        .getAsJsonObject().get("invitationId").getAsString();
+                assertEquals(noPin.roomId(), rooms.lookup(invited, noPin.joinCode(), "", grant).roomId());
+                rooms.kick("other-owner", guestInOpenRoom.selfParticipantId());
+                assertEquals("INVITATION_EXPIRED", assertThrows(RoomException.class,
+                        () -> rooms.lookup(invited, noPin.joinCode(), "", grant)).code());
             }
         } finally {
             try (var connection = connections.getConnection(); var sql = connection.createStatement()) { sql.execute("DROP ALL OBJECTS"); }
@@ -295,7 +358,7 @@ class WebRoomInteropTest {
         return result;
     }
     private static String token(int user) { return String.valueOf((char) ('A' + user - 1)).repeat(43); }
-    private static void schema(ConnectionProvider connections) throws SQLException {
+    public static void schema(ConnectionProvider connections) throws Exception {
         try (var connection = connections.getConnection(); var sql = connection.createStatement()) {
             for (String statement : List.of(
                     "CREATE TABLE Nguoi_Dung(Ma_Nguoi_Dung BIGINT PRIMARY KEY,Ten_Hien_Thi VARCHAR(100),Trang_Thai VARCHAR(20))",
@@ -305,8 +368,17 @@ class WebRoomInteropTest {
                     "CREATE TABLE MMR_Phong_Van_Hanh(Ma_Phong BIGINT PRIMARY KEY,Room_Opaque_ID VARCHAR(24),Instance_ID VARCHAR(64),Server_Epoch VARCHAR(24),Ngay_Tao TIMESTAMP)",
                     "CREATE TABLE MMR_Yeu_Cau_Phong(Ma_Phien BIGINT,Request_ID VARCHAR(64),Operation VARCHAR(32),Body_HMAC BINARY(32),Result_Code VARCHAR(32),Ma_Phong BIGINT,Ma_Thanh_Vien_Phong BIGINT,Participant_Opaque_ID VARCHAR(24),Ngay_Tao TIMESTAMP,Het_Han_Luc TIMESTAMP,PRIMARY KEY(Ma_Phien,Request_ID))",
                     "CREATE TABLE Tin_Nhan(Ma_Tin_Nhan BIGINT AUTO_INCREMENT PRIMARY KEY,Ma_Phong BIGINT)")) sql.execute(statement);
+            String features = java.nio.file.Files.readString(Path.of("scripts/011-account-features.sql"))
+                    .replaceAll("(?m)^--.*", "").replace(" ENGINE=InnoDB DEFAULT CHARSET=utf8mb4", "")
+                    .replace(" ENGINE=InnoDB", "");
+            for (String statement : features.split(";")) if (!statement.isBlank()) sql.execute(statement);
+            sql.execute("CREATE TABLE Auth_Email_OTP(Email VARCHAR(255), Account_Id BIGINT, Purpose VARCHAR(20), Consumed BOOLEAN)");
+            sql.execute("ALTER TABLE Nguoi_Dung ADD Email VARCHAR(255)");
             for (int user = 1; user <= 3; user++) {
-                sql.execute("INSERT INTO Nguoi_Dung VALUES(" + user + ",'User " + user + "','HOAT_DONG')");
+                sql.execute("INSERT INTO Nguoi_Dung VALUES(" + user + ",'User " + user
+                        + "','HOAT_DONG','person" + user + "@example.org')");
+                sql.execute("INSERT INTO Auth_Email_OTP VALUES('person" + user
+                        + "@example.org'," + user + ",'VERIFIED',TRUE)");
                 sql.execute("INSERT INTO Phien_Dang_Nhap VALUES(" + user + "," + user + ",'" + AuthService.tokenHash(token(user)) + "',TIMESTAMP '2099-01-01 00:00:00',NULL)");
             }
         }

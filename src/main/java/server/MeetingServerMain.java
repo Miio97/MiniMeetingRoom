@@ -117,6 +117,7 @@ public final class MeetingServerMain {
                                         signaling.revokeSession(hash);
                                         rooms.revokeSession(hash);
                                     });
+                    auth.accountFeatures(rooms.inbox(), rooms.avatars());
                     var authRooms = new server.rooms.RoomService(true);
                     authRooms.legacyOwner(secrets.instanceId());
                     try (var legacyFiles =

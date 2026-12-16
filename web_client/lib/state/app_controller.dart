@@ -196,8 +196,13 @@ class AppController extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> bookSchedule(String title, String start, String end) async {
-    final key = jsonEncode([title, start, end]);
+  Future<void> bookSchedule(
+    String title,
+    String start,
+    String end, [
+    String pin = '',
+  ]) async {
+    final key = jsonEncode([title, start, end, pin]);
     if (_bookingKey != key) {
       _bookingKey = key;
       _bookingId = newId();
@@ -206,6 +211,7 @@ class AppController extends ChangeNotifier {
       'title': title,
       'startsAt': start,
       'endsAt': end,
+      'pin': pin,
     }, id: _bookingId);
     _bookingKey = null;
     _bookingId = null;
@@ -233,6 +239,15 @@ class AppController extends ChangeNotifier {
   Set<int> cleaningRooms = {};
   void _forgetLobby() {
     cleaningRooms = {};
+    inboxItems = [];
+    unread = 0;
+    moreInbox = false;
+    inboxFailed = false;
+    _bookingId = _bookingKey = null;
+    _inboxRevision++;
+    _selfVersion = null;
+    avatars.clear();
+    _avatarLoads.clear();
     _lobbyCache = null;
     _scheduleRequest++;
     catalogLoaded = catalogLoading = catalogFailed = false;
@@ -749,6 +764,7 @@ class AppController extends ChangeNotifier {
     if (uri.scheme != 'wss') throw const MeetingException('WSS_REQUIRED');
     await signal.connect(uri, api.token!);
     await watchCatalog();
+    unawaited(syncInbox());
     _notify();
   }
 
@@ -789,7 +805,121 @@ class AppController extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> createRoom(String name, String pin, int capacity) async {
+  List<JsonMap> inboxItems = [];
+  int unread = 0, _inboxRevision = 0;
+  bool moreInbox = false, inboxFailed = false;
+  Future<void> syncInbox({bool older = false}) async {
+    final revision = ++_inboxRevision;
+    try {
+      final page = await signal.request('INBOX_SYNC', {
+        if (older && inboxItems.isNotEmpty) 'before': inboxItems.last['id'],
+      });
+      if (revision != _inboxRevision) return;
+      final items = (page['items'] as List).cast<JsonMap>();
+      inboxItems = older ? [...inboxItems, ...items] : items;
+      unread = page['unread'] as int;
+      final id = user?['id'] as int?;
+      final version = page['avatarVersion'] as String?;
+      if (id != null && version != null && version != _selfVersion) {
+        _selfVersion = version;
+        _avatarLoads.remove(id);
+        unawaited(loadAvatar(id));
+      }
+      moreInbox = page['more'] == true;
+      inboxFailed = false;
+    } catch (_) {
+      if (revision == _inboxRevision) inboxFailed = true;
+    }
+    _notify();
+  }
+
+  Future<void> updateInbox({int? id, bool delete = false}) async {
+    await signal.request(delete ? 'INBOX_DELETE' : 'INBOX_READ', {
+      if (id == null) 'all': true else 'id': id,
+    });
+  }
+
+  String? _selfVersion;
+  final avatars = <int, Uint8List?>{};
+  final _avatarLoads = <int, Future<void>>{};
+  int? personId(JsonMap person) {
+    if (person['participantId'] == self) return user?['id'] as int?;
+    final index = participants.indexOf(person);
+    final identities = room?['collaborationRoom']?['participants'] as List?;
+    return index >= 0 && identities != null && index < identities.length
+        ? identities[index]['userId'] as int?
+        : null;
+  }
+
+  Future<void> loadAvatar(int id) => _avatarLoads.putIfAbsent(id, () async {
+    final cache = _lobbyCache;
+    if (cache == null || api.token == null) return;
+    try {
+      final own = user?['id'] == id;
+      final expected = _selfVersion;
+      final saved = await cache.read('avatar/$id', const Duration(days: 30));
+      if (cache != _lobbyCache || own && expected != _selfVersion) return;
+      if (own && expected == '') {
+        await _cacheAvatar(id, {'version': ''});
+        return;
+      }
+      if (cache != _lobbyCache) return;
+      if (saved?['image'] is String) {
+        avatars[id] = base64Decode(saved!['image']);
+        _notify();
+      }
+      if (own && (expected == null || saved?['version'] == expected)) return;
+      final data = await api.avatar(
+        'get',
+        target: id,
+        version: saved?['version'] ?? '',
+      );
+      if (cache != _lobbyCache) return;
+      if (own && expected != _selfVersion) return;
+      if (data['version'] != saved?['version']) {
+        await _cacheAvatar(id, data);
+      }
+    } catch (_) {
+      // An unavailable image should not block joining.
+    } finally {
+      if (cache == _lobbyCache) avatars.putIfAbsent(id, () => null);
+    }
+  });
+
+  Future<void> _cacheAvatar(int id, JsonMap data) async {
+    avatars[id] = data['image'] == null ? null : base64Decode(data['image']);
+    _notify();
+    await _lobbyCache?.save('avatar/$id', data);
+  }
+
+  Future<void> setAvatar(Uint8List? bytes) async {
+    final id = user!['id'] as int;
+    await _avatarLoads[id];
+    final data = await api.avatar(
+      bytes == null ? 'delete' : 'upload',
+      image: bytes,
+    );
+    if (user?['id'] == id) {
+      _selfVersion = data['version'];
+      await _cacheAvatar(id, data);
+    }
+  }
+
+  Future<void> invite(String emails) async {
+    final result = await signal.request('INVITE_MEMBERS', {
+      'emails': emails.trim(),
+    });
+    info =
+        'Đã mời ${result['sent']} người. Bỏ qua ${result['skipped']} địa chỉ.';
+    _notify();
+  }
+
+  Future<void> createRoom(
+    String name,
+    String pin,
+    int capacity, [
+    String emails = '',
+  ]) async {
     final result = await api.request(
       'rooms',
       requestId: newId(),
@@ -797,6 +927,13 @@ class AppController extends ChangeNotifier {
     );
     final created = result['room'] as JsonMap;
     await joinRoom(created['joinCode'] as String, pin);
+    if (emails.trim().isNotEmpty) {
+      try {
+        await invite(emails);
+      } catch (_) {
+        warning('Đã tạo phòng. Hãy thử mời lại trong mục Thành viên.');
+      }
+    }
   }
 
   Future<void> reopenRoom(String code) async {
@@ -818,21 +955,32 @@ class AppController extends ChangeNotifier {
     await _joinPreview(preview, preview['joinCode'] as String, '');
   }
 
-  Future<void> joinRoom(String code, String pin) async {
+  Future<void> joinRoom(String code, String pin, {String? invitationId}) async {
     if (!signal.connected) await connect();
     final result = await api.request(
       'rooms',
-      body: {'action': 'LOOKUP_ROOM', 'joinCode': code, 'pin': pin},
+      body: {
+        'action': 'LOOKUP_ROOM',
+        'joinCode': code,
+        'pin': pin,
+        'invitationId': ?invitationId,
+      },
     );
-    await _joinPreview(result['preview'] as JsonMap, code, pin);
+    await _joinPreview(result['preview'] as JsonMap, code, pin, invitationId);
   }
 
-  Future<void> _joinPreview(JsonMap preview, String code, String pin) async {
+  Future<void> _joinPreview(
+    JsonMap preview,
+    String code,
+    String pin, [
+    String? invitationId,
+  ]) async {
     pendingRoom = preview['roomId'] as String;
     signal.roomId = pendingRoom;
     try {
       await _joinRequest('JOIN_ROOM', {
         ..._boardView,
+        'invitationId': ?invitationId,
         'joinCode': code,
         'pin': pin,
         'mic': false,
@@ -1367,6 +1515,14 @@ class AppController extends ChangeNotifier {
 
   Future<void> _event(JsonMap message) async {
     final type = message['type'] as String, body = message['body'] as JsonMap;
+    if (type == 'INBOX_CHANGED') {
+      if (body['detail'] is String) {
+        info = body['detail'] as String;
+        playInboxSound();
+      }
+      await syncInbox();
+      return;
+    }
     if (type == 'ROOM_CATALOG_CHANGED') {
       _applyCatalog(body);
       return;
@@ -1568,6 +1724,15 @@ class AppController extends ChangeNotifier {
                 'Máy chủ đang cập nhật lịch sử. Vui lòng thử lại sau.',
             'ROOM_LOCKED': 'Phòng đang bị khóa.',
             'ROOM_FULL': 'Phòng đã đủ người.',
+            'INVALID_AVATAR': 'Chọn ảnh JPEG hoặc PNG hợp lệ, tối đa 5 MB và 32 triệu điểm ảnh.',
+            'INVITATION_EXPIRED':
+                'Lời mời đã hết hạn. Hãy nhờ chủ phòng mời lại.',
+            'SCHEDULE_EMAIL_REQUIRED': 'Hãy xác thực email trước khi đặt lịch.',
+            'SCHEDULE_TOO_EARLY': 'Chưa đến giờ mở phòng.',
+            'SCHEDULE_EXPIRED': 'Đã hết thời gian mở phòng theo lịch.',
+            'SCHEDULE_ALREADY_OPENED': 'Phòng đặt lịch đã được mở.',
+            'SCHEDULE_TIME_CONFLICT': 'Thời gian này trùng với lịch đã đặt.',
+            'WRONG_PIN': 'Phòng yêu cầu PIN. Hãy kiểm tra lại mã PIN.',
             'INVALID_PIN': 'Mã phòng hoặc PIN không đúng.',
             'SESSION_INVALID':
                 'Phiên đăng nhập đã hết hiệu lực. Vui lòng đăng nhập lại.',

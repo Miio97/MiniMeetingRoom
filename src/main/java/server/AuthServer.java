@@ -162,6 +162,16 @@ public final class AuthServer implements AutoCloseable {
                         && (!envelope.get("action").isJsonPrimitive()
                                 || !envelope.getAsJsonPrimitive("action").isString()))
                     throw new IllegalArgumentException("Invalid action");
+                if (rooms != null && envelope.has("action")
+                        && envelope.get("action").getAsString().startsWith("AVATAR_")) {
+                    String operation = envelope.get("action").getAsString();
+                    int length = envelope.get("length").getAsInt();
+                    if (length < 0 || length > server.auth.Avatars.LIMIT) throw new IllegalArgumentException();
+                    AuthWire.write(output, rooms.avatars().handle(operation, envelope.get("token").getAsString(),
+                            envelope.get("target").getAsLong(), envelope.get("version").getAsString(),
+                            input, length, rooms::avatarVisible));
+                    return;
+                }
                 if (chats != null
                         && envelope.has("action")
                         && envelope.get("action").getAsString().startsWith("CHAT_")) {

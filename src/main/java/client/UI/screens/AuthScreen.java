@@ -104,11 +104,14 @@ public final class AuthScreen extends HBox {
         switchForm(false);
     }
 
+    private java.io.File selectedAvatar;
+
     private void switchForm(boolean registering) {
         if (pending || disposed) return;
         pendingEmail = "";
         pendingUsername = "";
         pendingRegistrationChallenge = "";
+        selectedAvatar = null;
         beginStep(registering ? Step.REGISTER : Step.LOGIN);
         if (!registering) addSavedAccounts();
         addInput(
@@ -129,6 +132,20 @@ public final class AuthScreen extends HBox {
                 "auth-password");
         if (registering)
             addInput("Nhập lại mật khẩu", "Xác nhận mật khẩu", true, "auth-confirm-password");
+        if (registering && manager.usesSignalingRooms()) {
+            var choose = new Button("Ảnh đại diện (tùy chọn, tối đa 5 MB)");
+            choose.getStyleClass().add("secondary");
+            choose.setOnAction(e -> {
+                if (selectedAvatar != null) {
+                    selectedAvatar = null;
+                    choose.setText("Ảnh đại diện (tùy chọn, tối đa 5 MB)");
+                    return;
+                }
+                selectedAvatar = client.UI.components.ProfilePictures.pick(manager);
+                if (selectedAvatar != null) choose.setText("Đã chọn ảnh · Dùng ảnh mặc định");
+            });
+            form.getChildren().add(choose);
+        }
         finishStep(registering ? "Tạo tài khoản" : "Đăng nhập  →", this::submitCredentials);
         if (!registering) {
             Button forgot = Ui.button("Quên mật khẩu?", "small-button", this::showResetEmail);
@@ -395,10 +412,25 @@ public final class AuthScreen extends HBox {
                     String email = pendingEmail;
                     String username = pendingUsername;
                     String challenge = pendingRegistrationChallenge;
+                    var avatar = selectedAvatar;
                     request(
-                            () -> manager.authClient().verifyRegistration(email, otp, challenge),
+                            () -> {
+                                var verified = manager.authClient().verifyRegistration(email, otp, challenge);
+                                if (verified.success() && avatar != null) {
+                                    try {
+                                        manager.authClient().avatar("AVATAR_UPLOAD", verified.registrationChallenge(),
+                                                0, "", client.UI.components.ProfilePictures.read(avatar));
+                                    } catch (java.io.IOException failure) {
+                                        return new AuthResponse(true, "AVATAR_FAILED", "Đã tạo tài khoản. Hãy tải lại ảnh sau khi đăng nhập.", null, null, null);
+                                    }
+                                }
+                                return verified;
+                            },
                             response -> {
-                                if (response.success()) registrationComplete(username);
+                                if (response.success()) {
+                                    registrationComplete(username);
+                                    if ("AVATAR_FAILED".equals(response.code())) showStatus(response.message(), false);
+                                }
                                 else showStatus(response.message(), false);
                             });
                 });
