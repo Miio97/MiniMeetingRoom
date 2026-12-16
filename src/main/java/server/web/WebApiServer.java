@@ -80,7 +80,7 @@ public final class WebApiServer implements AutoCloseable {
                 response.set("Access-Control-Allow-Origin", origin);
                 response.set("Vary", "Origin");
                 response.set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-                response.set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key");
+                response.set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, X-Avatar-Version, X-Avatar-Target");
             }
             if ("OPTIONS".equals(exchange.getRequestMethod())) {
                 exchange.sendResponseHeaders(204, -1); return;
@@ -118,6 +118,20 @@ public final class WebApiServer implements AutoCloseable {
         if (!allow(exchange.getRemoteAddress().getAddress().getHostAddress(),
                 path.equals("/api/v1/auth") ? 30 : 180, path.equals("/api/v1/auth") ? "auth" : "api"))
             throw new ApiError(429, "RATE_LIMIT");
+        if (path.startsWith("/api/v1/avatar/") && method.equals("POST")) {
+            String action = switch (path.substring("/api/v1/avatar/".length())) {
+                case "get" -> "AVATAR_GET";
+                case "upload" -> "AVATAR_UPLOAD";
+                case "delete" -> "AVATAR_DELETE";
+                default -> throw new ApiError(400, "INVALID_REQUEST");
+            };
+            var headers = exchange.getRequestHeaders();
+            String target = headers.getFirst("X-Avatar-Target");
+            reply(exchange, 200, rooms.avatars().handle(action, bearer(exchange, true),
+                    target == null ? 0 : Long.parseLong(target), headers.getFirst("X-Avatar-Version"),
+                    exchange.getRequestBody(), -1, rooms::avatarVisible));
+            return;
+        }
         if (path.equals("/api/v1/auth") && method.equals("POST")) {
             JsonObject body = body(exchange);
             body.remove("token");
@@ -143,7 +157,8 @@ public final class WebApiServer implements AutoCloseable {
             String action = input.has("action") ? input.get("action").getAsString() : "CREATE_ROOM";
             if (action.equals("LOOKUP_ROOM")) {
                 reply(exchange, 200, Map.of("preview", rooms.lookup(principal,
-                        text(input, "joinCode"), text(input, "pin"))));
+                        text(input, "joinCode"), text(input, "pin"),
+                        input.has("invitationId") ? text(input, "invitationId") : null)));
             } else if (action.equals("CREATE_ROOM")) {
                 String requestId = exchange.getRequestHeaders().getFirst("Idempotency-Key");
                 if (requestId == null) requestId = UUID.randomUUID().toString();

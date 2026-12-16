@@ -585,3 +585,26 @@
     };
   };
 })();
+
+(() => {
+  let context;
+  function unlock() {
+    if (!window.AudioContext) return;
+    context ??= new AudioContext();
+    if (context.state === 'suspended') context.resume().catch(() => {});
+  }
+  window.addEventListener('pointerdown', unlock, { once: true });
+  window.addEventListener('keydown', unlock, { once: true });
+  window.mmrInboxSound = () => {
+    if (context?.state !== 'running') return;
+    const tone = context.createOscillator(), gain = context.createGain();
+    const start = context.currentTime;
+    tone.frequency.setValueAtTime(660, start);
+    tone.frequency.setValueAtTime(880, start + 0.09);
+    gain.gain.setValueAtTime(0.06, start);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.38);
+    tone.connect(gain).connect(context.destination);
+    tone.start(start);
+    tone.stop(start + 0.4);
+  };
+})();

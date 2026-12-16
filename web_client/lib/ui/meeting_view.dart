@@ -384,7 +384,7 @@ class _MeetingState extends State<_Meeting> {
                                                 : math.max(
                                                     30,
                                                     c.maxWidth -
-                                                        (narrow ? 160 : 390) -
+                                                        (narrow ? 208 : 438) -
                                                         (hasGame ? (narrow ? 48 : 132) : 0),
                                                   ),
                                           ),
@@ -437,6 +437,7 @@ class _MeetingState extends State<_Meeting> {
                                             size: 20,
                                           ),
                                         ),
+                                        _bell(context, app),
                                         if (hasGame) _gameControl(narrow),
                                         if (shareInHeader)
                                           Expanded(
@@ -869,18 +870,7 @@ class _MeetingState extends State<_Meeting> {
                                         ),
                                       ),
                                     ),
-                                    child: CircleAvatar(
-                                      radius: c.maxHeight < 180 ? 24 : 40,
-                                      backgroundColor: avatarColor,
-                                      foregroundColor: Colors.white,
-                                      child: Text(
-                                        _initials(name),
-                                        style: TextStyle(
-                                          fontSize: c.maxHeight < 180 ? 18 : 27,
-                                          fontWeight: FontWeight.w500,
-                                        ),
-                                      ),
-                                    ),
+                                    child: _portrait(app, app.personId(person), name, c.maxHeight < 180 ? 24 : 40),
                                   ),
                                   if (primary && c.maxHeight >= 220) ...[
                                     const SizedBox(height: 16),
@@ -1442,6 +1432,8 @@ class _MeetingState extends State<_Meeting> {
     padding: const EdgeInsets.all(12),
     children: [
       if (app.host) ...[
+        ListTile(leading: const Icon(Icons.person_add_alt), title: const Text('Mời qua email'),
+          onTap: () => _inviteDialog(context, app)),
         SwitchListTile(
           title: const Text('Khóa phòng'),
           value: app.room!['locked'] == true,
@@ -1459,6 +1451,7 @@ class _MeetingState extends State<_Meeting> {
         for (final waiting
             in (app.admissionState?['waiting'] as List? ?? []).cast<JsonMap>())
           ListTile(
+            leading: _portrait(app, waiting['userId'], waiting['name'], 18),
             title: Text(waiting['name'] as String),
             subtitle: const Text('Đang chờ duyệt'),
             trailing: Row(
@@ -1496,11 +1489,9 @@ class _MeetingState extends State<_Meeting> {
       for (final person in app.participants)
         ListTile(
           key: ValueKey(person['participantId']),
-          leading: CircleAvatar(
-            child: app.raisedHands.contains(person['participantId'])
-                ? const Icon(Icons.front_hand, size: 20)
-                : Text(_initials(person['displayName'] as String)),
-          ),
+          leading: app.raisedHands.contains(person['participantId'])
+              ? const Icon(Icons.front_hand, size: 20)
+              : _portrait(app, app.personId(person), person['displayName'], 18),
           title: Text(
             '${person['displayName']}${person['participantId'] == app.self ? ' (bạn)' : ''}',
           ),

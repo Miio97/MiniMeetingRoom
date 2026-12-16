@@ -185,7 +185,7 @@ public final class LobbyScreen extends BorderPane {
         code.setText(initialCode);
         code.setPromptText("Ví dụ: MMR-XXXXXXXX");
         code.setId("join-room-identifier");
-        pin.setPromptText("PIN 4–6 số");
+        pin.setPromptText("PIN nếu có");
         pin.setId("join-room-pin");
         VBox codeField = Ui.field("Mã phòng", code);
         VBox pinField = Ui.field("PIN", pin);
@@ -212,7 +212,7 @@ public final class LobbyScreen extends BorderPane {
                         "primary",
                         () -> {
                             codeError.setText(RoomValidation.codeError(code.getText()));
-                            pinError.setText(pin.getText().isEmpty() ? "Nhập PIN." : RoomValidation.pinError(pin.getText()));
+                            pinError.setText(pin.getText().isEmpty() && manager.usesSignalingRooms() ? null : RoomValidation.pinError(pin.getText()));
                             if (codeError.isVisible() || pinError.isVisible()) return;
                             String identifier = code.getText(), roomPin = pin.getText();
                             if (!manager.usesSignalingRooms()) {
@@ -580,7 +580,7 @@ public final class LobbyScreen extends BorderPane {
                 Ui.button(
                         cleaningRooms.contains(room.id())
                                 ? "Đang dọn dữ liệu…"
-                                : canReopen ? "Mở lại phòng" : live ? "Nhập PIN" : "Đã đóng",
+                                : canReopen ? "Mở lại phòng" : live ? "Tham gia" : "Đã đóng",
                         live || canReopen ? "primary" : "secondary",
                         () -> {
                             if (canReopen) {

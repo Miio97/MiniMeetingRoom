@@ -559,19 +559,18 @@ public final class VideoCallController implements AutoCloseable {
         return submit(
                 () -> {
                     requireWanted(wanted);
-                    if (room.get() == null || self.get() == null)
-                        throw new SignalException("NOT_A_MEMBER");
                     if (publisher != null) throw new SignalException("ALREADY_PUBLISHING");
                     stopLocalCamera();
                     try {
                         if (nativeSession == null) nativeSession = new NativeVideoSession();
                         input = source.get();
-                        preview = nativeSession.preview(input, frames(self.get()));
+                        var mailbox = previewFrames();
+                        preview = nativeSession.preview(input, mailbox);
                         requireWanted(wanted);
-                        long before = frames(self.get()).receivedFrames();
+                        long before = mailbox.receivedFrames();
                         input.start();
                         inputStarted = true;
-                        awaitCameraFrame(before, wanted);
+                        awaitCameraFrame(mailbox, before, wanted);
                         activeCamera = true;
                         show(
                                 "Camera xem trước • Chỉ bạn nhìn thấy. Video được gửi khi bạn vào"
@@ -634,6 +633,7 @@ public final class VideoCallController implements AutoCloseable {
     }
 
     private void publishInput(java.util.function.BooleanSupplier wanted) throws Exception {
+        if (room.get() == null || self.get() == null) throw new SignalException("NOT_A_MEMBER");
         sentLayers = Set.of();
         boolean publicationAttempted = false;
         boolean reused = false;
@@ -668,7 +668,7 @@ public final class VideoCallController implements AutoCloseable {
                 long before = frames(self.get()).receivedFrames();
                 input.start();
                 inputStarted = true;
-                awaitCameraFrame(before, wanted);
+                awaitCameraFrame(frames(self.get()), before, wanted);
             }
             if (reused) {
                 requireWanted(wanted);
@@ -731,10 +731,15 @@ public final class VideoCallController implements AutoCloseable {
         if (!wanted.getAsBoolean()) throw new CancellationException();
     }
 
-    private void awaitCameraFrame(long before, java.util.function.BooleanSupplier wanted)
+    public VideoFrameMailbox previewFrames() {
+        String participant = self.get();
+        return frames(participant == null ? "local-preview" : participant);
+    }
+
+    private void awaitCameraFrame(VideoFrameMailbox mailbox, long before, java.util.function.BooleanSupplier wanted)
             throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        while (frames(self.get()).receivedFrames() <= before) {
+        while (mailbox.receivedFrames() <= before) {
             requireWanted(wanted);
             if (closed.get()) throw new SignalException("CONNECTION_CLOSED");
             if (System.nanoTime() >= deadline) throw new IllegalStateException("CAMERA_NO_FRAMES");

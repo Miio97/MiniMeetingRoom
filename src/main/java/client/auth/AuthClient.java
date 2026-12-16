@@ -222,6 +222,30 @@ public final class AuthClient {
         return send(new AuthRequest(action, null, null, null, null, token, parameters));
     }
 
+    public com.google.gson.JsonObject avatar(String action, String token, long target,
+            String version, byte[] image) throws IOException {
+        if (token == null || image != null && image.length > 5 * 1024 * 1024)
+            throw new IOException("Ảnh đại diện không hợp lệ.");
+        try (var socket = connect()) {
+            var output = new DataOutputStream(socket.getOutputStream());
+            var request = new com.google.gson.JsonObject();
+            request.addProperty("action", action);
+            request.addProperty("token", token);
+            request.addProperty("target", target);
+            request.addProperty("version", version);
+            request.addProperty("length", image == null ? 0 : image.length);
+            AuthWire.write(output, request);
+            if (image != null) {
+                output.write(image);
+                output.flush();
+            }
+            var result = AuthWire.read(new DataInputStream(socket.getInputStream()), com.google.gson.JsonObject.class);
+            if (!result.has("success") || !result.get("success").getAsBoolean())
+                throw new IOException("Không thể cập nhật ảnh đại diện.");
+            return result;
+        }
+    }
+
     private AuthResponse send(AuthRequest request) throws IOException {
         AuthResponse response = exchange(request, AuthResponse.class);
         if (response.code() == null

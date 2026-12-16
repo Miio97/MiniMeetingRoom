@@ -215,19 +215,26 @@ void main() {
       await tap(find.text('Tạo phòng mới').first);
       await tester.pumpAndSettle();
       await render('create-room-desktop', const Size(1100, 700));
+      expect(find.text('PIN gồm 4–6 chữ số'), findsNothing);
+      await tap(find.text('Yêu cầu PIN'));
+      await tester.pumpAndSettle();
+      expect(find.text('PIN gồm 4–6 chữ số'), findsOneWidget);
       await tap(find.text('Hủy'));
       await tester.pumpAndSettle();
       await tester.enterText(
         find.byType(TextField).at(0),
         'MMR-ABCD2345EFGH6789',
       );
+      await tester.enterText(find.byType(TextField).at(1), '12');
       await tap(find.widgetWithText(FilledButton, 'Tham gia').first);
       await tester.pumpAndSettle();
-      expect(find.text('Nhập PIN.'), findsOneWidget);
+      expect(find.text('PIN gồm 4–6 chữ số.'), findsOneWidget);
       expect(find.byType(SnackBar), findsNothing);
       await tester.enterText(find.byType(TextField).at(1), '1234');
       await tester.pumpAndSettle();
-      expect(find.text('Nhập PIN.'), findsNothing);
+      expect(find.text('PIN gồm 4–6 chữ số.'), findsNothing);
+      await tester.enterText(find.byType(TextField).at(1), '');
+      await tester.pumpAndSettle();
       final beforeNotice = tester.getRect(fields.first);
       await app.perform(() async => app.success('Đã lưu thay đổi.'));
       await tester.pump();

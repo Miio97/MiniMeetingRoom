@@ -45,7 +45,7 @@ class CalendarController extends AppController {
   }
 
   @override
-  Future<void> bookSchedule(String title, String start, String end) async {
+  Future<void> bookSchedule(String title, String start, String end, [String pin = '']) async {
     items.add({
       'title': title,
       'joinCode': 'MMR-ABCD2345EFGH6789',

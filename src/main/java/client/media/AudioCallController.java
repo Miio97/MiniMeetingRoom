@@ -397,7 +397,7 @@ public final class AudioCallController implements AutoCloseable {
         wanted();
         if (consent.read().access() != MicrophoneConsentStore.Access.ALLOWED)
             throw new SignalException("MICROPHONE_PERMISSION_REQUIRED");
-        if (room.get() == null) throw new SignalException("NOT_A_MEMBER");
+        if (entered && room.get() == null) throw new SignalException("NOT_A_MEMBER");
         boolean attempted = false;
         try {
             if (!headless && selectedMicrophone == null) {
@@ -434,6 +434,7 @@ public final class AudioCallController implements AutoCloseable {
     }
 
     private void publish() throws Exception {
+        if (room.get() == null || self.get() == null) throw new SignalException("NOT_A_MEMBER");
         boolean reused = false;
         wanted();
         if (canReusePublisher()) {

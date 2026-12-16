@@ -14,6 +14,9 @@ import '../signaling/signaling_client.dart';
 
 part 'browser_files.dart';
 
+@JS('mmrInboxSound')
+external void playInboxSound();
+
 VoidCallback listenBoardPaste(void Function(PickedFile) paste) {
   final listener = ((web.ClipboardEvent event) {
     final file = event.clipboardData?.files.item(0);

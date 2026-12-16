@@ -50,6 +50,32 @@ class ApiClient {
     return value;
   }
 
+  Future<JsonMap> avatar(
+    String action, {
+    int target = 0,
+    String version = '',
+    Uint8List? image,
+    String? ticket,
+  }) async {
+    final response = await _http
+        .post(
+          base.resolve('/api/v1/avatar/$action'),
+          headers: {
+            'Authorization': 'Bearer ${ticket ?? token}',
+            'Content-Type': 'application/octet-stream',
+            'X-Avatar-Target': '$target',
+            if (version.isNotEmpty) 'X-Avatar-Version': version,
+          },
+          body: image ?? Uint8List(0),
+        )
+        .timeout(const Duration(seconds: 25));
+    final value = jsonDecode(utf8.decode(response.bodyBytes)) as JsonMap;
+    if (response.statusCode != 200 || value['success'] != true) {
+      throw MeetingException(value['code'] as String? ?? 'INVALID_AVATAR');
+    }
+    return value;
+  }
+
   Future<Uint8List> transfer(Uint8List body) async {
     final result = await _http
         .post(

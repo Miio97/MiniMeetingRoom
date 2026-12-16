@@ -82,6 +82,9 @@ public final class Sidebar extends VBox {
 
         getChildren().addAll(brandRow, sectionLabel, lobbyNav, settingsNav, Ui.spacer());
 
+        if (manager.usesSignalingRooms() && manager.sessionToken() != null)
+            getChildren().add(3, InboxView.bell(manager));
+
         // Footer: Profile người dùng + Nút đăng xuất
         Label name = Ui.label(manager.user(), "user-name");
         name.setWrapText(false);
@@ -91,7 +94,7 @@ public final class Sidebar extends VBox {
         profileText.setMinWidth(0);
         HBox.setHgrow(profileText, Priority.ALWAYS);
 
-        profile = Ui.row(8, Ui.avatar(manager.user(), 36), profileText);
+        profile = Ui.row(8, manager.pictures().self(36), profileText);
         profile.setAlignment(Pos.CENTER_LEFT);
         profile.setMinWidth(0);
         GridPane.setHgrow(profile, Priority.ALWAYS);

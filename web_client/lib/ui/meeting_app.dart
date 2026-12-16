@@ -15,6 +15,7 @@ import '../signaling/signaling_client.dart';
 import '../state/app_controller.dart';
 
 part 'auth_view.dart';
+part 'account_features.dart';
 part 'auth_art.dart';
 part 'workspace_view.dart';
 part 'schedule_view.dart';
