@@ -4,13 +4,18 @@ import 'package:flutter/widgets.dart';
 
 import '../core/api_client.dart';
 import '../media/meeting_media.dart';
+
 import '../signaling/signaling_client.dart';
+
+VoidCallback listenBoardPaste(void Function(PickedFile) paste) => () {};
 
 MeetingMedia createMedia(SignalingClient signal, ApiClient api) =>
     _UnavailableMedia();
-Widget mediaView(MediaFeed feed, {Key? key}) => const SizedBox();
+Widget mediaView(MediaFeed feed, {Key? key, String? label}) => const SizedBox();
 Widget effectStudio(String user, String catalog, {bool meeting = false}) => const SizedBox();
 void effectPermission(bool allowed, bool leave) {}
+void playInboxSound() {}
+
 Future<PickedFile?> pickFile(int maximum) async => null;
 Future<void> saveFile(String name, Uint8List bytes) async {}
 

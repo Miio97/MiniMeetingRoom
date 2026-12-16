@@ -1,5 +1,7 @@
 package client.UI.screens;
 
+import client.UI.components.ToastLayer;
+
 import client.UI.SceneManager;
 import client.UI.ThemeManager;
 import client.UI.components.*;
@@ -415,14 +417,9 @@ public final class SettingsScreen extends BorderPane {
                                     Platform.runLater(
                                             () -> {
                                                 if (failure != null)
-                                                    audioStatus.setText(
-                                                            "Không lưu được thiết bị âm thanh. Hãy"
-                                                                    + " thử lại.");
+                                                    ToastLayer.on(this).error("Không lưu được thiết bị âm thanh. Hãy thử lại.");
                                                 else
-                                                    audioStatus.setText(
-                                                            "Đã chọn thiết bị. Nếu mic không nhận"
-                                                                + " tiếng, kiểm tra nút mute và mức"
-                                                                + " Input trong Windows.");
+                                                    ToastLayer.on(this).success("Thành công", "Đã chọn thiết bị âm thanh.");
                                             }));
                 });
         return combo;

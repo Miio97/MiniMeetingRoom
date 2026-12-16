@@ -178,7 +178,7 @@ public final class ChatPanel extends BorderPane {
                             Platform.runLater(
                                     () -> {
                                         if (!disposed)
-                                            status.setText(SceneManager.connectionError(error));
+                                            ToastLayer.forView(ChatPanel.this).error(SceneManager.connectionError(error));
                                     });
                             return null;
                         });
@@ -192,7 +192,7 @@ public final class ChatPanel extends BorderPane {
             if (disposed) return;
             older.setDisable(false);
             if (error != null) {
-                status.setText(SceneManager.connectionError(error));
+                ToastLayer.forView(ChatPanel.this).error(SceneManager.connectionError(error));
                 return;
             }
             append(batch, false);
@@ -332,7 +332,7 @@ public final class ChatPanel extends BorderPane {
                                                             SceneManager.connectionError(cause));
                                                 }
                                             } else {
-                                                status.setText(SceneManager.connectionError(cause));
+                                                ToastLayer.forView(ChatPanel.this).error(SceneManager.connectionError(cause));
                                             }
                                         });
                                 return null;
@@ -352,7 +352,7 @@ public final class ChatPanel extends BorderPane {
                         if (disposed) return;
                         sending = false;
                         updateControls();
-                        status.setText(SceneManager.connectionError(error));
+                        ToastLayer.forView(ChatPanel.this).error(SceneManager.connectionError(error));
                     });
         }
     }
@@ -425,7 +425,7 @@ public final class ChatPanel extends BorderPane {
                                                                 row.nonce(), row.message(), text);
                                                 replaceRow(row.nonce(), failed);
                                                 pending.put(row.nonce(), failed);
-                                                status.setText(SceneManager.connectionError(cause));
+                                                ToastLayer.forView(ChatPanel.this).error(SceneManager.connectionError(cause));
                                             }
                                         }));
     }

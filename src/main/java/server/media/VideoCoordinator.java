@@ -59,6 +59,7 @@ public final class VideoCoordinator implements AutoCloseable {
         body.addProperty("room", member.roomId());
         body.addProperty("participant", member.participantId());
         body.addProperty("generation", member.generation());
+        if (member.roomType() == common.meeting.RoomType.SOCIAL) body.addProperty("grid", true);
         return body;
     }
 
@@ -112,6 +113,13 @@ public final class VideoCoordinator implements AutoCloseable {
                                 ? "AUDIO"
                                 : request.type().startsWith("SCREEN_") ? "SCREEN" : "VIDEO";
         switch (request.type()) {
+            case "DIRECT_ANSWER", "DIRECT_RELAY" -> {
+                boolean answer = request.type().equals("DIRECT_ANSWER");
+                rooms.directSignal(connection.id(), member.roomId(),
+                        answer ? text(request.body(), "publication", 96) : null,
+                        answer ? text(request.body(), "sdp", 110000) : null);
+                return new JsonObject();
+            }
             case "MEDIA_WATCH" -> {
                 watching.add(connection.id());
                 JsonObject snapshot = sourceSnapshot;
@@ -180,7 +188,7 @@ public final class VideoCoordinator implements AutoCloseable {
                     "SCREEN_UNSUBSCRIBE",
                     "SCREEN_AUDIO_UNSUBSCRIBE" -> {
                 var ids = request.body().getAsJsonArray("transports");
-                if (ids == null || ids.size() > (kind.equals("AUDIO") ? 50 : 6))
+                if (ids == null || ids.size() > (kind.equals("AUDIO") ? 50 : kind.equals("VIDEO") && member.roomType() == common.meeting.RoomType.SOCIAL ? 12 : 6))
                     throw new SignalException("INVALID_REQUEST");
                 for (var id : ids)
                     if (!id.isJsonPrimitive()
@@ -240,7 +248,11 @@ public final class VideoCoordinator implements AutoCloseable {
                                 request.type().endsWith("_PUBLISH") ? "publish" : "subscribe",
                                 member);
                 body.addProperty("kind", kind);
-                body.addProperty("transport", request.requestId());
+                boolean direct = request.type().endsWith("_PUBLISH")
+                        && request.body().has("direct") && request.body().get("direct").getAsBoolean()
+                        && rooms.directAllowed(connection.id(), member.roomId());
+                body.addProperty("transport", (direct ? "d_" : "") + request.requestId());
+                if (direct) body.addProperty("direct", true);
                 body.addProperty("sdp", text(request.body(), "sdp", 110000));
                 if (request.body().has("simulcast")) body.addProperty("simulcast", request.body().get("simulcast").getAsBoolean());
                 if (request.body().has("layer")) body.addProperty("layer", text(request.body(), "layer", 8));

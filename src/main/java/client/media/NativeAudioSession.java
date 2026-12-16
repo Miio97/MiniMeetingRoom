@@ -13,44 +13,43 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/**
- * Separate capture/playout factories: a receive anchor cannot commit the capture factory to CUSTOM
- * input.
- */
+/** A single capture endpoint feeds both the outgoing WebRTC track and local recording. */
 public final class NativeAudioSession implements AutoCloseable {
     private final AudioDeviceModuleBase audio;
     private final PeerConnectionFactory factory;
-    private final AudioTrackSource source;
+    private final CustomAudioSource source;
     private final AudioTrack track;
     private final Set<Peer> peers = ConcurrentHashMap.newKeySet();
     private final AtomicBoolean closed = new AtomicBoolean();
     private final boolean physicalPlayback;
     private final AudioDevice playbackDevice;
     private boolean playbackStarted;
-    private final boolean physicalCapture;
+    private final MicrophoneCapture microphoneInput;
 
     public NativeAudioSession(
             boolean headless, boolean capture, AudioDevice microphone, AudioDevice speaker) {
-        // Receive sessions use HeadlessAudioDeviceModule and render scaled PCM via SourceDataLine
-        // so each remote peer supports independent 0-200% gain without double playback.
-        AudioDeviceModuleBase adm =
-                (headless || !capture) ? new HeadlessAudioDeviceModule() : new AudioDeviceModule();
+        this(headless, capture, microphone, speaker, null);
+    }
+
+    NativeAudioSession(boolean headless, boolean capture, AudioDevice microphone,
+                       AudioDevice speaker, AudioRecorder inputDevice) {
+        // The factory must not open another mic. Local device tracks do not expose
+        // the captured PCM through a remote AudioTrackSink.
+        AudioDeviceModuleBase adm = new HeadlessAudioDeviceModule();
         PeerConnectionFactory created = null;
-        AudioTrackSource input = null;
+        CustomAudioSource input = null;
         AudioTrack local = null;
         AudioDevice output = null;
         try {
-            // Factory initialization selects Windows' communications defaults.
-            // Apply the user's devices afterwards, before any stream opens, so an
-            // HDMI communications endpoint cannot silently replace their speakers.
             created = new PeerConnectionFactory(adm);
-            if (!headless && capture) {
+            if (!headless && capture && inputDevice == null) {
                 AudioDevice selected =
                         microphone != null
                                 ? microphone
                                 : MediaDevices.getDefaultAudioCaptureDevice();
                 if (selected == null) throw new IllegalStateException("MICROPHONE_OPEN_FAILED");
-                adm.setRecordingDevice(selected);
+                inputDevice = new AudioRecorder();
+                inputDevice.setAudioDevice(selected);
             }
             if (!headless && !capture) {
                 AudioDevice selected =
@@ -59,10 +58,7 @@ public final class NativeAudioSession implements AutoCloseable {
                 output = selected;
                 adm.setPlayoutDevice(selected);
             }
-            if (capture && !headless) {
-                AudioOptions options = microphoneOptions();
-                input = created.createAudioSource(options);
-            } else input = new CustomAudioSource();
+            input = new CustomAudioSource();
             local =
                     created.createAudioTrack(
                             capture ? "microphone" : "receive-audio-anchor", input);
@@ -78,23 +74,12 @@ public final class NativeAudioSession implements AutoCloseable {
         source = input;
         track = local;
         physicalPlayback = !headless && !capture;
-        physicalCapture = !headless && capture;
+        microphoneInput = inputDevice == null ? null : new MicrophoneCapture(inputDevice, this::push);
         playbackDevice = output;
     }
 
     public Peer publisher() {
         return new Peer(track, true, (data, bits, rate, channels, frames) -> {});
-    }
-
-    static AudioOptions microphoneOptions() {
-        AudioOptions options = new AudioOptions();
-        // A send-only factory has no render stream. Windows' built-in AEC then
-        // refuses StartRecording. Do not open an idle speaker to satisfy it.
-        options.echoCancellation = false;
-        options.autoGainControl = false;
-        options.noiseSuppression = true;
-        options.highpassFilter = true;
-        return options;
     }
 
     public Peer subscriber(java.util.function.LongConsumer received) {
@@ -103,17 +88,26 @@ public final class NativeAudioSession implements AutoCloseable {
     }
 
     public void push(byte[] pcm) {
-        if (source instanceof CustomAudioSource custom && !closed.get())
-            custom.pushAudio(pcm, 16, 48000, 1, 480);
+        pushPcm(pcm, 1);
     }
 
     public void pushSystemAudio(byte[] pcm) {
         if (pcm.length != 1920) throw new IllegalArgumentException("SYSTEM_AUDIO_FAILED");
-        if (source instanceof CustomAudioSource custom && !closed.get())
-            custom.pushAudio(pcm, 16, 48000, 2, 480);
+        pushPcm(pcm, 2);
     }
 
-    public final class Peer implements PeerConnectionObserver, AutoCloseable {
+    private void pushPcm(byte[] pcm, int channels) {
+        if (closed.get()) return;
+        for (Peer peer : peers) {
+            if (peer.sending && !peer.inputPaused && !peer.closing.get()) {
+                source.pushAudio(pcm, 16, 48000, channels, 480);
+                client.recording.RecordingAudio.offer(this, pcm, 16, 48000, channels, 480, 1.0);
+                return;
+            }
+        }
+    }
+
+    public final class Peer implements PeerConnectionObserver, AutoCloseable, DirectMedia.Peer {
         private final RTCPeerConnection connection;
         private final AudioTrackSink binding;
         private final AtomicBoolean closing = new AtomicBoolean();
@@ -126,7 +120,7 @@ public final class NativeAudioSession implements AutoCloseable {
         private volatile RTCPeerConnectionState state = RTCPeerConnectionState.NEW;
         private final boolean sending;
         private RTCRtpSender sender;
-        private boolean inputPaused;
+        private volatile boolean inputPaused;
         private volatile boolean presentationPaused;
         private volatile double gain = 1.0;
         private SourceDataLine playbackLine;
@@ -153,6 +147,7 @@ public final class NativeAudioSession implements AutoCloseable {
             this.binding =
                     (data, bits, rate, channels, frames) -> {
                         if (!closing.get() && !presentationPaused && frames > 0) {
+                            if (!publisher) client.recording.RecordingAudio.offer(this, data, bits, rate, channels, frames, gain);
                             sink.onData(data, bits, rate, channels, frames);
                             if (physicalPlayback && !publisher) {
                                 writeScaledPcm(data, bits, rate, channels, frames);
@@ -205,11 +200,9 @@ public final class NativeAudioSession implements AutoCloseable {
         public void pauseInput() {
             synchronized (statsLifecycle) {
                 if (!sending || closing.get() || inputPaused) return;
-                // StopRecording closes the capture endpoint. Merely muting a track would still
-                // record.
-                if (physicalCapture) audio.stopRecording();
-                sender.replaceTrack(null);
                 inputPaused = true;
+                if (microphoneInput != null) microphoneInput.stop();
+                sender.replaceTrack(null);
             }
         }
 
@@ -218,11 +211,8 @@ public final class NativeAudioSession implements AutoCloseable {
                 if (!sending || closing.get() || !inputPaused)
                     throw new IllegalStateException("AUDIO_REUSE_UNAVAILABLE");
                 sender.replaceTrack(track);
-                if (physicalCapture) {
-                    audio.initRecording();
-                    audio.startRecording();
-                }
                 inputPaused = false;
+                if (microphoneInput != null) microphoneInput.start();
                 rtpWatchdog.reset(System.nanoTime());
             }
         }
@@ -297,12 +287,19 @@ public final class NativeAudioSession implements AutoCloseable {
             receiver.dispose();
         }
 
-        public String offer() throws Exception {
+        public String offer() throws Exception { return describe(false); }
+
+        public String accept(String sdp) throws Exception {
+            set(new RTCSessionDescription(RTCSdpType.OFFER, sdp), true);
+            String answer = describe(true);
+            if (physicalPlayback) playbackStarted = true;
+            return answer;
+        }
+
+        private String describe(boolean answering) throws Exception {
             CompletableFuture<RTCSessionDescription> offer = new CompletableFuture<>();
             pending.add(offer);
-            connection.createOffer(
-                    new RTCOfferOptions(),
-                    new CreateSessionDescriptionObserver() {
+            var observer = new CreateSessionDescriptionObserver() {
                         public void onSuccess(RTCSessionDescription value) {
                             offer.complete(value);
                         }
@@ -311,7 +308,9 @@ public final class NativeAudioSession implements AutoCloseable {
                             offer.completeExceptionally(
                                     new IllegalStateException("VIDEO_OFFER_FAILED"));
                         }
-                    });
+                    };
+            if (answering) connection.createAnswer(new RTCAnswerOptions(), observer);
+            else connection.createOffer(new RTCOfferOptions(), observer);
             try {
                 set(offer.get(10, TimeUnit.SECONDS), false);
                 gathered.get(10, TimeUnit.SECONDS);
@@ -323,6 +322,10 @@ public final class NativeAudioSession implements AutoCloseable {
 
         public void answer(String sdp) throws Exception {
             set(new RTCSessionDescription(RTCSdpType.ANSWER, sdp), true);
+            synchronized (statsLifecycle) {
+                if (sending && microphoneInput != null && !closing.get() && !inputPaused)
+                    microphoneInput.start();
+            }
             if (!sending && physicalPlayback && !playbackStarted) {
                 playbackStarted = true;
             }
@@ -441,6 +444,7 @@ public final class NativeAudioSession implements AutoCloseable {
             closePlaybackLine();
 
             synchronized (statsLifecycle) {
+                if (sending && microphoneInput != null) microphoneInput.stop();
                 connection.close();
                 if (sender != null) {
                     sender.dispose();
@@ -471,8 +475,6 @@ public final class NativeAudioSession implements AutoCloseable {
     public void close() {
         if (!closed.compareAndSet(false, true)) return;
         peers.forEach(Peer::close);
-        // Closing the last peer already stops WebRTC's ADM. A second explicit
-        // stop fails on Windows; factory disposal owns the remaining teardown.
         track.dispose();
         source.dispose();
         factory.dispose();

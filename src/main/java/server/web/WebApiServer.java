@@ -19,6 +19,8 @@ import java.io.*;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
 import java.sql.SQLException;
 import java.util.*;
 import java.util.concurrent.*;
@@ -78,7 +80,7 @@ public final class WebApiServer implements AutoCloseable {
                 response.set("Access-Control-Allow-Origin", origin);
                 response.set("Vary", "Origin");
                 response.set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-                response.set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key");
+                response.set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, X-Avatar-Version, X-Avatar-Target");
             }
             if ("OPTIONS".equals(exchange.getRequestMethod())) {
                 exchange.sendResponseHeaders(204, -1); return;
@@ -116,6 +118,20 @@ public final class WebApiServer implements AutoCloseable {
         if (!allow(exchange.getRemoteAddress().getAddress().getHostAddress(),
                 path.equals("/api/v1/auth") ? 30 : 180, path.equals("/api/v1/auth") ? "auth" : "api"))
             throw new ApiError(429, "RATE_LIMIT");
+        if (path.startsWith("/api/v1/avatar/") && method.equals("POST")) {
+            String action = switch (path.substring("/api/v1/avatar/".length())) {
+                case "get" -> "AVATAR_GET";
+                case "upload" -> "AVATAR_UPLOAD";
+                case "delete" -> "AVATAR_DELETE";
+                default -> throw new ApiError(400, "INVALID_REQUEST");
+            };
+            var headers = exchange.getRequestHeaders();
+            String target = headers.getFirst("X-Avatar-Target");
+            reply(exchange, 200, rooms.avatars().handle(action, bearer(exchange, true),
+                    target == null ? 0 : Long.parseLong(target), headers.getFirst("X-Avatar-Version"),
+                    exchange.getRequestBody(), -1, rooms::avatarVisible));
+            return;
+        }
         if (path.equals("/api/v1/auth") && method.equals("POST")) {
             JsonObject body = body(exchange);
             body.remove("token");
@@ -141,7 +157,8 @@ public final class WebApiServer implements AutoCloseable {
             String action = input.has("action") ? input.get("action").getAsString() : "CREATE_ROOM";
             if (action.equals("LOOKUP_ROOM")) {
                 reply(exchange, 200, Map.of("preview", rooms.lookup(principal,
-                        text(input, "joinCode"), text(input, "pin"))));
+                        text(input, "joinCode"), text(input, "pin"),
+                        input.has("invitationId") ? text(input, "invitationId") : null)));
             } else if (action.equals("CREATE_ROOM")) {
                 String requestId = exchange.getRequestHeaders().getFirst("Idempotency-Key");
                 if (requestId == null) requestId = UUID.randomUUID().toString();
@@ -239,20 +256,32 @@ public final class WebApiServer implements AutoCloseable {
             throw new ApiError(401, "AUTH_REQUIRED");
         return value.substring(7);
     }
+    private record AssetStamp(Path path, long size, FileTime modified) {}
+    private List<AssetStamp> webAssets = List.of();
     private String webBuild;
-    private synchronized String webBuild() throws IOException {
-        if (webBuild != null) return webBuild;
+    private synchronized String webBuild(boolean openingPage) throws IOException {
+        // A Flutter build may be replaced while meetings are running. Check
+        // the file list on navigation only, never rehash the SDK per request.
+        if (webBuild != null && !openingPage) return webBuild;
+        var assets = new ArrayList<AssetStamp>();
+        try (var paths = Files.walk(staticRoot)) {
+            for (var path : paths.sorted().toList()) {
+                var attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                if (attrs.isRegularFile()) assets.add(new AssetStamp(path, attrs.size(), attrs.lastModifiedTime()));
+            }
+        }
+        if (webBuild != null && webAssets.equals(assets)) return webBuild;
         try {
             var digest = java.security.MessageDigest.getInstance("SHA-256");
-            if (Files.isDirectory(staticRoot)) try (var paths = Files.walk(staticRoot)) {
-                for (var path : paths.filter(Files::isRegularFile).sorted().toList()) {
-                    digest.update(staticRoot.relativize(path).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                    try (var stream = Files.newInputStream(path)) {
-                        byte[] buffer = new byte[65536]; int count;
-                        while ((count = stream.read(buffer)) >= 0) digest.update(buffer, 0, count);
-                    }
+            byte[] buffer = new byte[65536];
+            for (var asset : assets) {
+                digest.update(staticRoot.relativize(asset.path()).toString().getBytes(StandardCharsets.UTF_8));
+                try (var stream = Files.newInputStream(asset.path())) {
+                    int count;
+                    while ((count = stream.read(buffer)) >= 0) digest.update(buffer, 0, count);
                 }
             }
+            webAssets = assets;
             return webBuild = java.util.HexFormat.of().formatHex(digest.digest()).substring(0, 24);
         } catch (java.security.NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
     }
@@ -260,7 +289,7 @@ public final class WebApiServer implements AutoCloseable {
     private void staticFile(HttpExchange exchange) throws IOException {
         if (!exchange.getRequestMethod().equals("GET")) throw new ApiError(405, "METHOD_NOT_ALLOWED");
         String relative = exchange.getRequestURI().getPath();
-        String build = webBuild();
+        String build = webBuild(relative.equals("/") || relative.equals("/index.html"));
         boolean versioned = relative.startsWith("/_build/" + build + "/");
         if (versioned) relative = relative.substring(("/_build/" + build).length());
         else if (relative.startsWith("/_build/")) throw new ApiError(404, "BUILD_EXPIRED");
@@ -287,7 +316,9 @@ public final class WebApiServer implements AutoCloseable {
             exchange.sendResponseHeaders(304, -1); return;
         }
         if (name.equals("index.html")) {
-            byte[] html = Files.readString(file).replace("<base href=\"/\">", "<base href=\"/_build/" + build + "/\">")
+            String base = "<base href=\"/_build/" + build + "/\">";
+            byte[] html = Files.readString(file).replace("<base href=\"/\" data-versioned>", base)
+                    .replace("<base href=\"/\">", base)
                     .getBytes(java.nio.charset.StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(200, html.length);
             exchange.getResponseBody().write(html);

@@ -116,7 +116,7 @@ public final class SignalingServer implements AutoCloseable {
     private static final long DATABASE_GRACE_NS = TimeUnit.MINUTES.toNanos(2);
     private static final java.util.Set<String> MEDIA_ACTIONS =
             java.util.Set.of(
-                    "MEDIA_WATCH",
+                    "DIRECT_ANSWER", "DIRECT_RELAY", "MEDIA_WATCH",
                     "VIDEO_PUBLISH",
                     "VIDEO_SUBSCRIBE",
                     "VIDEO_UNSUBSCRIBE",
@@ -145,7 +145,10 @@ public final class SignalingServer implements AutoCloseable {
             java.util.Set.of("CHAT_SEND", "CHAT_HISTORY", "CHAT_STATUS",
                     "STAGE_WATCH", "SPEECH_STATE", "FILES_WATCH",
                     "HAND_SET", "HAND_LOWER", "REACTION_SEND",
-                    "WB_STROKE", "WB_UNDO", "WB_ERASE", "WB_CLEAR", "WB_PERMISSION", "WB_TEXT_UPDATE", "DOC_GET", "DOC_SAVE", "INTERACTION_SYNC");
+                    "GAME_OPEN", "GAME_START", "GAME_CLOSE",
+                    "WB_STROKE", "WB_UNDO", "WB_ERASE", "WB_CLEAR", "WB_PERMISSION", "WB_TEXT_UPDATE", "DOC_GET", "DOC_SAVE", "INTERACTION_SYNC",
+                    "RECORDING_SYNC", "RECORDING_REQUEST", "RECORDING_PERMISSION", "RECORDING_START",
+                    "RECORDING_PAUSE", "RECORDING_RESUME", "RECORDING_STOP");
     private static final java.util.Set<String> DATABASE_GRACE_ACTIONS =
             java.util.Set.of(
                     "VIDEO_STATE",
@@ -266,6 +269,14 @@ public final class SignalingServer implements AutoCloseable {
         Connection connection = clients.get(connectionId);
         if (connection != null && connection.principal != null)
             connection.send(connection.message(type, null, roomId, revision, body));
+    }
+
+    public void inboxChanged(long owner, JsonObject change) {
+        for (var client : clients.values()) {
+            var session = client.principal;
+            if (session != null && session.userId() == owner)
+                client.event("INBOX_CHANGED", null, null, change);
+        }
     }
 
     boolean isConnected(String connectionId) {

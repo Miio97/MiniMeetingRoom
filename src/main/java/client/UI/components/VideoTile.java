@@ -77,6 +77,10 @@ public final class VideoTile extends StackPane {
         pulse = new Timeline();
     }
 
+    public void portrait(ProfilePictures pictures, long userId) {
+        pictures.attach(placeholder, userId);
+    }
+
     private StackPane avatar(String displayName) {
         var size = Bindings.min(76, Bindings.max(32, heightProperty().subtract(68)));
         var circle = new Circle();

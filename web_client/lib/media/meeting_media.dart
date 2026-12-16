@@ -26,8 +26,10 @@ abstract class MeetingMedia extends ChangeNotifier {
   JsonMap? get network => null;
   Future<void> toggle(String kind);
   Future<void> reconcile(JsonMap sources);
-  void visibleVideos(Set<String> visible, String? focus) {}
+  void visibleVideos(Set<String> visible, String? focus, [String layer = 'low']) {}
   void sourcePolicy(JsonMap body) {}
+  void personalRoom(bool enabled, bool paired, bool sharing) {}
+  Future<void> directEvent(String type, JsonMap body) async {}
   Future<void> stop(String kind, {bool notifyServer = true});
   Future<void> reset();
   Future<void> enablePlayback();

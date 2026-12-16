@@ -2,6 +2,7 @@ package server.meeting;
 
 import common.meeting.RoomStatus;
 import common.meeting.ScheduledMeeting;
+import common.meeting.RoomType;
 
 import server.auth.ConnectionProvider;
 import server.auth.EmailOtpService;
@@ -60,7 +61,7 @@ public final class RoomRepository {
     private static final String ROOM_SELECT =
             "SELECT r.Ma_Phong, x.Room_Opaque_ID, r.Ma_Phong_Tham_Gia, r.Ten_Phong, r.Ma_PIN_Bam,"
                     + " r.Ma_Chu_Phong, r.Trang_Thai, r.Da_Khoa, r.So_Nguoi_Toi_Da, x.Instance_ID,"
-                    + " x.Server_Epoch, r.Ngay_Tao FROM Phong_Hop r JOIN MMR_Phong_Van_Hanh x ON"
+                    + " x.Server_Epoch, r.Ngay_Tao, r.Ma_Loai_Phong FROM Phong_Hop r JOIN MMR_Phong_Van_Hanh x ON"
                     + " x.Ma_Phong=r.Ma_Phong ";
     private final ConnectionProvider connections;
     private final boolean routines;
@@ -155,7 +156,7 @@ public final class RoomRepository {
                         successor == null ? null : successor.sessionId(),
                         successor == null ? null : successor.userId(),
                         successor == null ? null : successor.tokenHash());
-        return RoomRoutineClient.room(reply.result());
+        return RoomRoutineClient.room(reply.result(), room.roomType());
     }
 
     server.auth.ConnectionProvider connections() {
@@ -248,7 +249,7 @@ public final class RoomRepository {
                                 "SELECT COUNT(*) FROM information_schema.ROUTINES WHERE"
                                     + " ROUTINE_SCHEMA=DATABASE() AND ROUTINE_TYPE='PROCEDURE' AND"
                                     + " ROUTINE_NAME IN"
-                                    + " ('mmr_create_room_v1','mmr_join_room_v1','mmr_exit_room_v1','mmr_internal_session_v1','mmr_internal_receipt_v1','mmr_internal_result_v1')")) {
+                                    + " ('mmr_create_room_v2','mmr_join_room_v1','mmr_exit_room_v1','mmr_internal_session_v1','mmr_internal_receipt_v1','mmr_internal_result_v1')")) {
                     if (!rows.next() || rows.getInt(1) != 6)
                         throw new SQLException("ROOM_ROUTINES_NOT_READY");
                 }
@@ -302,13 +303,14 @@ public final class RoomRepository {
             String pinHash,
             int capacity,
             boolean locked,
+            RoomType roomType,
             boolean admissionAllowed,
             Instant now)
             throws SQLException {
         if (routines) {
             var reply =
                     routineClient.invoke(
-                            "mmr_create_room_v1",
+                            "mmr_create_room_v2",
                             principal.sessionId(),
                             principal.userId(),
                             principal.tokenHash(),
@@ -323,8 +325,8 @@ public final class RoomRepository {
                             capacity,
                             locked,
                             participantPolicy,
-                            admissionAllowed);
-            return new CreateResult(RoomRoutineClient.room(reply.result()), reply.replay());
+                            admissionAllowed, roomType.id);
+            return new CreateResult(RoomRoutineClient.room(reply.result(), roomType), reply.replay());
         }
         return transaction(
                 connection -> {
@@ -340,8 +342,8 @@ public final class RoomRepository {
                             connection.prepareStatement(
                                     "INSERT INTO Phong_Hop (Ma_Phong_Tham_Gia, Ten_Phong,"
                                         + " Ma_PIN_Bam, Ma_Chu_Phong, Trang_Thai, Da_Khoa,"
-                                        + " So_Nguoi_Toi_Da, Ngay_Tao) VALUES (?, ?, ?, ?, 'CHO',"
-                                        + " ?, ?, ?)",
+                                        + " So_Nguoi_Toi_Da, Ngay_Tao, Ma_Loai_Phong) VALUES (?, ?, ?, ?, 'CHO',"
+                                        + " ?, ?, ?, ?)",
                                     Statement.RETURN_GENERATED_KEYS)) {
                         statement.setString(1, code);
                         statement.setString(2, name);
@@ -350,6 +352,7 @@ public final class RoomRepository {
                         statement.setBoolean(5, locked);
                         statement.setInt(6, capacity);
                         timestamp(statement, 7, now);
+                        statement.setInt(8, roomType.id);
                         statement.executeUpdate();
                         id = generated(statement);
                     }
@@ -506,7 +509,7 @@ public final class RoomRepository {
                                     previous.capacity(),
                                     instance,
                                     epoch,
-                                    previous.createdAt()),
+                                    previous.createdAt(), previous.roomType()),
                             false);
                 });
     }
@@ -530,7 +533,7 @@ public final class RoomRepository {
                 participantId,
                 instanceId,
                 epoch,
-                now);
+                now, RoomType.MEETING);
     }
 
     JoinResult join(
@@ -542,7 +545,7 @@ public final class RoomRepository {
             String participantId,
             String instanceId,
             String epoch,
-            Instant now)
+            Instant now, RoomType type)
             throws SQLException {
         if (routines) {
             var reply =
@@ -562,7 +565,7 @@ public final class RoomRepository {
                             participantPolicy);
             var value = reply.result();
             return new JoinResult(
-                    RoomRoutineClient.room(value),
+                    RoomRoutineClient.room(value, type),
                     value.get("membershipId").getAsLong(),
                     value.get("participantId").getAsString(),
                     reply.replay(),
@@ -961,7 +964,7 @@ public final class RoomRepository {
                 rows.getInt(9),
                 rows.getString(10),
                 rows.getString(11),
-                rows.getTimestamp(12, utc()).toInstant().toString());
+                rows.getTimestamp(12, utc()).toInstant().toString(), RoomType.byId(rows.getInt(13)));
     }
 
 
@@ -980,7 +983,7 @@ public final class RoomRepository {
             throws SQLException {
         try (var connection = connections.getConnection();
                 var query = connection.prepareStatement("""
-                        SELECT p.Ma_Phong_Tham_Gia, l.Tieu_De, l.Bat_Dau_Luc, l.Ket_Thuc_Luc, x.Server_Epoch
+                        SELECT p.Ma_Phong_Tham_Gia, l.Tieu_De, l.Bat_Dau_Luc, l.Ket_Thuc_Luc, x.Server_Epoch, p.Ma_PIN_Bam, p.Ma_Loai_Phong
                         FROM Lich_Hen l JOIN MMR_Lich_Dat_Phong s USING (Ma_Lich_Hen)
                         JOIN Phong_Hop p ON p.Ma_Phong=l.Ma_Phong
                         JOIN MMR_Phong_Van_Hanh x ON x.Ma_Phong=p.Ma_Phong
@@ -997,7 +1000,7 @@ public final class RoomRepository {
                     meetings.add(new ScheduledMeeting(
                             rows.getString(1), rows.getString(2), start.toString(),
                             rows.getTimestamp(4, utc()).toInstant().toString(),
-                            "reserved".equals(rows.getString(5))));
+                            "reserved".equals(rows.getString(5)), rows.getString(6) != null, RoomType.byId(rows.getInt(7))));
                 }
                 return meetings;
             }
@@ -1006,13 +1009,13 @@ public final class RoomRepository {
 
     ScheduledMeeting reserve(
             SessionPrincipal principal, String requestId, String instance, String opaque,
-            String code, String title, String pinHash, Instant start, Instant end, Instant now)
-            throws SQLException {
+            String code, String title, String pinHash, Instant start, Instant end, Instant now,
+            java.util.function.Predicate<String> samePin, RoomType roomType) throws SQLException {
         return transaction(connection -> {
             lockSession(connection, principal, now);
             try (var query = connection.prepareStatement("""
                     SELECT p.Ma_Phong_Tham_Gia, l.Tieu_De, l.Bat_Dau_Luc, l.Ket_Thuc_Luc,
-                           s.Instance_ID, x.Server_Epoch
+                           s.Instance_ID, x.Server_Epoch, p.Ma_PIN_Bam, p.Ma_Loai_Phong
                     FROM MMR_Lich_Dat_Phong s JOIN Lich_Hen l USING (Ma_Lich_Hen)
                     JOIN Phong_Hop p ON p.Ma_Phong=l.Ma_Phong
                     JOIN MMR_Phong_Van_Hanh x ON x.Ma_Phong=p.Ma_Phong
@@ -1025,11 +1028,12 @@ public final class RoomRepository {
                         if (!title.equals(rows.getString(2))
                                 || !start.equals(rows.getTimestamp(3, utc()).toInstant())
                                 || !end.equals(rows.getTimestamp(4, utc()).toInstant())
-                                || !instance.equals(rows.getString(5)))
+                                || !instance.equals(rows.getString(5))
+                                || roomType.id != rows.getInt(8) || !samePin.test(rows.getString(7)))
                             throw new RoomException("REQUEST_ID_REUSE");
                         return new ScheduledMeeting(rows.getString(1), title,
                                 start.toString(), end.toString(),
-                                "reserved".equals(rows.getString(6)));
+                                "reserved".equals(rows.getString(6)), rows.getString(7) != null, roomType);
                     }
                 }
             }
@@ -1053,14 +1057,16 @@ public final class RoomRepository {
             long room;
             try (var insert = connection.prepareStatement("""
                     INSERT INTO Phong_Hop (Ma_Phong_Tham_Gia, Ten_Phong, Ma_PIN_Bam, Ma_Chu_Phong,
-                        Trang_Thai, Da_Khoa, So_Nguoi_Toi_Da, Ngay_Tao)
-                    VALUES (?, ?, ?, ?, 'DA_DONG', FALSE, 20, ?)
+                        Trang_Thai, Da_Khoa, So_Nguoi_Toi_Da, Ngay_Tao, Ma_Loai_Phong)
+                    VALUES (?, ?, ?, ?, 'DA_DONG', FALSE, ?, ?, ?)
                     """, Statement.RETURN_GENERATED_KEYS)) {
                 insert.setString(1, code);
                 insert.setString(2, title);
                 insert.setString(3, pinHash);
                 insert.setLong(4, principal.userId());
-                timestamp(insert, 5, now);
+                insert.setInt(5, roomType == RoomType.PERSONAL ? 2 : Math.min(20, participantPolicy));
+                timestamp(insert, 6, now);
+                insert.setInt(7, roomType.id);
                 insert.executeUpdate();
                 room = generated(insert);
             }
@@ -1098,13 +1104,13 @@ public final class RoomRepository {
                 timestamp(insert, 5, start.minus(ScheduleTimes.REMINDER_LEAD));
                 insert.executeUpdate();
             }
-            return new ScheduledMeeting(code, title, start.toString(), end.toString(), true);
+            return new ScheduledMeeting(code, title, start.toString(), end.toString(), true, pinHash != null, roomType);
         });
     }
 
     StoredRoom activateSchedule(
             SessionPrincipal principal, String instance, String epoch, String code,
-            boolean pinMatches, boolean admissionAllowed, Instant now) throws SQLException {
+            java.util.function.Predicate<String> pinMatches, boolean admissionAllowed, Instant now) throws SQLException {
         return transaction(connection -> {
             lockSession(connection, principal, now);
             requireCurrentJoinSession(connection, principal, now);
@@ -1129,7 +1135,7 @@ public final class RoomRepository {
             StoredRoom room = loadRoomForUpdate(connection, roomId);
             if (room == null || room.hostId() != principal.userId())
                 throw new RoomException("HOST_REQUIRED");
-            if (!pinMatches) throw new RoomException("WRONG_PIN");
+            if (room.pinHash() != null && !pinMatches.test(room.pinHash())) throw new RoomException("WRONG_PIN");
             if (epoch.equals(room.epoch()) && room.status() != RoomStatus.CLOSED) return room;
             if (!"reserved".equals(room.epoch())) throw new RoomException("SCHEDULE_ALREADY_OPENED");
             if (now.isBefore(start)) throw new RoomException("SCHEDULE_TOO_EARLY");
@@ -1152,13 +1158,13 @@ public final class RoomRepository {
         });
     }
 
-    record Reminder(long appointment, long owner, String code, String title, Instant start) {}
+    record Reminder(long appointment, long owner, String code, String title, Instant start, String pinHash) {}
 
     Reminder claimReminder(String instance, Instant now) throws SQLException {
         return transaction(connection -> {
             Reminder reminder;
             try (var query = connection.prepareStatement("""
-                    SELECT s.Ma_Lich_Hen, l.Ma_Nguoi_Tao, p.Ma_Phong_Tham_Gia, l.Tieu_De, l.Bat_Dau_Luc
+                    SELECT s.Ma_Lich_Hen, l.Ma_Nguoi_Tao, p.Ma_Phong_Tham_Gia, l.Tieu_De, l.Bat_Dau_Luc, p.Ma_PIN_Bam
                     FROM MMR_Lich_Dat_Phong s JOIN Lich_Hen l USING (Ma_Lich_Hen)
                     JOIN Phong_Hop p ON p.Ma_Phong=l.Ma_Phong
                     WHERE s.Instance_ID=? AND s.Da_Gui_Luc IS NULL AND s.Gui_Luc>? AND s.Gui_Luc<=?
@@ -1172,7 +1178,7 @@ public final class RoomRepository {
                 try (var rows = query.executeQuery()) {
                     if (!rows.next()) return null;
                     reminder = new Reminder(rows.getLong(1), rows.getLong(2), rows.getString(3),
-                            rows.getString(4), rows.getTimestamp(5, utc()).toInstant());
+                            rows.getString(4), rows.getTimestamp(5, utc()).toInstant(), rows.getString(6));
                 }
             }
             try (var update = connection.prepareStatement(
@@ -1265,7 +1271,7 @@ public final class RoomRepository {
             int capacity,
             String instanceId,
             String epoch,
-            String createdAt) {
+            String createdAt, RoomType roomType) {
         StoredRoom withHost(long value) {
             return new StoredRoom(
                     id,
@@ -1279,7 +1285,7 @@ public final class RoomRepository {
                     capacity,
                     instanceId,
                     epoch,
-                    createdAt);
+                    createdAt, roomType);
         }
 
         StoredRoom withStatus(RoomStatus value) {
@@ -1295,7 +1301,7 @@ public final class RoomRepository {
                     capacity,
                     instanceId,
                     epoch,
-                    createdAt);
+                    createdAt, roomType);
         }
 
         StoredRoom withLock(boolean value) {
@@ -1311,7 +1317,7 @@ public final class RoomRepository {
                     capacity,
                     instanceId,
                     epoch,
-                    createdAt);
+                    createdAt, roomType);
         }
 
         @Override

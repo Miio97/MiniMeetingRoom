@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Browser control transport and production JavaFX signaling share real room/chat authority. */
-class WebRoomInteropTest {
+public class WebRoomInteropTest {
     @TempDir Path directory;
     private static final Gson JSON = new Gson();
 
@@ -48,10 +48,16 @@ class WebRoomInteropTest {
              var api = new WebApiServer(tls, new InetSocketAddress("127.0.0.1", 0),
                      request -> AuthResponse.ok("ok", null, null, null), new SessionValidator(connections, Clock.systemUTC()),
                      rooms, null, null, new WebOrigins("https://meeting.test"), "wss://meeting.test/signaling", directory);
+             var auth = new server.AuthServer(tls, new InetSocketAddress("127.0.0.1", 0),
+                     request -> AuthResponse.ok("ok", null, null, null), rooms);
              var http = HttpClient.newBuilder().sslContext(clientTls).build();
              var desktop = new SignalingClient(new SignalingClient.Settings("localhost", signaling.port(), directory.resolve("unused.cer"),
                      SignalWire.DEFAULT_MAX_BYTES), clientTls, desktopEvents::add)) {
             rooms.start(); current.set(signaling); signaling.start(); wss.startAndAwait(); api.start();
+            auth.start();
+            var profile = new client.auth.AuthClient("localhost", auth.port(), clientTls, 5000);
+            assertEquals("", profile.avatar("AVATAR_GET", token(1), 1, "", null).get("version").getAsString());
+            assertEquals("", post(http, api.port(), 1, "avatar/get", obj()).get("version").getAsString());
             JsonObject created = post(http, api.port(), 1, "rooms", obj("name", "Mixed clients", "pin", "1234", "capacity", 4));
             JsonObject room = created.getAsJsonObject("room");
             String roomId = room.get("roomId").getAsString(), code = room.get("joinCode").getAsString();
@@ -66,12 +72,48 @@ class WebRoomInteropTest {
                 assertEquals(catalog.toString(), desktop.effectCatalog());
                 assertEquals(16, catalog.getAsJsonArray("filters").size());
                 assertFalse(catalog.toString().contains("samples"));
+                var sent = host.request("INVITE_MEMBERS", roomId, obj("emails", "person2@example.org,wrong"));
+                assertEquals(1, sent.get("sent").getAsInt());
+                assertEquals(1, sent.get("skipped").getAsInt());
+                SignalMessage pushed;
+                do {
+                    pushed = desktopEvents.poll(5, TimeUnit.SECONDS);
+                    assertNotNull(pushed);
+                } while (!pushed.type().equals("INBOX_CHANGED"));
+                assertEquals("INVITATION", pushed.body().get("kind").getAsString());
+                assertFalse(pushed.body().has("pin"));
+                assertEquals(1, desktop.request("INBOX_SYNC", null, obj()).get(8, TimeUnit.SECONDS)
+                        .body().get("unread").getAsInt());
+                assertEquals(0, waiting.request("INBOX_SYNC", null, obj()).get("unread").getAsInt());
                 var guest = desktop.request("JOIN_ROOM", roomId, obj("joinCode", code, "pin", "1234")).get(8, TimeUnit.SECONDS);
                 String guestId = guest.body().getAsJsonObject("join").get("selfParticipantId").getAsString();
+                var gameDenied = assertThrows(ExecutionException.class,
+                        () -> desktop.request("GAME_OPEN", roomId, obj("revision", 0)).get(8, TimeUnit.SECONDS));
+                assertEquals("HOST_REQUIRED", ((SignalException) gameDenied.getCause()).code());
+                var lobby = host.request("GAME_OPEN", roomId, obj("revision", 0));
+                assertEquals(lobby, nextGame(desktopEvents));
+                var game = host.request("GAME_START", roomId, obj("revision", 1, "kind", "DUCKS", "seconds", 5,
+                        "players", List.of(obj("participantId", self, "name", "An"), obj("participantId", guestId, "name", "Bình"))));
+                assertEquals(game, nextGame(desktopEvents));
+                assertEquals(2, game.getAsJsonArray("players").size());
+                // Web host grants a desktop recorder; server carries metadata only.
+                desktop.request("RECORDING_REQUEST", roomId, obj()).get(8, TimeUnit.SECONDS);
+                assertThrows(Exception.class, () -> desktop.request("RECORDING_START", roomId, obj()).get(8, TimeUnit.SECONDS));
+                var grant = host.request("RECORDING_PERMISSION", roomId, obj("targetParticipantId", guestId, "allowed", true));
+                assertEquals(guestId, grant.getAsJsonArray("allowed").get(0).getAsString());
+                desktop.request("RECORDING_START", roomId, obj()).get(8, TimeUnit.SECONDS);
+                var recordingView = host.request("INTERACTION_SYNC", roomId, obj("includeBoard", false));
+                assertEquals(guestId, recordingView.getAsJsonObject("recording").getAsJsonArray("active").get(0).getAsString());
+                desktop.request("RECORDING_PAUSE", roomId, obj()).get(8, TimeUnit.SECONDS);
+                assertEquals(guestId, host.request("RECORDING_SYNC", roomId, obj()).getAsJsonArray("paused").get(0).getAsString());
+                desktop.request("RECORDING_RESUME", roomId, obj()).get(8, TimeUnit.SECONDS);
+                var revoke = host.request("RECORDING_PERMISSION", roomId, obj("targetParticipantId", guestId, "allowed", false));
+                assertTrue(revoke.getAsJsonArray("active").isEmpty());
+                assertThrows(Exception.class, () -> desktop.request("RECORDING_START", roomId, obj()).get(8, TimeUnit.SECONDS));
                 assertEquals(2, host.request("GET_ROOM", roomId, obj()).getAsJsonObject("room").getAsJsonArray("participants").size());
-                var grant = obj("targetParticipantId", guestId, "allowed", true);
+                var stickerGrant = obj("targetParticipantId", guestId, "allowed", true);
                 var deniedStickers = assertThrows(ExecutionException.class,
-                        () -> desktop.request("SET_STICKERS", roomId, grant).get(8, TimeUnit.SECONDS));
+                        () -> desktop.request("SET_STICKERS", roomId, stickerGrant).get(8, TimeUnit.SECONDS));
                 assertEquals("HOST_REQUIRED", ((SignalException) deniedStickers.getCause()).code());
                 for (boolean allowed : new boolean[]{true, false}) {
                     host.request("SET_STICKERS", roomId, obj("targetParticipantId", guestId, "allowed", allowed));
@@ -142,6 +184,15 @@ class WebRoomInteropTest {
                         "sinceRevision", before)).getAsJsonObject("delta").get("host").getAsString());
                 assertEquals(guestId, desktop.request("GET_ROOM", roomId, obj()).get(8, TimeUnit.SECONDS)
                         .body().getAsJsonObject("room").get("hostParticipantId").getAsString());
+                assertEquals("HOST_REQUIRED", assertThrows(SignalException.class,
+                        () -> host.request("GAME_CLOSE", roomId, obj("revision", 2))).code());
+                desktop.request("GAME_CLOSE", roomId, obj("revision", 2)).get(8, TimeUnit.SECONDS);
+                assertEquals(0, host.nextEvent("GAME_CHANGED").get("session").getAsInt());
+                desktop.request("GAME_OPEN", roomId, obj("revision", 3)).get(8, TimeUnit.SECONDS);
+                assertEquals(4, host.nextEvent("GAME_CHANGED").get("session").getAsInt());
+                var replay = desktop.request("GAME_START", roomId, obj("revision", 4, "kind", "WHEEL", "seconds", 1,
+                        "players", game.get("players"))).get(8, TimeUnit.SECONDS).body();
+                assertEquals(replay, host.nextEvent("GAME_CHANGED"));
                 desktop.request("TRANSFER_HOST", roomId, obj("targetParticipantId", self)).get(8, TimeUnit.SECONDS);
                 var denied = assertThrows(ExecutionException.class,
                         () -> desktop.request("SET_LOCKED", roomId, obj("locked", true)).get(8, TimeUnit.SECONDS));
@@ -165,9 +216,16 @@ class WebRoomInteropTest {
                     assertEquals(3, rooms.participantCount());
                     pendingRecovery.request("LEAVE_ROOM", roomId, obj());
                 }
+                host.request("RECORDING_START", roomId, obj());
                 host.socket.abort();
                 try (var recovered = new Browser(http, wss.getPort(), token(1))) {
                     var resumed = recovered.request("RESUME_ROOM", roomId, obj("participantId", self));
+                    assertEquals(self, recovered.request("RECORDING_SYNC", roomId, obj()).getAsJsonArray("paused").get(0).getAsString());
+                    assertEquals(self, recovered.request("RECORDING_RESUME", roomId, obj()).getAsJsonArray("active").get(0).getAsString());
+                    recovered.request("RECORDING_STOP", roomId, obj());
+                    var restored = recovered.request("INTERACTION_SYNC", roomId, obj("includeBoard", false)).getAsJsonObject("game");
+                    for (var field : List.of("revision", "session", "players", "winner", "startsAt", "kind"))
+                        assertEquals(replay.get(field), restored.get(field));
                     assertEquals(self, resumed.getAsJsonObject("join").getAsJsonObject("room").get("hostParticipantId").getAsString());
                     recovered.request("LEAVE_ROOM", roomId, obj("successorParticipantId", guestId, "closeRoom", false));
                     var snapshot = desktop.request("GET_ROOM", roomId, obj()).get(8, TimeUnit.SECONDS).body().getAsJsonObject("room");
@@ -182,23 +240,99 @@ class WebRoomInteropTest {
                  var guestFlow = new client.meeting.MeetingSession(token(3), java.time.Instant.now().plusSeconds(120),
                         listener -> new SignalingClient(new SignalingClient.Settings("localhost", signaling.port(),
                                 directory.resolve("unused.cer"), SignalWire.DEFAULT_MAX_BYTES), clientTls, listener))) {
-                var preview = ownerFlow.create(new common.meeting.CreateRoomParams("Desktop lifecycle", "1234", 4, false))
+                var preview = ownerFlow.create(new common.meeting.CreateRoomParams("Desktop lifecycle", "1234", 4, false, "SOCIAL"))
                         .get(8, TimeUnit.SECONDS);
                 var joined = ownerFlow.join(false, false).get(8, TimeUnit.SECONDS);
                 assertEquals(preview.roomId(), joined.roomId());
-                guestFlow.lookup(preview.joinCode(), "1234").get(8, TimeUnit.SECONDS);
+                post(http, api.port(), 1, "room-control", obj("action", "ROOM_SETTINGS",
+                        "roomId", joined.collaborationRoom().id(), "ticket", ownerFlow.selfParticipantId(), "approval", true));
+                ownerFlow.invite("person3@example.org;PERSON3@example.org,unknown@example.org")
+                        .get(8, TimeUnit.SECONDS);
+                var inbox = rooms.inbox().page(3, 0);
+                assertEquals(1, inbox.get("unread").getAsInt());
+                var item = inbox.getAsJsonArray("items").get(0).getAsJsonObject();
+                String invitation = item.get("invitationId").getAsString();
+                var other = new SessionValidator(connections, Clock.systemUTC()).validate(token(2)).orElseThrow();
+                assertEquals("INVITATION_EXPIRED", assertThrows(RoomException.class,
+                        () -> rooms.lookup(other, preview.joinCode(), "", invitation)).code());
+                assertEquals("WRONG_PIN", assertThrows(RoomException.class,
+                        () -> rooms.lookup(other, preview.joinCode(), "")).code());
+                guestFlow.lookup(preview.joinCode(), "", invitation).get(8, TimeUnit.SECONDS);
+                assertEquals(1, rooms.participantCount(), "Preview must not join or consume a seat");
+                assertEquals(1, rooms.inbox().page(3, 0).get("unread").getAsInt());
+                guestFlow.updateInbox(item.get("id").getAsLong(), false).get(8, TimeUnit.SECONDS);
+                assertEquals(0, rooms.inbox().page(3, 0).get("unread").getAsInt());
                 var guestRoom = guestFlow.join(false, false).get(8, TimeUnit.SECONDS);
                 assertEquals(2, guestRoom.participants().size());
+                assertThrows(ExecutionException.class, () ->
+                        guestFlow.invite("person2@example.org").get(8, TimeUnit.SECONDS));
+                var outcome = new CompletableFuture<common.meeting.MiniGame>();
+                guestFlow.interaction().addListener(new client.meeting.RoomInteraction.Listener() {
+                    @Override public void gameChanged() {
+                        var game = guestFlow.interaction().game();
+                        if (game.kind() != null) outcome.complete(game);
+                    }
+                });
+                ownerFlow.gameCommand("GAME_OPEN", obj()).get(8, TimeUnit.SECONDS);
+                ownerFlow.gameCommand("GAME_START", obj("kind", "ROULETTE", "seconds", 5,
+                        "players", List.of(obj("participantId", ownerFlow.selfParticipantId(), "name", "Chủ phòng"),
+                                obj("participantId", guestFlow.selfParticipantId(), "name", "Khách")))).get(8, TimeUnit.SECONDS);
+                assertEquals(ownerFlow.interaction().game(), outcome.get(8, TimeUnit.SECONDS));
                 guestFlow.leave().get(8, TimeUnit.SECONDS);
+                assertEquals(2, ownerFlow.interaction().game().players().size());
+                assertFalse(guestFlow.interaction().game().open());
                 ownerFlow.leave(null, true).get(8, TimeUnit.SECONDS);
                 var reopened = ownerFlow.reopen(Long.toString(joined.collaborationRoom().id())).get(8, TimeUnit.SECONDS);
                 assertEquals(preview.joinCode(), reopened.joinCode());
-                assertEquals(reopened.roomId(), ownerFlow.join(false, false).get(8, TimeUnit.SECONDS).roomId());
+                var afterReopen = ownerFlow.join(false, false).get(8, TimeUnit.SECONDS);
+                assertEquals(reopened.roomId(), afterReopen.roomId());
+                assertEquals(common.meeting.RoomType.SOCIAL, afterReopen.roomType());
+                var invited = new SessionValidator(connections, Clock.systemUTC()).validate(token(3)).orElseThrow();
+                assertEquals("INVITATION_EXPIRED", assertThrows(RoomException.class,
+                        () -> rooms.lookup(invited, preview.joinCode(), "", invitation)).code());
+                assertEquals("INVITATION_EXPIRED", assertThrows(RoomException.class,
+                        () -> rooms.join(invited, "connection-invited", 1, UUID.randomUUID().toString(),
+                                reopened.roomId(), preview.joinCode(), "", false, false, invitation)).code());
+                rooms.inbox().update(2, item.get("id").getAsLong(), true);
+                assertEquals(1, rooms.inbox().page(3, 0).getAsJsonArray("items").size());
+                rooms.inbox().update(3, 0, true);
+                assertEquals(0, rooms.inbox().page(3, 0).getAsJsonArray("items").size());
                 ownerFlow.leave(null, true).get(8, TimeUnit.SECONDS);
+                assertEquals("INVALID_ROOM", assertThrows(RoomException.class, () ->
+                        rooms.create(other, UUID.randomUUID().toString(),
+                                new common.meeting.CreateRoomParams("Oversized pair", "", 3, false, "PERSONAL"))).code());
+                var noPin = rooms.create(other, UUID.randomUUID().toString(),
+                        new common.meeting.CreateRoomParams("No PIN", "", 2, false, "PERSONAL"));
+                rooms.join(other, "other-owner", 1, UUID.randomUUID().toString(),
+                        noPin.roomId(), noPin.joinCode(), "", false, false);
+                assertEquals(noPin.roomId(), rooms.lookup(invited, noPin.joinCode(), "").roomId());
+                var guestInOpenRoom = rooms.join(invited, "invitee", 1, UUID.randomUUID().toString(),
+                        noPin.roomId(), noPin.joinCode(), "", false, false);
+                assertEquals(2, rooms.participantCount());
+                rooms.invite("other-owner", noPin.roomId(), "person3@example.org");
+                var grant = rooms.inbox().page(3, 0).getAsJsonArray("items").get(0)
+                        .getAsJsonObject().get("invitationId").getAsString();
+                assertEquals(noPin.roomId(), rooms.lookup(invited, noPin.joinCode(), "", grant).roomId());
+                var third = new SessionValidator(connections, Clock.systemUTC()).validate(token(1)).orElseThrow();
+                rooms.invite("other-owner", noPin.roomId(), "person1@example.org");
+                String extraGrant = rooms.inbox().page(1, 0).getAsJsonArray("items").get(0)
+                        .getAsJsonObject().get("invitationId").getAsString();
+                assertEquals("ROOM_FULL", assertThrows(RoomException.class,
+                        () -> rooms.join(third, "third", 1, UUID.randomUUID().toString(), noPin.roomId(),
+                                noPin.joinCode(), "", false, false, extraGrant)).code());
+                rooms.kick("other-owner", guestInOpenRoom.selfParticipantId());
+                assertEquals("INVITATION_EXPIRED", assertThrows(RoomException.class,
+                        () -> rooms.lookup(invited, noPin.joinCode(), "", grant)).code());
             }
         } finally {
             try (var connection = connections.getConnection(); var sql = connection.createStatement()) { sql.execute("DROP ALL OBJECTS"); }
         }
+    }
+    private static JsonObject nextGame(LinkedBlockingQueue<SignalMessage> events) throws Exception {
+        SignalMessage event;
+        do { event = events.poll(5, TimeUnit.SECONDS); assertNotNull(event); }
+        while (!event.type().equals("GAME_CHANGED"));
+        return event.body();
     }
     private static final class Browser implements AutoCloseable {
         final WebTransportTest.Messages messages = new WebTransportTest.Messages();
@@ -259,18 +393,30 @@ class WebRoomInteropTest {
         return result;
     }
     private static String token(int user) { return String.valueOf((char) ('A' + user - 1)).repeat(43); }
-    private static void schema(ConnectionProvider connections) throws SQLException {
+    public static void schema(ConnectionProvider connections) throws Exception {
+        schema(connections, 3);
+    }
+    static void schema(ConnectionProvider connections, int users) throws Exception {
         try (var connection = connections.getConnection(); var sql = connection.createStatement()) {
             for (String statement : List.of(
                     "CREATE TABLE Nguoi_Dung(Ma_Nguoi_Dung BIGINT PRIMARY KEY,Ten_Hien_Thi VARCHAR(100),Trang_Thai VARCHAR(20))",
                     "CREATE TABLE Phien_Dang_Nhap(Ma_Phien BIGINT PRIMARY KEY,Ma_Nguoi_Dung BIGINT,Token_Bam VARCHAR(43),Het_Han_Luc TIMESTAMP,Thu_Hoi_Luc TIMESTAMP)",
-                    "CREATE TABLE Phong_Hop(Ma_Phong BIGINT AUTO_INCREMENT PRIMARY KEY,Ma_Phong_Tham_Gia VARCHAR(20) UNIQUE,Ten_Phong VARCHAR(100),Ma_PIN_Bam VARCHAR(255),Ma_Chu_Phong BIGINT,Trang_Thai VARCHAR(20),Da_Khoa BOOLEAN,So_Nguoi_Toi_Da INT,Ngay_Tao TIMESTAMP,Ngay_Dong TIMESTAMP)",
+                    "CREATE TABLE Phong_Hop(Ma_Phong BIGINT AUTO_INCREMENT PRIMARY KEY,Ma_Phong_Tham_Gia VARCHAR(20) UNIQUE,Ten_Phong VARCHAR(100),Ma_PIN_Bam VARCHAR(255),Ma_Chu_Phong BIGINT,Trang_Thai VARCHAR(20),Da_Khoa BOOLEAN,So_Nguoi_Toi_Da INT,Ma_Loai_Phong INT DEFAULT 1,Ngay_Tao TIMESTAMP,Ngay_Dong TIMESTAMP)",
                     "CREATE TABLE Thanh_Vien_Phong(Ma_Thanh_Vien_Phong BIGINT AUTO_INCREMENT PRIMARY KEY,Ma_Phong BIGINT,Ma_Nguoi_Dung BIGINT,Vai_Tro VARCHAR(20),Tham_Gia_Luc TIMESTAMP,Roi_Phong_Luc TIMESTAMP,Ly_Do_Roi VARCHAR(30))",
                     "CREATE TABLE MMR_Phong_Van_Hanh(Ma_Phong BIGINT PRIMARY KEY,Room_Opaque_ID VARCHAR(24),Instance_ID VARCHAR(64),Server_Epoch VARCHAR(24),Ngay_Tao TIMESTAMP)",
                     "CREATE TABLE MMR_Yeu_Cau_Phong(Ma_Phien BIGINT,Request_ID VARCHAR(64),Operation VARCHAR(32),Body_HMAC BINARY(32),Result_Code VARCHAR(32),Ma_Phong BIGINT,Ma_Thanh_Vien_Phong BIGINT,Participant_Opaque_ID VARCHAR(24),Ngay_Tao TIMESTAMP,Het_Han_Luc TIMESTAMP,PRIMARY KEY(Ma_Phien,Request_ID))",
                     "CREATE TABLE Tin_Nhan(Ma_Tin_Nhan BIGINT AUTO_INCREMENT PRIMARY KEY,Ma_Phong BIGINT)")) sql.execute(statement);
-            for (int user = 1; user <= 3; user++) {
-                sql.execute("INSERT INTO Nguoi_Dung VALUES(" + user + ",'User " + user + "','HOAT_DONG')");
+            String features = java.nio.file.Files.readString(Path.of("scripts/011-account-features.sql"))
+                    .replaceAll("(?m)^--.*", "").replace(" ENGINE=InnoDB DEFAULT CHARSET=utf8mb4", "")
+                    .replace(" ENGINE=InnoDB", "");
+            for (String statement : features.split(";")) if (!statement.isBlank()) sql.execute(statement);
+            sql.execute("CREATE TABLE Auth_Email_OTP(Email VARCHAR(255), Account_Id BIGINT, Purpose VARCHAR(20), Consumed BOOLEAN)");
+            sql.execute("ALTER TABLE Nguoi_Dung ADD Email VARCHAR(255)");
+            for (int user = 1; user <= users; user++) {
+                sql.execute("INSERT INTO Nguoi_Dung VALUES(" + user + ",'User " + user
+                        + "','HOAT_DONG','person" + user + "@example.org')");
+                sql.execute("INSERT INTO Auth_Email_OTP VALUES('person" + user
+                        + "@example.org'," + user + ",'VERIFIED',TRUE)");
                 sql.execute("INSERT INTO Phien_Dang_Nhap VALUES(" + user + "," + user + ",'" + AuthService.tokenHash(token(user)) + "',TIMESTAMP '2099-01-01 00:00:00',NULL)");
             }
         }

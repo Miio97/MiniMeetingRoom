@@ -82,6 +82,13 @@ public final class AccountSettingsPane extends VBox {
                 new Tooltip(
                         "Đặt lại mật khẩu bằng OTP ngay tại đây, giữ phiên đăng nhập hiện tại."));
         FlowPane actions = new FlowPane(12, 12, password, forgot, save);
+        if (manager.usesSignalingRooms()) {
+            var profile = manager.pictures();
+            getChildren().add(new FlowPane(10, 10, profile.self(52),
+                    Ui.button("Đổi ảnh", "secondary", profile::choose),
+                    Ui.button("Xóa ảnh", "secondary", () -> profile.update(null)),
+                    Ui.button("Quản lý thông báo", "secondary", () -> InboxView.open(manager, true))));
+        }
         getChildren()
                 .addAll(
                         Ui.field("Tên đăng nhập", username),

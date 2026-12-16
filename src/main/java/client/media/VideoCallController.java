@@ -29,7 +29,12 @@ public final class VideoCallController implements AutoCloseable {
     private record Subscription(
             String publication, String transport, NativeVideoSession.Peer peer) {}
 
-    private final Signaling signaling;
+    private final DirectMedia signaling;
+
+    public void directEvent(String type, JsonObject body) {
+        signaling.event(type, body);
+        roomChanged();
+    }
     private final AudioCallController audio;
     private final ScreenCallController screen;
 
@@ -141,12 +146,18 @@ public final class VideoCallController implements AutoCloseable {
     private final Map<String, Subscription> subscriptions = new ConcurrentHashMap<>();
     private volatile java.util.Set<String> viewport;
     private volatile String focusedParticipant;
+    private volatile String galleryLayer = "low";
     private final Map<String, String> receivedLayers = new ConcurrentHashMap<>();
     private volatile JsonObject layerPolicy = new JsonObject();
     private Set<String> sentLayers = Set.of();
 
     public void visibleParticipants(java.util.Collection<String> participants, String focus) {
-        if (!Objects.equals(focusedParticipant, focus)) {
+        visibleParticipants(participants, focus, "low");
+    }
+
+    public void visibleParticipants(java.util.Collection<String> participants, String focus, String layer) {
+        if (!Objects.equals(focusedParticipant, focus) || !galleryLayer.equals(layer)) {
+            galleryLayer = layer;
             focusedParticipant = focus;
             receiverLayers.promote(System.nanoTime());
             receiveEpoch.incrementAndGet();
@@ -182,15 +193,17 @@ public final class VideoCallController implements AutoCloseable {
 
     private final ReceiverLayerPolicy receiverLayers = new ReceiverLayerPolicy();
     private String receiveLayer(String target) {
-        return Objects.equals(target, focusedParticipant)
-                ? receiverLayers.observe(latestStats(), System.nanoTime()) : "low";
+        String ceiling = Objects.equals(target, focusedParticipant) ? "high" : galleryLayer;
+        if (ceiling.equals("low")) return ceiling;
+        String allowed = receiverLayers.observe(latestStats(), System.nanoTime());
+        return ceiling.equals("mid") && allowed.equals("high") ? "mid" : allowed;
     }
     private final AtomicBoolean viewportQueued = new AtomicBoolean();
 
     public void visibleParticipants(java.util.Collection<String> participants) {
         var selected = new java.util.LinkedHashSet<String>();
         for (String id : participants) {
-            if (selected.size() == 6) break;
+            if (selected.size() == 12) break;
             if (id != null) selected.add(id);
         }
         var next = java.util.Set.copyOf(selected);
@@ -356,11 +369,11 @@ public final class VideoCallController implements AutoCloseable {
             Supplier<List<VideoDevice>> deviceProvider,
             boolean headless,
             MicrophoneConsentStore microphoneConsent) {
-        this.signaling = signaling;
+        this.signaling = new DirectMedia(signaling, room);
         this.room = room;
         this.self = self;
-        this.audio = new AudioCallController(signaling, room, self, headless, microphoneConsent);
-        this.screen = new ScreenCallController(signaling, room, self, headless);
+        this.audio = new AudioCallController(this.signaling, room, self, headless, microphoneConsent);
+        this.screen = new ScreenCallController(this.signaling, room, self, headless);
         this.screen.systemAudioSpeaker(audio::preferredSpeaker);
         this.audio.onSpeakerChanged(screen::systemAudioSpeakerChanged);
         this.cameraConsent = Objects.requireNonNull(cameraConsent);
@@ -573,19 +586,18 @@ public final class VideoCallController implements AutoCloseable {
         return submit(
                 () -> {
                     requireWanted(wanted);
-                    if (room.get() == null || self.get() == null)
-                        throw new SignalException("NOT_A_MEMBER");
                     if (publisher != null) throw new SignalException("ALREADY_PUBLISHING");
                     stopLocalCamera();
                     try {
                         if (nativeSession == null) nativeSession = new NativeVideoSession();
                         input = source.get();
-                        preview = nativeSession.preview(input, frames(self.get()));
+                        var mailbox = previewFrames();
+                        preview = nativeSession.preview(input, mailbox);
                         requireWanted(wanted);
-                        long before = frames(self.get()).receivedFrames();
+                        long before = mailbox.receivedFrames();
                         input.start();
                         inputStarted = true;
-                        awaitCameraFrame(before, wanted);
+                        awaitCameraFrame(mailbox, before, wanted);
                         activeCamera = true;
                         show(
                                 "Camera xem trước • Chỉ bạn nhìn thấy. Video được gửi khi bạn vào"
@@ -648,6 +660,7 @@ public final class VideoCallController implements AutoCloseable {
     }
 
     private void publishInput(java.util.function.BooleanSupplier wanted) throws Exception {
+        if (room.get() == null || self.get() == null) throw new SignalException("NOT_A_MEMBER");
         sentLayers = Set.of();
         boolean publicationAttempted = false;
         boolean reused = false;
@@ -676,13 +689,13 @@ public final class VideoCallController implements AutoCloseable {
                     publisherTransport = null;
                 }
             }
-            if (publisher == null) publisher = nativeSession.publisher(input, frames(self.get()));
+            if (publisher == null) publisher = nativeSession.publisher(input, frames(self.get()), 2500000, Math.min(30, input.fps()), room.get().roomType() != common.meeting.RoomType.PERSONAL);
             if (!inputStarted) {
                 requireWanted(wanted);
                 long before = frames(self.get()).receivedFrames();
                 input.start();
                 inputStarted = true;
-                awaitCameraFrame(before, wanted);
+                awaitCameraFrame(frames(self.get()), before, wanted);
             }
             if (reused) {
                 requireWanted(wanted);
@@ -693,7 +706,7 @@ public final class VideoCallController implements AutoCloseable {
                 } catch (SignalException expired) {
                     if (!"MEDIA_REUSE_EXPIRED".equals(expired.code())) throw expired;
                     publisher.close();
-                    publisher = nativeSession.publisher(input, frames(self.get()));
+                    publisher = nativeSession.publisher(input, frames(self.get()), 2500000, Math.min(30, input.fps()), room.get().roomType() != common.meeting.RoomType.PERSONAL);
                     publisherTransport = null;
                     reused = false;
                 }
@@ -709,7 +722,7 @@ public final class VideoCallController implements AutoCloseable {
                 JsonObject answer = command("VIDEO_PUBLISH", body);
                 publisherTransport =
                         answer.has("transport") ? answer.get("transport").getAsString() : null;
-                publisher.answer(answer.get("sdp").getAsString());
+                DirectMedia.published(signaling, "VIDEO", publisher, answer);
             }
             if (closed.get()) throw new SignalException("CONNECTION_CLOSED");
             requireWanted(wanted);
@@ -725,7 +738,7 @@ public final class VideoCallController implements AutoCloseable {
                                             p ->
                                                     p.participantId().equals(self.get())
                                                             && p.mediaState().cameraRequested());
-            show("Camera đang bật; đang thiết lập kết nối WebRTC với SFU.");
+            show("Camera đang bật.");
         } catch (Exception | LinkageError failure) {
             stopLocalCamera();
             if (publicationAttempted || reused)
@@ -745,10 +758,15 @@ public final class VideoCallController implements AutoCloseable {
         if (!wanted.getAsBoolean()) throw new CancellationException();
     }
 
-    private void awaitCameraFrame(long before, java.util.function.BooleanSupplier wanted)
+    public VideoFrameMailbox previewFrames() {
+        String participant = self.get();
+        return frames(participant == null ? "local-preview" : participant);
+    }
+
+    private void awaitCameraFrame(VideoFrameMailbox mailbox, long before, java.util.function.BooleanSupplier wanted)
             throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        while (frames(self.get()).receivedFrames() <= before) {
+        while (mailbox.receivedFrames() <= before) {
             requireWanted(wanted);
             if (closed.get()) throw new SignalException("CONNECTION_CLOSED");
             if (System.nanoTime() >= deadline) throw new IllegalStateException("CAMERA_NO_FRAMES");
@@ -903,7 +921,23 @@ public final class VideoCallController implements AutoCloseable {
                                                 && p.mediaState().cameraRequested());
         if (publisher != null) {
             cameraRequestConfirmed |= requested;
-            if (publisher.failed()
+            if (activeCamera && requested && DirectMedia.migrate(signaling, "VIDEO", publisher)) {
+                publisher.close();
+                publisher = nativeSession.publisher(input, frames(own), 2500000, Math.min(30, input.fps()), false);
+                var body = new JsonObject();
+                body.addProperty("sdp", publisher.offer());
+                body.addProperty("simulcast", publisher.simulcast());
+                var result = command("VIDEO_PUBLISH", body);
+                publisherTransport = result.get("transport").getAsString();
+                DirectMedia.published(signaling, "VIDEO", publisher, result);
+                applyLayerPolicy();
+            }
+            if (current.roomType() == common.meeting.RoomType.PERSONAL) {
+                boolean sharing = current.participants().stream().anyMatch(p -> p.mediaState().sharePublishing());
+                publisher.cameraCeiling(!sharing ? AdaptiveVideoPolicy.Profile.HD : DirectMedia.enabled(signaling)
+                        ? AdaptiveVideoPolicy.Profile.LOW : AdaptiveVideoPolicy.Profile.SAVING);
+            }
+            if ((publisher.failed() && !DirectMedia.waiting(signaling, "VIDEO", publisher))
                     || shouldStopPublication(
                             requested, cameraRequestConfirmed, System.nanoTime() - publishedAt)) {
                 cameraSwitch.resetOff();
@@ -995,7 +1029,7 @@ public final class VideoCallController implements AutoCloseable {
         unsubscribe(stopped);
         for (var item : subscriptions.entrySet()) {
             String layer = receiveLayer(item.getKey());
-            if (!layer.equals(receivedLayers.get(item.getKey()))) {
+            if (!item.getValue().publication().startsWith("d_") && !layer.equals(receivedLayers.get(item.getKey()))) {
                 var body = new JsonObject();
                 body.addProperty("transport", item.getValue().transport());
                 body.addProperty("layer", layer);
@@ -1023,9 +1057,9 @@ public final class VideoCallController implements AutoCloseable {
                 body.addProperty("source", target);
                 body.addProperty("layer", receiveLayer(target));
                 body.addProperty("publication", publication);
-                body.addProperty("sdp", peer.offer());
+                body.addProperty("sdp", body.get("publication").getAsString().startsWith("d_") ? "direct" : peer.offer());
                 JsonObject answer = command("VIDEO_SUBSCRIBE", body);
-                peer.answer(answer.get("sdp").getAsString());
+                DirectMedia.received(signaling, peer, body, answer);
                 var ready =
                         new Subscription(publication, answer.get("transport").getAsString(), peer);
                 if (closed.get()
@@ -1051,7 +1085,7 @@ public final class VideoCallController implements AutoCloseable {
                 if (old != null) old.close();
             }
         if (preview == null && (activeCamera || !subscriptions.isEmpty()))
-            show("Video qua WebRTC/SFU • " + subscriptions.size() + " luồng camera nhận.");
+            show((DirectMedia.enabled(signaling) ? "Video qua P2P • " : "Video qua WebRTC/SFU • ") + subscriptions.size() + " luồng camera nhận.");
     }
 
     private void unsubscribe(java.util.List<Subscription> subscriptions) throws Exception {

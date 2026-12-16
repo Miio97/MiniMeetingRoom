@@ -12,10 +12,13 @@ $mediaBinary = Join-Path $projectRoot '.tools/bin/mmr-video.exe'
 function Get-MeetingProcesses([string]$Kind) {
     $mainClass = if ($Kind -eq 'Server') { 'server.Main' } else { 'client.Main' }
     $classPattern = '(?:^|\s)' + [regex]::Escape($mainClass) + '(?:\s|$)'
+    $snapshotPattern = [regex]::Escape((Join-Path $projectRoot '.runtime')) +
+        '[\\/]lan-' + $Kind.ToLowerInvariant() + '-[a-f0-9]{32}[\\/]MiniMeetingRoom-1\.0-SNAPSHOT\.jar(?:[;"\s]|$)'
     @(Get-CimInstance Win32_Process -Filter "Name='java.exe' OR Name='javaw.exe'" |
         Where-Object {
             $_.CommandLine -and $_.CommandLine -match $classPattern -and
-            $_.CommandLine.IndexOf($projectJar, [StringComparison]::OrdinalIgnoreCase) -ge 0
+            ($_.CommandLine.IndexOf($projectJar, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+                $_.CommandLine -match $snapshotPattern)
         })
 }
 
@@ -51,19 +54,22 @@ function Start-Meeting([string]$Kind, [bool]$Rebuild) {
     $launcherScript = Join-Path $PSScriptRoot 'start-lan.ps1'
     $settingsFile = if ([IO.Path]::IsPathRooted($SettingsPath)) { $SettingsPath } else { Join-Path $projectRoot $SettingsPath }
     # EncodedCommand preserves spaces/quotes on Windows PowerShell 5.1.
-    $command = "& '" + $launcherScript.Replace("'", "''") + "' -Role $Kind -SettingsPath '" + $settingsFile.Replace("'", "''") + "'"
+    $command = "`$ProgressPreference = 'SilentlyContinue'; try { & '" + $launcherScript.Replace("'", "''") + "' -Role $Kind -SettingsPath '" + $settingsFile.Replace("'", "''") + "'"
     if (-not $Rebuild) { $command += ' -SkipBuild' }
+    $command += ' } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }'
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
     $stdout = Join-Path $run 'stdout.log'
     $stderr = Join-Path $run 'stderr.log'
-    $launcher = Start-Process -FilePath powershell.exe -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-EncodedCommand',$encoded) `
+    $launcher = Start-Process -FilePath powershell.exe -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-OutputFormat','Text','-EncodedCommand',$encoded) `
         -WorkingDirectory $projectRoot -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
     Write-Host "${Kind} logs: $run"
     $deadline = (Get-Date).AddSeconds($(if ($Rebuild) { 180 } else { 20 }))
     do {
         $launcher.Refresh()
         if ($launcher.HasExited) {
-            throw "$Kind did not stay running. Read $stderr and $stdout."
+            $details = (Get-Content -LiteralPath $stderr -Tail 18 -ErrorAction SilentlyContinue) -join [Environment]::NewLine
+            if (-not $details) { $details = (Get-Content -LiteralPath $stdout -Tail 18 -ErrorAction SilentlyContinue) -join [Environment]::NewLine }
+            throw "$Kind did not stay running.`n$details`nLogs: $stderr and $stdout."
         }
         $ready = @(Get-MeetingProcesses $Kind)
         if ($Kind -eq 'Server') {

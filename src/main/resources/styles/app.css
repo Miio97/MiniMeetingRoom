@@ -393,33 +393,55 @@
     -fx-background-color: white;
     -fx-background-radius: 3;
 }
-.toast-layer {
-    -fx-padding: 16;
-}
 .toast {
-    -fx-background-color: -bg-elevated;
-    -fx-background-radius: 12;
-    -fx-border-color: -border;
-    -fx-border-radius: 12;
-    -fx-padding: 12 16;
-    -fx-min-width: 220;
-    -fx-max-width: 300;
-    -fx-effect: dropshadow(gaussian, rgba(0,0,0,.35), 16, 0, 0, 4);
+    -fx-background-color: -bg-surface; -fx-background-radius: 16;
+    -fx-border-color: -border; -fx-border-radius: 16;
+    -fx-padding: 12; -fx-min-width: 0;
+    -fx-effect: dropshadow(gaussian, rgba(15,17,23,.16), 18, 0, 0, 6);
 }
-.toast-clickable {
-    -fx-cursor: hand;
+.toast-clickable { -fx-cursor: hand; }
+.toast-clickable:hover { -fx-background-color: -bg-elevated; }
+.toast-title { -fx-font-size: 14.5; -fx-font-weight: bold; -fx-text-fill: -text-main; }
+.toast-body { -fx-text-fill: -text-muted; -fx-font-size: 12.5; }
+.toast-copied .toast-body { -fx-font-family: "Consolas"; -fx-font-size: 14; }
+.toast-badge {
+    -fx-min-width: 36; -fx-max-width: 36; -fx-min-height: 36; -fx-max-height: 36;
+    -fx-background-color: -bg-selected; -fx-background-radius: 12;
 }
-.toast-clickable:hover {
-    -fx-background-color: -bg-hover;
+.toast-badge .vector-icon { -fx-scale-x: .8; -fx-scale-y: .8; -fx-stroke: -text-selected; }
+.toast-join .toast-badge { -fx-background-color: -primary; -fx-background-radius: 36; }
+.toast-avatar { -fx-font-size: 11; -fx-font-weight: bold; -fx-text-fill: white; }
+.toast-hand .toast-badge { -fx-background-color: #3c3019; }
+.toast-hand .vector-icon { -fx-stroke: #ffb020; }
+.light-mode .toast-hand .toast-badge { -fx-background-color: #fff3d8; }
+.light-mode .toast-hand .vector-icon { -fx-stroke: #986000; }
+.toast-success .toast-badge, .toast-copied .toast-badge { -fx-background-color: -bg-success; }
+.toast-success .vector-icon, .toast-copied .vector-icon { -fx-stroke: -success; }
+.toast-info .toast-badge { -fx-background-color: #183653; }
+.toast-info .toast-badge .vector-icon { -fx-stroke: #94caff; }
+.light-mode .toast-info .toast-badge { -fx-background-color: #e5f1ff; }
+.light-mode .toast-info .toast-badge .vector-icon { -fx-stroke: #1555ad; }
+.toast-warning .toast-badge { -fx-background-color: #3c3019; }
+.toast-warning .toast-badge .vector-icon { -fx-stroke: #ffb020; }
+.light-mode .toast-warning .toast-badge { -fx-background-color: #fff3d8; }
+.light-mode .toast-warning .toast-badge .vector-icon { -fx-stroke: #986000; }
+.toast-error .toast-badge { -fx-background-color: -bg-danger; }
+.toast-error .vector-icon { -fx-stroke: -danger; }
+.toast .toast-close {
+    -fx-min-width: 28; -fx-pref-width: 28; -fx-max-width: 28;
+    -fx-min-height: 28; -fx-pref-height: 28; -fx-max-height: 28;
+    -fx-padding: 0; -fx-background-color: transparent; -fx-border-color: transparent;
 }
-.toast-title {
-    -fx-font-weight: bold;
-    -fx-text-fill: -text-main;
+.toast .toast-close .vector-icon { -fx-scale-x: .7; -fx-scale-y: .7; -fx-stroke: -text-muted; }
+.toast .toast-close:hover { -fx-background-color: -bg-elevated; }
+.toast .toast-close:focused, .toast .toast-actions .button:focused { -fx-border-color: -primary-hover; }
+.toast-actions { -fx-padding: 4 0 0 0; }
+.toast-actions .button {
+    -fx-padding: 4 12; -fx-font-size: 11; -fx-min-height: 28;
+    -fx-background-radius: 12; -fx-border-radius: 12;
 }
-.toast-body {
-    -fx-text-fill: -text-muted;
-    -fx-font-size: 12px;
-}
+.toast-actions .primary { -fx-background-color: -primary; -fx-border-color: -primary; -fx-text-fill: white; }
+.toast-actions .primary:hover { -fx-background-color: -primary-hover; }
 .volume-popover {
     -fx-background-color: -bg-surface;
     -fx-background-radius: 10;
@@ -453,4 +475,35 @@
 }
 .docs-editor .content {
     -fx-background-color: -bg-surface;
+}
+
+/* The whiteboard uses a light drawing surface in either application theme. */
+.board-heading {
+    -fx-background-color: white;
+    -fx-border-color: #e1eae5;
+    -fx-border-width: 0 0 1 0;
+}
+.board-heading .label, .board-properties .label, .board-properties .check-box,
+.board-properties .combo-box > .list-cell {
+    -fx-text-fill: #103d30;
+}
+.board-heading .menu-button, .board-heading .board-reset, .board-properties .combo-box {
+    -fx-background-color: #f4f8f5;
+    -fx-border-color: #d9e4de;
+    -fx-background-radius: 10;
+    -fx-border-radius: 10;
+    -fx-padding: 2;
+}
+.board-heading .board-reset {
+    -fx-padding: 7 12;
+    -fx-text-fill: #103d30;
+    -fx-font-weight: normal;
+    -fx-cursor: hand;
+}
+.board-heading .board-reset:hover {
+    -fx-background-color: #e6f0e9;
+}
+.board-heading .menu-button > .arrow-button > .arrow,
+.board-properties .combo-box > .arrow-button > .arrow {
+    -fx-background-color: #103d30;
 }

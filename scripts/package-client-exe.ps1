@@ -42,11 +42,13 @@ $taskArguments = @(
 if ($LASTEXITCODE -ne 0) { throw 'EXE packaging failed.' }
 $taskImage = Join-Path $taskDestination 'MiniMeetingRoom'
 Copy-Item -LiteralPath (Join-Path $taskPortable 'config') -Destination (Join-Path $taskImage 'config') -Recurse
+Copy-Item -LiteralPath (Join-Path $taskPortable 'tools') -Destination (Join-Path $taskImage 'tools') -Recurse
 $taskReadme = @'
 MINIMEETINGROOM - CLIENT WINDOWS x64
 Giai nen TOAN BO ZIP vao thu muc co quyen ghi, sau do mo MiniMeetingRoom.exe.
 Khong can cai Java, Maven hoac NetBeans. Khong chay truc tiep trong ZIP.
-Giu nguyen app, runtime va config ben canh MiniMeetingRoom.exe.
+Giu nguyen app, runtime, config va tools ben canh MiniMeetingRoom.exe.
+Ghi hinh can tools/ffmpeg.exe.
 May server phai dang chay va may nay phai co ket noi mang toi server.
 Neu server dung Radmin VPN, hay ket noi cung mang Radmin voi server.
 Tep tai truc tiep tu may gui. May gui can o trong phong va cho phep ket noi den qua mang Radmin.

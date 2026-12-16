@@ -22,7 +22,7 @@ import javafx.beans.property.ReadOnlyBooleanProperty;
 import javafx.beans.property.ReadOnlyBooleanWrapper;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
-import javafx.scene.control.Alert;
+import client.UI.components.ToastLayer;
 import javafx.stage.Stage;
 import javafx.util.Duration;
 
@@ -80,6 +80,12 @@ public final class SceneManager {
     private final ExecutorService cacheWorker = Executors.newSingleThreadExecutor(
             Thread.ofPlatform().daemon().name("mini-meeting-cache").factory());
     private volatile LobbyCache lobbyCache;
+    private client.UI.components.ProfilePictures pictures;
+
+    public client.UI.components.ProfilePictures pictures() {
+        if (pictures == null) pictures = new client.UI.components.ProfilePictures(this, lobbyCache);
+        return pictures;
+    }
 
     public void readCachedRooms(Consumer<LobbyCache.Rooms> show) {
         LobbyCache owner = lobbyCache;
@@ -424,14 +430,7 @@ public final class SceneManager {
         Platform.runLater(
                 () -> {
                     if (closing) return;
-                    Alert alert = new Alert(Alert.AlertType.ERROR);
-                    alert.initOwner(stage);
-                    alert.setTitle("Phiên trên thiết bị");
-                    alert.setHeaderText("Không thể cập nhật phiên đã lưu.");
-                    alert.setContentText(
-                            "Kiểm tra quyền đọc/ghi tệp phiên trên thiết bị rồi thử lại.");
-                    Ui.style(alert);
-                    alert.show();
+                    notices().error("Không thể cập nhật phiên đã lưu. Kiểm tra quyền đọc/ghi tệp phiên trên thiết bị rồi thử lại.");
                 });
     }
 
@@ -648,6 +647,7 @@ public final class SceneManager {
         } catch (IOException unavailable) {
             // Display data can still be cached in memory.
         }
+        pictures = null;
         lobbyCache = sessionStore.lobbyCache(server, response.user().id());
         cacheWorker.execute(lobbyCache::load);
         authenticatedUser = response.user();
@@ -775,6 +775,7 @@ public final class SceneManager {
                 case "ROOM_NOT_ACTIVE" -> "Phòng đã đóng hoặc không còn hoạt động.";
                 case "ADMISSION_REJECTED" -> "Chủ phòng đã từ chối yêu cầu tham gia.";
                 case "QUEUE_FULL" -> "Danh sách chờ đã đầy.";
+                case "INVITATION_EXPIRED" -> "Lời mời đã hết hạn. Hãy nhờ chủ phòng mời lại.";
                 case "WRONG_PIN" -> "PIN phòng không đúng.";
                 case "P2P_FILE_UNAVAILABLE" ->
                         "Tệp không còn được chia sẻ. Hãy liên hệ người gửi.";
@@ -952,20 +953,14 @@ public final class SceneManager {
     }
 
     private void logoutError(String message) {
-        Alert alert = new Alert(Alert.AlertType.ERROR);
-        alert.initOwner(stage);
-        alert.setTitle("Chưa thể đăng xuất");
-        alert.setHeaderText("Phiên đăng nhập vẫn được giữ lại.");
-        alert.setContentText(
-                (message == null ? "Không thể thu hồi phiên trên máy chủ." : message)
-                        + "\nVui lòng thử đăng xuất lại.");
-        Ui.style(alert);
-        alert.showAndWait();
+        notices().error((message == null ? "Không thể thu hồi phiên trên máy chủ." : message)
+                + " Phiên đăng nhập vẫn được giữ lại. Vui lòng thử đăng xuất lại.");
     }
 
     private void clearSession() {
         logoutPending.set(false);
         lobbyCache = null;
+        pictures = null;
         closeSfuSession();
         sessionExpiresAt = null;
         authenticatedUser = null;
@@ -1181,6 +1176,12 @@ public final class SceneManager {
                             ? new client.meeting.MeetingSession(sessionToken, sessionExpiresAt)
                             : meetingFactory.apply(sessionToken, sessionExpiresAt);
             sfuSession.roomProperty().addListener(meetingListener);
+            sfuSession.inboxProperty().addListener((o, old, data) -> {
+                if (data.has("avatarVersion") && authenticatedUser != null)
+                    pictures().syncSelf(data.get("avatarVersion").getAsString());
+            });
+            sfuSession.incomingProperty().addListener((o, old, detail) ->
+                    client.UI.components.InboxView.incoming(this, detail));
         }
         return sfuSession;
     }
@@ -1226,6 +1227,11 @@ public final class SceneManager {
             boolean locked,
             Consumer<RoomInfo> success,
             Consumer<Throwable> failure) {
+        requestCreateRoom(name, pin, capacity, locked, "MEETING", success, failure);
+    }
+
+    public void requestCreateRoom(String name, String pin, int capacity, boolean locked,
+            String roomType, Consumer<RoomInfo> success, Consumer<Throwable> failure) {
         String token = sessionToken;
         if (meetingFactory == null) {
             legacyRoomRequest(
@@ -1234,7 +1240,7 @@ public final class SceneManager {
         }
         var session = sfuSession();
         deliverMeetingRoom(
-                session.create(new common.meeting.CreateRoomParams(name, pin, capacity, locked))
+                session.create(new common.meeting.CreateRoomParams(name, pin, capacity, locked, roomType))
                         .thenCompose(preview -> session.join(false, false)),
                 success,
                 failure);
@@ -1437,6 +1443,31 @@ public final class SceneManager {
         lobby(next.code());
     }
 
+    public void previewInvitation(String code, String invitation) {
+        if (!hasSession() || roomJoined || stage.getScene().getRoot() instanceof PreJoinScreen) {
+            notices().warning("Hãy rời phòng hiện tại trước khi tham gia phòng khác.");
+            return;
+        }
+        var original = stage.getScene().getRoot();
+        original.setDisable(true);
+        var session = sfuSession();
+        session.lookup(code, "", invitation).whenComplete((preview, failure) -> Platform.runLater(() -> {
+            original.setDisable(false);
+            if (session != sfuSession || original != stage.getScene().getRoot()) return;
+            if (failure != null) {
+                notices().error(connectionError(unwrap(failure)));
+                return;
+            }
+            var view = new PreJoinScreen(this, preview);
+            show(view, 1100, 700, true, view::dispose);
+        }));
+    }
+
+    public void joinInvitation(Consumer<String> error) {
+        deliverMeetingRoom(sfuSession().join(false, false), room -> meeting(),
+                cause -> error.accept(connectionError(cause)));
+    }
+
     public void preJoin(RoomInfo next) {
         if (!hasSession()) return;
         updateRoom(next);
@@ -1520,14 +1551,12 @@ public final class SceneManager {
                 });
     }
 
+    public ToastLayer notices() {
+        return ToastLayer.on((javafx.scene.layout.Pane) stage.getScene().getRoot());
+    }
+
     private void roomError(String message) {
-        Alert alert = new Alert(Alert.AlertType.ERROR);
-        alert.initOwner(stage);
-        alert.setTitle("Yêu cầu phòng chưa hoàn tất");
-        alert.setHeaderText("Không thể xử lý phòng");
-        alert.setContentText(message);
-        Ui.style(alert);
-        alert.showAndWait();
+        notices().error(message);
     }
 
     private void show(Parent root, int width, int height, boolean resize, Runnable onDispose) {

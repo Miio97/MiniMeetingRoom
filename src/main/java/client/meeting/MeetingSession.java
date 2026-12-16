@@ -156,6 +156,30 @@ public final class MeetingSession implements AutoCloseable {
         return interaction;
     }
 
+    private final javafx.beans.property.ReadOnlyObjectWrapper<JsonObject> recording =
+            new javafx.beans.property.ReadOnlyObjectWrapper<>(new JsonObject());
+    public ReadOnlyObjectProperty<JsonObject> recordingProperty() { return recording.getReadOnlyProperty(); }
+    public boolean recordingConnected() {
+        var transport = client;
+        return snapshot != null && recovery == null && transport != null
+                && transport.state() == SignalingClient.State.CONNECTED;
+    }
+    public CompletableFuture<Void> recordingRequest(String action, JsonObject body) {
+        var expected = snapshot;
+        var transport = client;
+        return interact(action, body).thenAccept(value -> {
+            if (client == transport && expected != null) acceptRecording(expected.roomId(), value);
+        });
+    }
+    private void acceptRecording(String roomId, JsonObject value) {
+        Platform.runLater(() -> {
+            if (snapshot == null || !snapshot.roomId().equals(roomId)) return;
+            var old = recording.get();
+            if (!old.has("revision") || value.get("revision").getAsLong() >= old.get("revision").getAsLong())
+                recording.set(value.deepCopy());
+        });
+    }
+
     public CompletableFuture<JsonObject> videoRequest(
             String type, JsonObject body, String requestId) {
         if (!java.util.Set.of(
@@ -183,7 +207,7 @@ public final class MeetingSession implements AutoCloseable {
                         "VIDEO_RESUME",
                         "AUDIO_PAUSE",
                         "AUDIO_RESUME",
-                        "MEDIA_WATCH")
+                        "DIRECT_ANSWER", "DIRECT_RELAY", "MEDIA_WATCH")
                 .contains(type))
             return CompletableFuture.failedFuture(new SignalException("INVALID_REQUEST"));
         final RoomSnapshot expected = snapshot;
@@ -320,6 +344,67 @@ public final class MeetingSession implements AutoCloseable {
 
     private volatile RoomPreview preview;
     private volatile String pin = "";
+    private volatile String invitationId;
+    private final ReadOnlyObjectWrapper<JsonObject> inbox = new ReadOnlyObjectWrapper<>(new JsonObject());
+    private final ReadOnlyStringWrapper incoming = new ReadOnlyStringWrapper();
+    private volatile boolean watchingInbox;
+    private final java.util.concurrent.atomic.AtomicLong inboxRevision = new java.util.concurrent.atomic.AtomicLong();
+
+    public ReadOnlyObjectProperty<JsonObject> inboxProperty() { return inbox.getReadOnlyProperty(); }
+    public ReadOnlyStringProperty incomingProperty() { return incoming.getReadOnlyProperty(); }
+
+    public void syncInbox(long before) {
+        var connection = client;
+        if (closed.get()) return;
+        if (connection == null || connection.state() != SignalingClient.State.CONNECTED) {
+            if (recovery == null && snapshot == null) ensureConnected().whenComplete((v, failure) -> {
+                if (failure != null) retryCatalog();
+            });
+            return;
+        }
+        watchingInbox = true;
+        long revision = inboxRevision.incrementAndGet();
+        var body = new JsonObject();
+        body.addProperty("before", before);
+        connection.request("INBOX_SYNC", null, body).orTimeout(16, TimeUnit.SECONDS)
+                .whenComplete((message, error) -> Platform.runLater(() -> {
+                    if (closed.get() || connection != client || inboxRevision.get() != revision) return;
+                    if (error != null || !message.body().has("items")) {
+                        var failed = inbox.get().deepCopy();
+                        failed.addProperty("failed", true);
+                        inbox.set(failed);
+                        return;
+                    }
+                    var result = message.body().deepCopy();
+                    if (before > 0 && inbox.get().has("items")) {
+                        var items = inbox.get().getAsJsonArray("items").deepCopy();
+                        items.addAll(result.getAsJsonArray("items"));
+                        result.add("items", items);
+                    }
+                    inbox.set(result);
+                }));
+    }
+
+    public CompletableFuture<Void> updateInbox(long id, boolean delete) {
+        return submit(() -> {
+            var body = new JsonObject();
+            if (id == 0) body.addProperty("all", true);
+            else body.addProperty("id", id);
+            command(delete ? "INBOX_DELETE" : "INBOX_READ", null, body, UUID.randomUUID().toString());
+            return null;
+        });
+    }
+
+    public CompletableFuture<String> invite(String emails) {
+        return submit(() -> {
+            var body = new JsonObject();
+            body.addProperty("emails", emails);
+            var result = command("INVITE_MEMBERS", requireRoom().roomId(), body, UUID.randomUUID().toString()).body();
+            return "Đã mời " + result.get("sent").getAsInt() + " người. Bỏ qua "
+                    + result.get("skipped").getAsInt() + " địa chỉ.";
+        });
+    }
+
     private volatile long joinedAt;
     private State currentState = State.READY;
     private Intent createIntent, reopenIntent, joinIntent, exitIntent, scheduleIntent;
@@ -493,13 +578,14 @@ public final class MeetingSession implements AutoCloseable {
     private void retryCatalog() {
         if (closed.get()
                 || applicationLeaving.get()
-                || catalogListeners.isEmpty()
+                || !expiresAt.isAfter(Instant.now())
+                || (catalogListeners.isEmpty() && !watchingInbox)
                 || !catalogRetry.compareAndSet(false, true)) return;
         try {
             recoveryTimer.schedule(
                     () -> {
                         catalogRetry.set(false);
-                        if (!closed.get() && recovery == null && !catalogListeners.isEmpty())
+                        if (!closed.get() && recovery == null && (watchingInbox || !catalogListeners.isEmpty()))
                             refreshCatalog();
                     },
                     2,
@@ -532,6 +618,7 @@ public final class MeetingSession implements AutoCloseable {
     }
 
     private void clearChat() {
+        Platform.runLater(() -> recording.set(new JsonObject()));
         chatDraft = "";
         interaction.reset();
         for (ChatListener listener : chatListeners) {
@@ -579,10 +666,26 @@ public final class MeetingSession implements AutoCloseable {
         return interact("REACTION_SEND", body).thenApply(r -> (Void) null);
     }
 
+    public CompletableFuture<Void> gameCommand(String action, JsonObject body) {
+        var transport = client;
+        var participant = self;
+        body.addProperty("revision", interaction.game().revision());
+        return interact(action, body).thenAccept(reply -> {
+            if (client == transport && Objects.equals(participant, self)) interaction.updateGame(reply, null);
+        });
+    }
+
     private void syncInteraction() {
+        var expected = snapshot;
+        var transport = client;
+        var participant = self;
+        long sent = System.currentTimeMillis();
         var body = new JsonObject();
         body.addProperty("includeBoard", false);
         interact("INTERACTION_SYNC", body).thenAccept(reply -> {
+            if (client != transport || !Objects.equals(participant, self)) return;
+            if (reply.has("game")) interaction.updateGame(reply.getAsJsonObject("game"), sent);
+            if (reply.has("recording")) acceptRecording(expected == null ? null : expected.roomId(), reply.getAsJsonObject("recording"));
             reply.add("strokes", new com.google.gson.JsonArray());
             interaction.applySnapshot(reply);
         }).thenCompose(ignored -> interact("DOC_GET", new JsonObject()))
@@ -779,6 +882,7 @@ public final class MeetingSession implements AutoCloseable {
     public void prepare(RoomPreview value, String pin) {
         this.preview = Objects.requireNonNull(value);
         this.pin = pin == null ? "" : pin;
+        invitationId = null;
     }
 
     public CompletableFuture<Void> ensureConnected() {
@@ -811,6 +915,7 @@ public final class MeetingSession implements AutoCloseable {
                                     created.capacity(),
                                     created.participants().size());
                     pin = "";
+                    invitationId = null;
                     return preview;
                 });
     }
@@ -826,12 +931,14 @@ public final class MeetingSession implements AutoCloseable {
     }
 
     public CompletableFuture<common.meeting.ScheduledMeeting> bookSchedule(
-            String title, String start, String end) {
+            String title, String start, String end, String bookingPin, String roomType) {
         return submit(() -> {
             JsonObject body = new JsonObject();
             body.addProperty("title", title);
             body.addProperty("startsAt", start);
             body.addProperty("endsAt", end);
+            body.addProperty("pin", bookingPin);
+            body.addProperty("roomType", roomType);
             if (scheduleIntent == null || !scheduleIntent.body().equals(body))
                 scheduleIntent = new Intent(UUID.randomUUID().toString(), body.deepCopy());
             var meeting = decode(command("SCHEDULE_BOOK", null, body, scheduleIntent.id()),
@@ -857,11 +964,16 @@ public final class MeetingSession implements AutoCloseable {
     }
 
     public CompletableFuture<RoomPreview> lookup(String code, String suppliedPin) {
+        return lookup(code, suppliedPin, null);
+    }
+
+    public CompletableFuture<RoomPreview> lookup(String code, String suppliedPin, String invitation) {
         return submit(
                 () -> {
                     JsonObject body = new JsonObject();
                     body.addProperty("joinCode", code);
                     body.addProperty("pin", suppliedPin);
+                    if (invitation != null) body.addProperty("invitationId", invitation);
                     RoomPreview found =
                             decode(
                                     command(
@@ -872,6 +984,7 @@ public final class MeetingSession implements AutoCloseable {
                                     "preview",
                                     RoomPreview.class);
                     prepare(found, suppliedPin);
+                    invitationId = invitation;
                     return found;
                 });
     }
@@ -913,6 +1026,7 @@ public final class MeetingSession implements AutoCloseable {
                     // Keep the request ID until JOIN succeeds, so a failed connection can retry the
                     // same reopening.
                     pin = "";
+                    invitationId = null;
                     return preview;
                 });
     }
@@ -925,6 +1039,7 @@ public final class MeetingSession implements AutoCloseable {
                             JsonObject body = new JsonObject();
                             body.addProperty("joinCode", target.joinCode());
                             body.addProperty("pin", pin);
+                            if (invitationId != null) body.addProperty("invitationId", invitationId);
                             body.addProperty("mic", mic);
                             body.addProperty("camera", camera);
                             if (joinIntent == null || !joinIntent.body().equals(body))
@@ -959,6 +1074,7 @@ public final class MeetingSession implements AutoCloseable {
         joinIntent = null;
         reopenIntent = null;
         pin = "";
+        invitationId = null;
         admissionPending = false;
         roomTerminated.set(false);
         stageView = null;
@@ -1272,6 +1388,7 @@ public final class MeetingSession implements AutoCloseable {
                                     closeTransport();
                                     joinIntent = null;
                                     pin = "";
+                                    invitationId = null;
                                     publish(State.READY, "Đã hủy yêu cầu vào phòng.");
                                 }
                                 return null;
@@ -1288,6 +1405,7 @@ public final class MeetingSession implements AutoCloseable {
                             snapshot = null;
                             self = null;
                             pin = "";
+                            invitationId = null;
                             joinIntent = null;
                             reopenIntent = null;
                             joinedAt = 0;
@@ -1359,6 +1477,7 @@ public final class MeetingSession implements AutoCloseable {
                                         snapshot = null;
                                         self = null;
                                         pin = "";
+                                        invitationId = null;
                                         createIntent = null;
                                         joinIntent = null;
                                         reopenIntent = null;
@@ -1418,6 +1537,7 @@ public final class MeetingSession implements AutoCloseable {
         try {
             connection.connect(token);
             subscribeCatalog();
+            syncInbox(0);
             if (!restoring) publish(State.CONNECTED, "Đã kết nối máy chủ phòng họp.");
         } catch (Exception failure) {
             connection.close();
@@ -1547,6 +1667,7 @@ public final class MeetingSession implements AutoCloseable {
             snapshot = null;
             self = null;
             pin = "";
+            invitationId = null;
             joinIntent = null;
             reopenIntent = null;
             closeTransport();
@@ -1587,12 +1708,29 @@ public final class MeetingSession implements AutoCloseable {
                 || connection == null
                 || !Objects.equals(message.connectionId(), connection.connectionId())
                 || message.generation() != connection.generation()) return;
+        if ("INBOX_CHANGED".equals(message.type())) {
+            if (message.body().has("detail")) Platform.runLater(() -> {
+                if (!closed.get() && client == connection) {
+                    incoming.set(null);
+                    incoming.set(message.body().get("detail").getAsString());
+                }
+            });
+            syncInbox(0);
+            return;
+        }
         if ("ROOM_CATALOG_CHANGED".equals(message.type())) {
             applyCatalog(message.body());
             return;
         }
         if ("MEETING_STAGE".equals(message.type())) {
             applyStage(connection, message.roomId(), message.body());
+            return;
+        }
+        if ("DIRECT_ANSWER".equals(message.type()) || "DIRECT_RELAY".equals(message.type())) {
+            var current = snapshot;
+            var controller = video;
+            if (current != null && controller != null && connection == client && current.roomId().equals(message.roomId()))
+                controller.directEvent(message.type(), message.body());
             return;
         }
         if ("MEDIA_SOURCES".equals(message.type())) {
@@ -1626,7 +1764,7 @@ public final class MeetingSession implements AutoCloseable {
             return;
         }
         if ("CONNECTION_CLOSED".equals(message.type()) || "SESSION_ENDED".equals(message.type())) {
-            retryCatalog();
+            if ("CONNECTION_CLOSED".equals(message.type())) retryCatalog();
             submit(
                     () -> {
                         if (currentConnection(message)) {
@@ -1687,6 +1825,7 @@ public final class MeetingSession implements AutoCloseable {
                         snapshot = null;
                         self = null;
                         pin = "";
+                        invitationId = null;
                         joinIntent = null;
                         reopenIntent = null;
                         admissionPending = false;
@@ -1744,7 +1883,12 @@ public final class MeetingSession implements AutoCloseable {
             }
             return;
         }
+        if (message.type().equals("RECORDING_CHANGED")) {
+            acceptRecording(message.roomId(), message.body());
+            return;
+        }
         if (message.type().startsWith("HAND_")
+                || message.type().equals("GAME_CHANGED")
                 || message.type().startsWith("REACTION")
                 || message.type().startsWith("WB_")
                 || message.type().startsWith("DOC_")) {
@@ -1972,6 +2116,7 @@ public final class MeetingSession implements AutoCloseable {
         snapshot = null;
         self = null;
         pin = "";
+        invitationId = null;
         createIntent = null;
         reopenIntent = null;
         joinIntent = null;

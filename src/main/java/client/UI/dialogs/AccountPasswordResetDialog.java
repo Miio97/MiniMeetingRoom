@@ -1,5 +1,7 @@
 package client.UI.dialogs;
 
+import client.UI.components.ToastLayer;
+
 import client.UI.SceneManager;
 import client.UI.components.Ui;
 
@@ -116,13 +118,16 @@ public final class AccountPasswordResetDialog extends Dialog<Boolean> {
                         startCooldown();
                     } else if ("OTP_COOLDOWN".equals(response.code())
                             || "MAIL_UNAVAILABLE".equals(response.code())) startCooldown();
-                    status(response.message(), response.success());
+                    status.setText("");
+                    if (response.success()) ToastLayer.on(getDialogPane()).success("Thành công", response.message());
+                    else ToastLayer.on(getDialogPane()).error(response.message());
                     refresh();
                 },
                 failure -> {
                     if (!current()) return;
                     pending = false;
-                    status(SceneManager.connectionError(failure), false);
+                    status.setText("");
+                    ToastLayer.on(getDialogPane()).error(SceneManager.connectionError(failure));
                     refresh();
                 });
     }
@@ -158,13 +163,16 @@ public final class AccountPasswordResetDialog extends Dialog<Boolean> {
                         clearSecrets();
                         stopCooldown();
                     }
-                    status(response.message(), response.success());
+                    status.setText("");
+                    if (response.success()) ToastLayer.on(getDialogPane()).success("Thành công", response.message());
+                    else ToastLayer.on(getDialogPane()).error(response.message());
                     refresh();
                 },
                 failure -> {
                     if (!current()) return;
                     pending = false;
-                    status(SceneManager.connectionError(failure), false);
+                    status.setText("");
+                    ToastLayer.on(getDialogPane()).error(SceneManager.connectionError(failure));
                     refresh();
                 });
     }

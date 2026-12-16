@@ -6,6 +6,7 @@ import client.UI.dialogs.*;
 import client.UI.model.MeetingUiModels;
 import client.UI.util.DisplayFormat;
 import client.meeting.RoomInteraction;
+import client.recording.MeetingFrameCapture;
 
 import common.room.RoomInfo;
 import common.room.RoomParticipant;
@@ -37,7 +38,7 @@ public final class MeetingScreen extends BorderPane {
             String screenOwner,
             int pinnedIndex,
             int page,
-            boolean legacySharing,
+            int overflow, boolean legacySharing,
             boolean whiteboard, boolean document) {}
 
     private final client.network.NetworkMonitor network;
@@ -68,56 +69,44 @@ public final class MeetingScreen extends BorderPane {
     private VideoLayoutKey activeLayoutKey;
     private List<common.meeting.ParticipantView> stageOrder = List.of();
     private final StackPane canvas = new StackPane();
+    private final StackPane gameLayer = new StackPane();
+    private final Button gameButton = Ui.button("Mini game", "meeting-game", this::toggleGame);
+    private MiniGamePane gamePane;
+    private int watchingGame;
+    private boolean gamePending;
+    private RecordingControls recordingControls;
     private final StackPane videoContent = new StackPane();
     private static final int PAGE_SIZE = 6;
     private int page;
-    private final java.util.prefs.Preferences layoutPreferences = java.util.prefs.Preferences.userNodeForPackage(MeetingScreen.class);
-    private String meetingLayout = layoutPreferences.get("meeting-layout", "Trái · 3 ô");
     private final javafx.beans.value.ChangeListener<com.google.gson.JsonObject> stageListener =
             (o, before, after) -> renderVideos();
 
-    private int sideCount() { return meetingLayout.startsWith("Trên") ? 5 : meetingLayout.startsWith("Nổi") ? 1 : 3; }
+    private common.meeting.RoomType type() {
+        return displayedRoom == null ? common.meeting.RoomType.MEETING : displayedRoom.roomType();
+    }
 
-    private javafx.scene.Node layoutMenu() {
-        var button = new IconButton("grid", "Bố cục");
-        button.setId("meeting-layout");
-        var menu = new ContextMenu();
-        var group = new ToggleGroup();
-        for (String value : List.of("Trái · 3 ô", "Phải · 3 ô", "Trên · 5 ô", "Nổi · 1 ô")) {
-            var item = new RadioMenuItem(value);
-            item.setToggleGroup(group);
-            item.setSelected(value.equals(meetingLayout));
-            item.setOnAction(e -> {
-                meetingLayout = value;
-                layoutPreferences.put("meeting-layout", value);
-                activeLayoutKey = null;
-                renderVideos();
-            });
-            menu.getItems().add(item);
-        }
-        button.setOnAction(e -> menu.show(button, javafx.geometry.Side.TOP, 0, -8));
-        return button;
+    private int sideCount() {
+        return switch (type()) {
+            case PERSONAL -> 2;
+            case SOCIAL, WEBINAR -> 5;
+            case CLASSROOM -> 3;
+            case MEETING -> 1;
+        };
     }
 
     private javafx.scene.Node focusedLayout(javafx.scene.Node main, List<VideoTile> small) {
         Region content;
         if (small.isEmpty()) content = new StackPane(main);
-        else if (meetingLayout.startsWith("Nổi")) {
-            var tile = small.getFirst();
-            tile.setPrefSize(180, 120);
-            tile.setMaxSize(180, 120);
-            var overlay = new StackPane(main, tile);
-            StackPane.setAlignment(tile, Pos.BOTTOM_RIGHT);
-            StackPane.setMargin(tile, new Insets(12));
-            content = overlay;
-        } else if (meetingLayout.startsWith("Trên")) {
+        else if (type() == common.meeting.RoomType.MEETING) {
+            content = new FloatingVideoLayout(main, small.getFirst());
+        } else if (sideCount() == 5) {
             var strip = new ParticipantStrip(small, true);
             VBox.setVgrow(main, Priority.ALWAYS);
             content = new VBox(10, strip, main);
         } else {
             var strip = new ParticipantStrip(small, false);
             HBox.setHgrow(main, Priority.ALWAYS);
-            content = meetingLayout.startsWith("Phải") ? new HBox(10, main, strip) : new HBox(10, strip, main);
+            content = new HBox(10, main, strip);
         }
         content.setMinSize(0, 0);
         VBox.setVgrow(content, Priority.ALWAYS);
@@ -135,12 +124,12 @@ public final class MeetingScreen extends BorderPane {
     private FilePanel filePanel;
     private final Label lockLabel = Ui.label("", "caption");
     private final Label participantCount = Ui.label("", "caption");
-    private final Label roomError = Ui.label("", "error-text");
     private final Label adaptiveStatus = Ui.label("", "caption");
     private final Label connectionStatus = Ui.label("", "caption");
     private boolean reconnecting;
     private final ReactionLayer reactions = new ReactionLayer();
     private final ToastLayer toasts = new ToastLayer();
+    private AutoHideMeetingHeader autoHeader;
     private WhiteboardPane whiteboard;
     private boolean whiteboardOpen;
     private boolean documentOpen;
@@ -158,6 +147,7 @@ public final class MeetingScreen extends BorderPane {
                 }
             };
     private final RoomInteraction.Listener interactionListener = new RoomInteraction.Listener() {
+        @Override public void gameChanged() { Platform.runLater(MeetingScreen.this::updateGame); }
         @Override public void hands(Set<String> ids) { Platform.runLater(() -> applyHands(ids)); }
         @Override public void reaction(String participantId, String kind) {
             Platform.runLater(() -> {
@@ -179,7 +169,9 @@ public final class MeetingScreen extends BorderPane {
         controls.devicePicker(false).setDisable(waiting);
         if (handButton != null) { handButton.setDisable(waiting); reactionButton.setDisable(waiting); }
         tabs.setDisable(waiting);
+        toasts.pending(waiting || managementPending);
         if (waiting && !reconnecting) {
+            toasts.warning("Mất kết nối. Đang thử kết nối lại trong tối đa 2 phút.");
             if (deviceMenus != null) deviceMenus.hide();
             if (cameraSettings != null) cameraSettings.close();
             if (screenPicker != null) screenPicker.close();
@@ -190,9 +182,10 @@ public final class MeetingScreen extends BorderPane {
             restoreFileTransfers();
             requestAdmission();
             if (whiteboardOpen && whiteboard != null) whiteboard.reload();
-            roomError.setText("Đã kết nối lại. Bạn có thể bật lại camera và mic.");
+            toasts.success("Đã kết nối lại", "Bạn có thể bật lại camera và mic.");
         }
         reconnecting = waiting;
+        if (videoRoom) updateGame();
     }
 
     private List<RoomParticipant> participantSnapshot = List.of();
@@ -230,14 +223,14 @@ public final class MeetingScreen extends BorderPane {
             (o, b, a) -> showMediaError(a);
 
     private void showMediaError(String message) {
-        if (message != null && !message.isBlank()) roomError.setText(message);
+        if (message != null && !message.isBlank()) toasts.error(message);
     }
 
     private void updateShareButton(boolean active) {
         controls.share.active(active);
         if (active && !disposed) {
             if (floatingShare == null) floatingShare = new FloatingShareControls(mediaSession,
-                    () -> roomAction(mediaController.screen().stopShare()),
+                    () -> screenAction(mediaController.screen().stopShare()),
                     () -> { manager.stage().setIconified(false); manager.stage().show(); manager.stage().toFront(); });
             floatingShare.show();
         } else if (floatingShare != null) {
@@ -260,8 +253,7 @@ public final class MeetingScreen extends BorderPane {
     }
 
     private void clearCameraError() {
-        if (!cameraError.isEmpty() && roomError.getText().equals(cameraError))
-            roomError.setText("");
+        toasts.clearError(cameraError);
         cameraError = "";
     }
 
@@ -269,6 +261,7 @@ public final class MeetingScreen extends BorderPane {
             (observable, before, after) -> {
                 if (disposed || after == null) return;
                 displayedRoom = after;
+                updateGame();
                 applyParticipants(after.collaborationRoom());
                 updateLock();
                 renderNativeParticipants();
@@ -310,7 +303,11 @@ public final class MeetingScreen extends BorderPane {
                 e -> {
                     ClipboardContent content = new ClipboardContent();
                     content.putString(manager.room().code());
-                    Clipboard.getSystemClipboard().setContent(content);
+                    if (!Clipboard.getSystemClipboard().setContent(content)) {
+                        toasts.error("Không thể sao chép mã phòng.");
+                        return;
+                    }
+                    toasts.copied(manager.room().code());
                     copy.setIcon("check");
                     PauseTransition reset = new PauseTransition(Duration.seconds(1.5));
                     reset.setOnFinished(done -> copy.setIcon("copy"));
@@ -369,7 +366,13 @@ public final class MeetingScreen extends BorderPane {
                         duration,
                         statusLine);
         top.getStyleClass().add("meeting-top");
-        setTop(top);
+        if (videoRoom) {
+            gameButton.setId("meeting-game");
+            gameButton.setMinWidth(Region.USE_PREF_SIZE);
+            top.getChildren().add(3, gameButton);
+            top.getChildren().add(InboxView.bell(manager));
+        }
+        autoHeader = new AutoHideMeetingHeader(top);
         updateLock();
         participantPanel =
                 new ParticipantPanel(
@@ -386,10 +389,21 @@ public final class MeetingScreen extends BorderPane {
                         (pid, v) -> {
                             if (videoRoom) manager.sfuSession().video().audio().personVolume(pid, v);
                         });
-        if (videoRoom) participantPanel.stickerPermission(id -> {
-            var participant = screenParticipant(id);
-            return participant != null && participant.stickersAllowed();
-        });
+        if (videoRoom) {
+            participantPanel.stickerPermission(id -> {
+                var participant = screenParticipant(id);
+                return participant != null && participant.stickersAllowed();
+            });
+            participantPanel.pictures(manager.pictures());
+            admissions.pictures(manager.pictures());
+            var invite = Ui.button("Mời qua email", "secondary", () -> InboxView.compose(manager));
+            invite.visibleProperty().bind(javafx.beans.binding.Bindings.createBooleanBinding(
+                    mediaSession::isHost, mediaSession.roomProperty()));
+            invite.managedProperty().bind(invite.visibleProperty());
+            var queue = participantPanel.getTop();
+            participantPanel.setTop(null);
+            participantPanel.setTop(Ui.column(6, invite, queue));
+        }
         Tab participants = new Tab("Thành viên", participantPanel);
         filePanel = new FilePanel(manager, this::fileArrived);
         chatPanel = new ChatPanel(manager);
@@ -404,15 +418,26 @@ public final class MeetingScreen extends BorderPane {
         videoContent.setMinSize(0, 0);
         canvas.setId("meeting-video-area");
         canvas.setMinSize(0, 0);
+        canvas.setFocusTraversable(true);
         HBox.setHgrow(canvas, Priority.ALWAYS);
         canvas.setPadding(new Insets(16));
         StackPane videoArea = new StackPane(canvas);
+        if (videoRoom) {
+            gameLayer.setPadding(new Insets(92, 16, 16, 16));
+            gameLayer.setMinSize(0, 0);
+            gameLayer.managedProperty().bind(gameLayer.visibleProperty());
+            videoArea.getChildren().add(gameLayer);
+        }
         videoArea.setMinSize(0, 0);
         HBox.setHgrow(videoArea, Priority.ALWAYS);
         HBox body = new HBox(videoArea, panel);
         body.setMinSize(0, 0);
         var workspace = new StackPane(body);
         setCenter(workspace);
+        workspace.getChildren().addAll(autoHeader, autoHeader.revealControl());
+        StackPane.setAlignment(autoHeader, Pos.TOP_CENTER);
+        StackPane.setAlignment(autoHeader.revealControl(), Pos.TOP_CENTER);
+        Platform.runLater(() -> { if (!disposed) canvas.requestFocus(); });
         controls =
                 new ControlBar(
                         videoRoom ? false : manager.mic(),
@@ -443,19 +468,47 @@ public final class MeetingScreen extends BorderPane {
         }
         updatePanelButtons();
         panel.expandedProperty().addListener((o, a, b) -> updatePanelButtons());
-        roomError.setWrapText(true);
-        roomError.setId("meeting-room-error");
-        roomError.visibleProperty().bind(roomError.textProperty().isNotEmpty());
-        roomError.managedProperty().bind(roomError.visibleProperty());
-        bottom = videoRoom ? new MeetingToolbar(controls, roomError, layoutMenu(), boardButton, documentButton)
-                : new MeetingToolbar(controls, roomError);
+        if (videoRoom) {
+            recordingControls = new RecordingControls(mediaSession, canvas, toasts::error, toasts::success);
+            var recordingStatus = new Label(); recordingStatus.setId("meeting-recording-status");
+            recordingStatus.setMaxWidth(380);
+            var recordingTip = new Tooltip(); recordingTip.textProperty().bind(recordingControls.statusProperty());
+            recordingStatus.setTooltip(recordingTip);
+            recordingStatus.getStyleClass().add("meeting-recording-status");
+            recordingStatus.textProperty().bind(recordingControls.statusProperty());
+            recordingStatus.visibleProperty().bind(recordingStatus.textProperty().isNotEmpty());
+            recordingStatus.managedProperty().bind(recordingStatus.visibleProperty());
+            statusLine.getChildren().add(recordingStatus);
+            var persistentRecording = new Label();
+            persistentRecording.setId("meeting-recording-overlay");
+            persistentRecording.getStyleClass().add("meeting-recording-status");
+            persistentRecording.setMaxWidth(380);
+            persistentRecording.textProperty().bind(recordingControls.statusProperty());
+            persistentRecording.visibleProperty().bind(recordingControls.statusProperty().isNotEmpty()
+                    .and(autoHeader.expandedProperty().not()));
+            persistentRecording.managedProperty().bind(persistentRecording.visibleProperty());
+            var persistentTip = new Tooltip();
+            persistentTip.textProperty().bind(recordingControls.statusProperty());
+            persistentRecording.setTooltip(persistentTip);
+            workspace.getChildren().add(persistentRecording);
+            StackPane.setAlignment(persistentRecording, Pos.TOP_LEFT);
+            StackPane.setMargin(persistentRecording, new Insets(8, 12, 0, 12));
+        }
+        bottom = videoRoom ? new MeetingToolbar(controls, null, boardButton, documentButton, recordingControls)
+                : new MeetingToolbar(controls, null);
         setBottom(bottom);
         workspace.getChildren().add(bottom.revealControl());
         StackPane.setAlignment(bottom.revealControl(), Pos.BOTTOM_RIGHT);
         StackPane.setMargin(bottom.revealControl(), new Insets(12, 24, 12, 24));
         if (videoRoom) videoArea.getChildren().add(reactions);
-        videoArea.getChildren().add(toasts);
+        getProperties().put(ToastLayer.class, toasts);
+        workspace.getChildren().add(toasts);
         StackPane.setAlignment(toasts, Pos.TOP_RIGHT);
+        StackPane.setMargin(toasts, new Insets(84, 24, 8, 12));
+        autoHeader.expandedProperty().addListener((o, before, expanded) -> {
+            StackPane.setMargin(toasts, new Insets(expanded ? 84 : 40, 24, 8, 12));
+            gameLayer.setPadding(new Insets(expanded ? 92 : 16, 16, 16, 16));
+        });
         Sounds.enabled(Boolean.parseBoolean(manager.preference("notifySound", "true")));
         if (videoRoom) {
             var video = manager.sfuSession().video();
@@ -492,6 +545,7 @@ public final class MeetingScreen extends BorderPane {
             manager.sfuSession().roomProperty().addListener(videoRoomListener);
             mediaSession.stageProperty().addListener(stageListener);
             mediaSession.admissionProperty().addListener(admissionListener);
+            showAdmission(mediaSession.admissionProperty().get());
             shownHands = mediaSession.interaction().hands();
             handButton.active(shownHands.contains(mediaSelf));
             mediaSession.interaction().addListener(interactionListener);
@@ -572,13 +626,13 @@ public final class MeetingScreen extends BorderPane {
                                         + "/"
                                         + response.room().capacity()
                                         + " người");
-                        roomError.setText("");
-                    } else roomError.setText(response.message());
+                        toasts.error("");
+                    } else toasts.error(response.message());
                 },
                 cause -> {
                     if (!disposed) {
                         polling = false;
-                        if (!leaving) roomError.setText(SceneManager.connectionError(cause));
+                        if (!leaving) toasts.error(SceneManager.connectionError(cause));
                     }
                 });
     }
@@ -635,7 +689,7 @@ public final class MeetingScreen extends BorderPane {
                                             instanceof java.util.concurrent.CancellationException)
                                         return;
                                     cameraError = client.media.CameraErrors.message(failure);
-                                    roomError.setText(cameraError);
+                                    toasts.error(cameraError);
                                     if (openSettings) deviceSettings();
                                 }));
     }
@@ -673,7 +727,7 @@ public final class MeetingScreen extends BorderPane {
     private void toggleShare() {
         if (videoRoom) {
             if (mediaController.screen().requestedProperty().get()) {
-                roomAction(mediaController.screen().stopShare());
+                screenAction(mediaController.screen().stopShare());
                 return;
             }
             if (screenPicker != null && screenPicker.isShowing()) return;
@@ -685,7 +739,7 @@ public final class MeetingScreen extends BorderPane {
             screenPicker
                     .showAndWait()
                     .ifPresent(
-                            choice -> roomAction(mediaController.screen().publishPreparedScreen()));
+                            choice -> screenAction(mediaController.screen().publishPreparedScreen()));
             return;
         }
         sharing = !sharing;
@@ -699,7 +753,7 @@ public final class MeetingScreen extends BorderPane {
     }
 
     private void renderVideos() {
-        bottom.activity(whiteboardOpen ? "Bảng trắng" : documentOpen ? "Tài liệu" : "Trong cuộc họp");
+        bottom.activity(watchingGame != 0 ? "Mini game" : whiteboardOpen ? "Bảng trắng" : documentOpen ? "Tài liệu" : "Trong cuộc họp");
         participantCount.setText(people.size() + "/" + manager.room().capacity() + " người");
         if (pinnedIndex >= people.size()) pinnedIndex = -1;
         String screenOwner =
@@ -718,6 +772,15 @@ public final class MeetingScreen extends BorderPane {
                                 .orElse(null)
                         : null;
         List<common.meeting.ParticipantView> ordered = videoRoom ? mediaSession.stageParticipants() : List.of();
+        boolean galleryMode = videoRoom && screenOwner == null && !whiteboardOpen && !documentOpen
+                && (type() == common.meeting.RoomType.PERSONAL || type() == common.meeting.RoomType.SOCIAL);
+        int overflow = galleryMode && ordered.size() > 12 ? ordered.size() - 11 : 0;
+        if (galleryMode && displayedRoom != null) {
+            // Keep the same seats when the active speaker changes within the visible set.
+            var selected = ordered.stream().limit(overflow == 0 ? 12 : 11)
+                    .map(common.meeting.ParticipantView::participantId).collect(java.util.stream.Collectors.toSet());
+            ordered = displayedRoom.participants().stream().filter(p -> selected.contains(p.participantId())).toList();
+        }
         stageOrder = ordered;
         if (videoRoom) {
             pinnedIndex = -1;
@@ -725,6 +788,7 @@ public final class MeetingScreen extends BorderPane {
                 if (ordered.get(i).participantId().equals(mediaSession.mainParticipant())) pinnedIndex = i;
             if (pinnedIndex < 0 && !ordered.isEmpty()) pinnedIndex = 0;
         }
+        if (galleryMode) pinnedIndex = -1;
         int pageSize = videoRoom ? sideCount() : 12;
         int pages = videoRoom ? 1 : Math.max(1, (people.size() + pageSize - 1) / pageSize);
         page = Math.max(0, Math.min(page, pages - 1));
@@ -732,7 +796,7 @@ public final class MeetingScreen extends BorderPane {
         int focusIndex = pinnedIndex >= 0 ? pinnedIndex : start;
         var visibleIndices = videoRoom
                 ? java.util.stream.IntStream.range(0, ordered.size())
-                    .filter(i -> screenOwner != null || i != focusIndex).limit(sideCount()).boxed().toList()
+                    .filter(i -> galleryMode || screenOwner != null || i != focusIndex).limit(galleryMode ? 12 : sideCount()).boxed().toList()
                 : java.util.stream.IntStream.range(start, end).boxed().toList();
         if (videoRoom && displayedRoom != null) {
             var visible = new java.util.LinkedHashSet<String>();
@@ -740,7 +804,9 @@ public final class MeetingScreen extends BorderPane {
                 visible.add(ordered.get(focusIndex).participantId());
             for (int i : visibleIndices)
                 if (i < ordered.size()) visible.add(ordered.get(i).participantId());
-            mediaController.visibleParticipants(visible, screenOwner == null ? mediaSession.mainParticipant() : null);
+            String layer = !galleryMode ? "low" : ordered.size() <= 2 ? "high" : ordered.size() <= 6 ? "mid" : "low";
+            mediaController.visibleParticipants(visible, !galleryMode && screenOwner == null
+                    ? mediaSession.mainParticipant() : null, layer);
         }
         List<String> orderedIds =
                 videoRoom
@@ -749,8 +815,9 @@ public final class MeetingScreen extends BorderPane {
                                 .toList()
                         : List.of();
         VideoLayoutKey nextKey =
-                new VideoLayoutKey(videoRoom, orderedIds, screenOwner, pinnedIndex, page, sharing, whiteboardOpen, documentOpen);
-        if (videoRoom && nextKey.equals(activeLayoutKey) && !tiles.isEmpty()) {
+                new VideoLayoutKey(videoRoom, orderedIds, screenOwner, pinnedIndex, page, overflow, sharing, whiteboardOpen, documentOpen);
+        if (videoRoom && nextKey.equals(activeLayoutKey)
+                && (!tiles.isEmpty() || (whiteboardOpen && ordered.size() <= 1))) {
             for (int idx = 0; idx < ordered.size(); idx++) {
                 var p = ordered.get(idx);
                 VideoTile existing = activeVideoTiles.get(p.participantId());
@@ -762,6 +829,7 @@ public final class MeetingScreen extends BorderPane {
             return;
         }
         activeLayoutKey = nextKey;
+        if (recordingControls != null) recordingControls.setRecordingShare(null);
         activeVideoTiles.clear();
         if (screenImage != null) {
             screenImage.imageProperty().unbind();
@@ -816,7 +884,8 @@ public final class MeetingScreen extends BorderPane {
             VBox thumbnails = new VBox(10);
             thumbnails.setPrefWidth(164);
             thumbnails.setMinWidth(130);
-            for (int i : visibleIndices.stream().limit(5).toList()) {
+            boolean soloBoard = whiteboardOpen && ordered.size() <= 1;
+            for (int i : visibleIndices.stream().limit(soloBoard ? 0 : 5).toList()) {
                 VideoTile tile = tile(i);
                 tile.setPrefHeight(108);
                 tile.setMinHeight(108);
@@ -828,7 +897,8 @@ public final class MeetingScreen extends BorderPane {
             strip.setMinWidth(145);
             Region workspace = documentOpen ? documentPane : whiteboard;
             HBox.setHgrow(workspace, Priority.ALWAYS);
-            HBox workspaceRow = new HBox(14, workspace, strip);
+            HBox workspaceRow = new HBox(14, workspace);
+            if (!thumbnails.getChildren().isEmpty()) workspaceRow.getChildren().add(strip);
             workspaceRow.setMinSize(0, 0);
             videoContent.getChildren().add(workspaceRow);
         } else if (videoRoom && screenOwner != null) {
@@ -843,7 +913,7 @@ public final class MeetingScreen extends BorderPane {
             StackPane shared = new StackPane();
             shared.setMinSize(0, 0);
             shared.getStyleClass().add("preview");
-            if (own) shared.getChildren().add(Ui.label("Bạn đang chia sẻ màn hình", "subtitle"));
+            if (own && type() != common.meeting.RoomType.PERSONAL) shared.getChildren().add(Ui.label("Bạn đang chia sẻ màn hình", "subtitle"));
             else {
                 screenImage = new javafx.scene.image.ImageView();
                 screenImage.setId("meeting-screen-image");
@@ -900,7 +970,25 @@ public final class MeetingScreen extends BorderPane {
             VBox.setVgrow(shared, Priority.ALWAYS);
             HBox.setHgrow(large, Priority.ALWAYS);
             large.setMinSize(0, 0);
-            videoContent.getChildren().add(focusedLayout(large, small));
+            if (type() == common.meeting.RoomType.PERSONAL) {
+                var preview = new javafx.scene.image.ImageView();
+                preview.imageProperty().bind(screenImage.imageProperty());
+                preview.setPreserveRatio(true);
+                var previewBox = new StackPane(preview);
+                previewBox.setMinSize(0, 0);
+                preview.fitWidthProperty().bind(previewBox.widthProperty());
+                preview.fitHeightProperty().bind(previewBox.heightProperty());
+                var strip = new ArrayList<Region>();
+                strip.add(previewBox);
+                strip.addAll(small);
+                VBox.setVgrow(large, Priority.ALWAYS);
+                videoContent.getChildren().add(new VBox(8, large, new ParticipantStrip(strip, true)));
+            } else videoContent.getChildren().add(focusedLayout(large, small));
+            if (recordingControls != null) {
+                recordingControls.setRecordingShare(new MeetingFrameCapture.Share(
+                        own ? mediaController.screen()::publishedFrame : screenImage::getImage,
+                        own ? "Bạn" : ownerName, small));
+            }
         } else if (sharing && !videoRoom) {
             VBox thumbnails = new VBox(10);
             thumbnails.setPrefWidth(164);
@@ -940,6 +1028,17 @@ public final class MeetingScreen extends BorderPane {
             large.setMinSize(0, 0);
             HBox layout = new HBox(14, large, strip);
             videoContent.getChildren().add(layout);
+        } else if (galleryMode) {
+            var cells = new ArrayList<javafx.scene.Node>();
+            for (int i : visibleIndices) cells.add(tile(i));
+            if (overflow > 0) {
+                var more = new Button("+" + overflow);
+                more.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
+                more.setStyle("-fx-background-color: rgba(105,120,145,.36); -fx-text-fill: white; -fx-font-size: 25;");
+                more.setOnAction(e -> { if (!panel.isExpanded() || tabs.getSelectionModel().getSelectedIndex() != 0) togglePanel(0); });
+                cells.add(more);
+            }
+            videoContent.getChildren().add(new BalancedVideoGrid(cells));
         } else if (pinnedIndex >= 0 || videoRoom && !people.isEmpty()) {
             VideoTile focused = tile(focusIndex);
             var focus = new BalancedVideoGrid(List.of(focused));
@@ -968,6 +1067,9 @@ public final class MeetingScreen extends BorderPane {
                             participant.participantId().equals(mediaSelf),
                             mediaController.frames(participant.participantId()).imageProperty());
 
+            int index = displayedRoom.participants().indexOf(participant);
+            if (index >= 0) tile.portrait(manager.pictures(),
+                    displayedRoom.collaborationRoom().participants().get(index).userId());
             tiles.add(tile);
             activeVideoTiles.put(participant.participantId(), tile);
             tile.handRaised(shownHands.contains(participant.participantId()));
@@ -1004,7 +1106,6 @@ public final class MeetingScreen extends BorderPane {
         if (disposed || leaving) return;
         leaving = true;
         setDisable(true);
-        roomError.setText("Đang rời phòng…");
         manager.leaveRoom(
                 () -> {
                     if (!disposed) manager.ended(elapsed(), peakPeople);
@@ -1013,7 +1114,7 @@ public final class MeetingScreen extends BorderPane {
                     if (!disposed) {
                         leaving = false;
                         setDisable(false);
-                        roomError.setText(message);
+                        toasts.error(message);
                     }
                 });
     }
@@ -1076,7 +1177,7 @@ public final class MeetingScreen extends BorderPane {
                                         () -> {
                                             setManagementPending(false);
                                             if (!disposed)
-                                                roomError.setText(
+                                                toasts.error(
                                                         failure == null
                                                                 ? ""
                                                                 : SceneManager.connectionError(
@@ -1096,13 +1197,18 @@ public final class MeetingScreen extends BorderPane {
                 manager.roomCommand(action, target),
                 response -> {
                     setManagementPending(false);
+                    if (!disposed && response.success() && target != null &&
+                            (action.equals("ROOM_PENDING_APPROVE") || action.equals("ROOM_PENDING_REJECT"))) {
+                        toasts.dismissRequest(target);
+                        requestAdmission();
+                    }
                     managedReply(response);
                 },
                 error -> {
                     setManagementPending(false);
                     if (!disposed) {
                         admissions.retry();
-                        roomError.setText(SceneManager.connectionError(error));
+                        toasts.error(SceneManager.connectionError(error));
                     }
                 });
     }
@@ -1118,13 +1224,14 @@ public final class MeetingScreen extends BorderPane {
         managementPending = pending;
         participantPanel.pending(pending);
         admissions.setDisable(pending);
+        toasts.pending(pending || reconnecting);
     }
 
     private void managedReply(common.meeting.RoomResponse response) {
         if (disposed) return;
         if (!response.success()) {
             admissions.retry();
-            roomError.setText(response.message());
+            toasts.error(response.message());
             return;
         }
         if (response.room().closed()) manager.ended(elapsed(), peakPeople);
@@ -1158,6 +1265,7 @@ public final class MeetingScreen extends BorderPane {
         if (admissionTab.isDisable() && tabs.getSelectionModel().getSelectedItem() == admissionTab)
             tabs.getSelectionModel().select(0);
         admissions.update(waiting, host, host && managedState.room().locked(), this::hostCommand);
+        toasts.admissions(waiting, host && managedState.room().locked(), this::hostCommand);
         if (cameraSettings != null) cameraSettings.roomState(managedState, host);
     }
 
@@ -1180,10 +1288,18 @@ public final class MeetingScreen extends BorderPane {
                     completion.complete(response);
                 },
                 error -> {
-                    if (!disposed) roomError.setText(SceneManager.connectionError(error));
+                    if (!disposed) toasts.error(SceneManager.connectionError(error));
                     completion.completeExceptionally(error);
                 });
         return completion;
+    }
+
+    private void screenAction(java.util.concurrent.CompletableFuture<Void> action) {
+        action.whenComplete((value, error) -> Platform.runLater(() -> {
+            if (disposed || (error != null && client.media.CameraErrors.unwrap(error)
+                    instanceof java.util.concurrent.CancellationException)) return;
+            toasts.error(error == null ? "" : client.media.CameraErrors.screenMessage(error));
+        }));
     }
 
     private void roomAction(java.util.concurrent.CompletableFuture<?> action) {
@@ -1192,7 +1308,7 @@ public final class MeetingScreen extends BorderPane {
                         javafx.application.Platform.runLater(
                                 () -> {
                                     if (!disposed)
-                                        roomError.setText(
+                                        toasts.error(
                                                 error == null
                                                         ? ""
                                                         : SceneManager.connectionError(error));
@@ -1223,8 +1339,78 @@ public final class MeetingScreen extends BorderPane {
         menu.show(reactionButton, Side.TOP, 0, -8);
     }
 
+    private void toggleGame() {
+        if (disposed || !videoRoom) return;
+        var game = mediaSession.interaction().game();
+        if (!game.open()) {
+            gameCommand("GAME_OPEN", new com.google.gson.JsonObject());
+            return;
+        }
+        watchingGame = watchingGame == 0 ? game.session() : 0;
+        if (watchingGame != 0 && (whiteboardOpen || documentOpen)) {
+            whiteboardOpen = documentOpen = false;
+            boardButton.active(false);
+            documentButton.active(false);
+            renderVideos();
+        }
+        updateGame();
+    }
+
+    private void gameCommand(String action, com.google.gson.JsonObject body) {
+        if (disposed || gamePending || reconnecting) return;
+        gamePending = true;
+        updateGame();
+        mediaSession.gameCommand(action, body).whenComplete((v, failure) -> Platform.runLater(() -> {
+            if (disposed) return;
+            gamePending = false;
+            if (failure != null) {
+                var cause = client.media.CameraErrors.unwrap(failure);
+                toasts.error(cause instanceof common.signaling.SignalException error
+                        ? switch (error.code()) {
+                            case "GAME_PLAYERS" -> "Kiểm tra tên và chọn ít nhất hai người còn trong phòng.";
+                            case "GAME_RUNNING" -> "Ván hiện tại vẫn đang diễn ra.";
+                            case "GAME_CHANGED" -> "Ván chơi đã thay đổi. Vui lòng kiểm tra lại.";
+                            default -> SceneManager.connectionError(cause);
+                        } : SceneManager.connectionError(cause));
+            } else if ("GAME_OPEN".equals(action) && mediaSession.interaction().game().open()) {
+                toggleGame();
+            }
+            updateGame();
+        }));
+    }
+
+    private void updateGame() {
+        if (disposed || !videoRoom || displayedRoom == null) return;
+        var game = mediaSession.interaction().game();
+        if (watchingGame != game.session()) watchingGame = 0;
+        boolean watching = watchingGame != 0;
+        gameButton.setVisible(mediaSession.isHost() || game.open());
+        gameButton.setManaged(gameButton.isVisible());
+        gameButton.setDisable(!game.open() && (gamePending || reconnecting));
+        gameButton.setText(watching ? "←  Về cuộc họp" : "Mini game");
+        if (!game.open()) gameButton.getStyleClass().remove("primary");
+        else if (!gameButton.getStyleClass().contains("primary")) gameButton.getStyleClass().add("primary");
+        gameLayer.setVisible(watching);
+        canvas.setVisible(!watching);
+        if (!watching && gamePane != null) {
+            gamePane.close();
+            gamePane = null;
+            gameLayer.getChildren().clear();
+        }
+        if (watching) {
+            if (gamePane == null) {
+                gamePane = new MiniGamePane(mediaSession.interaction()::gameNow, this::gameCommand);
+                gameLayer.getChildren().add(gamePane);
+            }
+            gamePane.update(game, displayedRoom.participants(), mediaSession.isHost());
+            gamePane.setDisable(gamePending || reconnecting);
+        }
+        bottom.activity(watching ? "Mini game" : whiteboardOpen ? "Bảng trắng" : documentOpen ? "Tài liệu" : "Trong cuộc họp");
+    }
+
     private void toggleBoard() {
         if (disposed || !videoRoom) return;
+        if (watchingGame != 0) toggleGame();
         whiteboardOpen = !whiteboardOpen;
         if (whiteboardOpen) { documentOpen = false; documentButton.active(false); }
         if (whiteboardOpen && whiteboard == null) whiteboard = new WhiteboardPane(mediaSession, this::toggleBoard, new BoardImages(manager));
@@ -1235,6 +1421,7 @@ public final class MeetingScreen extends BorderPane {
 
     private void toggleDocument() {
         if (disposed || !videoRoom) return;
+        if (watchingGame != 0) toggleGame();
         documentOpen = !documentOpen;
         if (documentOpen) {
             whiteboardOpen = false;
@@ -1273,8 +1460,7 @@ public final class MeetingScreen extends BorderPane {
                 Sounds.play(Sounds.Kind.HAND);
                 if (id.equals(mediaSelf)) continue;
                 String who = nameOf(id);
-                reactions.show(who, "HAND");
-                toasts.show(who.isBlank() ? "Thành viên" : who, "đang giơ tay", null);
+                toasts.hand(who.isBlank() ? "Thành viên" : who);
             }
         }
         shownHands = ids;
@@ -1289,6 +1475,9 @@ public final class MeetingScreen extends BorderPane {
     }
 
     public void dispose() {
+        if (autoHeader != null) autoHeader.close();
+        toasts.dispose();
+        if (recordingControls != null) recordingControls.close();
         if (deviceMenus != null) deviceMenus.close();
         chatPanel.dispose();
         manager.authClient().stopNetworkMonitoring(network);
@@ -1313,6 +1502,7 @@ public final class MeetingScreen extends BorderPane {
             mediaSession.interaction().removeListener(interactionListener);
             if (whiteboard != null) whiteboard.close();
             if (documentPane != null) documentPane.close();
+            if (gamePane != null) gamePane.close();
             Sounds.output(() -> null);
             // Navigation removes bindings only; SceneManager/MeetingSession own the active media.
             mediaSession.stateProperty().removeListener(connectionListener);

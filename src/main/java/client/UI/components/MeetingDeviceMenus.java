@@ -60,6 +60,8 @@ public final class MeetingDeviceMenus implements AutoCloseable {
                 getClass().getResource("/styles/meeting.css").toExternalForm());
         ThemeManager.attach(surface);
         var current = new Popup();
+        // Keep the gap above the toolbar even when CSS or a device list changes the height.
+        current.setAnchorLocation(Popup.AnchorLocation.WINDOW_BOTTOM_LEFT);
         current.setUserData(audio);
         current.getContent().add(surface);
         current.setAutoHide(true); current.setHideOnEscape(true);
@@ -75,12 +77,10 @@ public final class MeetingDeviceMenus implements AutoCloseable {
         owner.widthProperty().addListener(ownerMoved); owner.heightProperty().addListener(ownerMoved);
         surface.applyCss();
         double width = content.getPrefWidth() + 24;
-        double height = surface.prefHeight(width);
         var screens = Screen.getScreensForRectangle(bounds.getMinX(), bounds.getMinY(), 1, 1);
         var screen = (screens.isEmpty() ? Screen.getPrimary() : screens.getFirst()).getVisualBounds();
         double x = Math.max(screen.getMinX(), Math.min(bounds.getMinX() - 12, screen.getMaxX() - width));
-        double y = Math.max(screen.getMinY(), bounds.getMinY() - height - 4);
-        current.show(anchor, x, y);
+        current.show(anchor, x, bounds.getMinY() - 4);
         controls.deviceMenuOpen(audio, true);
         content.requestFocus();
     }

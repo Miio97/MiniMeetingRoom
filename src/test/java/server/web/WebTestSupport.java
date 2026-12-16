@@ -12,9 +12,9 @@ import java.sql.*;
 import java.time.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-final class WebTestSupport {
+public final class WebTestSupport {
     static final String TOKEN = "A".repeat(43);
-    static SSLContext serverTls(Path directory) throws Exception {
+    public static SSLContext serverTls(Path directory) throws Exception {
         Path keystore = directory.resolve("test.p12");
         Path keytool = Path.of(System.getProperty("java.home"), "bin", "keytool.exe");
         if (!Files.exists(keytool)) keytool = Path.of(System.getProperty("java.home"), "bin", "keytool");
@@ -27,7 +27,7 @@ final class WebTestSupport {
             throw new IllegalStateException("TEST_TLS_FAILED");
         return TlsSupport.server(keystore, "test-only-password".toCharArray());
     }
-    static SSLContext clientTls() throws Exception {
+    public static SSLContext clientTls() throws Exception {
         SSLContext context = SSLContext.getInstance("TLS");
         context.init(null, new TrustManager[]{new X509TrustManager() {
             public java.security.cert.X509Certificate[] getAcceptedIssuers() { return new java.security.cert.X509Certificate[0]; }

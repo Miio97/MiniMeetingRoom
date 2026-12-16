@@ -3,6 +3,9 @@ package client.UI;
 import client.UI.components.*;
 import client.meeting.MeetingSession;
 import com.google.gson.JsonObject;
+import common.meeting.MiniGame;
+import common.meeting.ParticipantView;
+import common.meeting.RoomRole;
 import javafx.application.Platform;
 import javafx.scene.Scene;
 import javafx.scene.control.*;
@@ -27,7 +30,61 @@ class MeetingWorkspaceUpdatesTest {
                 listener -> { throw new java.io.IOException("No network in UI tests"); }, ignored -> null);
     }
 
-    @Test void boardToolbarWrapsAndKeepsLabelsAtMeetingWidths() throws Exception {
+    @Test void gameSettingsAndResultsFollowHostAndFrozenRound() throws Exception {
+        fx(() -> {
+            var sent = new java.util.ArrayList<JsonObject>();
+            var members = java.util.List.of(
+                    new ParticipantView("a", "Minh Anh", RoomRole.HOST, null),
+                    new ParticipantView("b", "Hoàng Nam", RoomRole.MEMBER, null),
+                    new ParticipantView("c", "Thu Linh", RoomRole.MEMBER, null));
+            try (var pane = new MiniGamePane(() -> 8000, (action, body) -> {
+                assertEquals("GAME_START", action);
+                sent.add(body);
+            })) {
+                var root = new StackPane(pane);
+                ThemeManager.setLight(true);
+                ThemeManager.attach(root);
+                var scene = new Scene(root, 1024, 520);
+                scene.getStylesheets().add(getClass().getResource("/styles/app.css").toExternalForm());
+                pane.update(MiniGame.idle(1, true), members, false);
+                assertNull(pane.lookup("#game-start"));
+                pane.update(MiniGame.idle(1, true), members, true);
+                root.applyCss(); root.layout();
+                var start = (Button) pane.lookup("#game-start");
+                var time = (TextField) pane.lookup("#game-seconds");
+                assertTrue(time.getWidth() >= 56);
+                time.setText("61");
+                assertTrue(start.isDisabled());
+                time.setText("5");
+                ((TextField) pane.lookup("#game-name-b")).setText("Nam");
+                snapshot(root, "target/game-setup.png");
+                start.fire();
+                assertEquals("WHEEL", sent.getFirst().get("kind").getAsString());
+                assertEquals("Nam", sent.getFirst().getAsJsonArray("players").get(1).getAsJsonObject().get("name").getAsString());
+                int rev = 1;
+                for (String kind : java.util.List.of("WHEEL", "DUCKS", "ROULETTE")) {
+                    var round = new MiniGame(++rev, 1, kind,
+                            java.util.List.of(new MiniGame.Player("a", "Minh Anh"), new MiniGame.Player("b", "Nam"),
+                                    new MiniGame.Player("c", "Thu Linh")), 5, 1000, 1);
+                    pane.update(round, members, true);
+                    pane.update(round, members.subList(0, 1), true);
+                    root.applyCss(); root.layout();
+                    assertEquals("Chiến thắng · #2  Nam", ((Label) pane.lookup("#game-status")).getText());
+                    assertTrue(pane.getCenter().isVisible());
+                    snapshot(root, "target/game-" + kind + ".png");
+                    ((Button) pane.lookup("#game-replay")).fire();
+                    root.applyCss(); root.layout();
+                    assertTrue(pane.lookup("#game-start").isDisabled());
+                    pane.update(round, members, true);
+                    root.resize(640, 440); root.applyCss(); root.layout();
+                    assertFalse(pane.lookup("#game-start").isDisabled());
+                    root.resize(1024, 520);
+                }
+            }
+        });
+    }
+
+    @Test void boardRailFitsAndKeepsAccessibleLabelsAtMeetingWidths() throws Exception {
         fx(() -> {
             var session = session();
             var board = new WhiteboardPane(session, () -> {});
@@ -39,23 +96,25 @@ class MeetingWorkspaceUpdatesTest {
                 scene.getStylesheets().add(getClass().getResource("/styles/app.css").toExternalForm());
                 for (int width : new int[] {720, 1000, 1280}) {
                     root.resize(width, 620); root.applyCss(); root.layout();
-                    var toolbar = (FlowPane) ((VBox) board.getTop()).getChildren().getFirst();
-                    assertTrue(toolbar.getHeight() >= 40);
-                    for (var child : toolbar.getChildren()) {
-                        if (child.isManaged() && child instanceof Region region) {
-                            assertTrue(region.getWidth() + .5 >= region.prefWidth(-1), "Clipped toolbar control at " + width);
-                            assertTrue(child.getBoundsInParent().getMaxX() <= width + .5);
-                        }
+                    var scroll = (ScrollPane) board.lookup(".scroll-pane");
+                    var rail = (VBox) scroll.getContent();
+                    assertTrue(scroll.getBoundsInParent().getMaxY() <= board.getCenter().getBoundsInLocal().getHeight());
+                    assertTrue(scroll.getWidth() < 70);
+                    for (var child : rail.getChildren()) {
+                        assertNotNull(child.getAccessibleText());
+                        assertTrue(child.getBoundsInParent().getMaxX() <= scroll.getWidth());
+                        assertTrue(child.getLayoutY()+child.getLayoutBounds().getHeight() <= rail.getHeight()+.5, child.getAccessibleText()+" at "+child.getLayoutY()+" in "+rail.getHeight());
                     }
                     assertTrue(board.getCenter().getBoundsInParent().getHeight() > 300);
                     if (width == 720 || width == 1000) snapshot(root, "target/whiteboard-" + width + ".png");
                 }
-                var shapes = ((FlowPane) ((VBox) board.getTop()).getChildren().getFirst()).getChildren().stream()
-                        .filter(MenuButton.class::isInstance).map(MenuButton.class::cast)
-                        .filter(m -> m.getText().startsWith("Hình:")).findFirst().orElseThrow();
-                assertEquals(4, shapes.getItems().size());
-                shapes.getItems().get(1).fire();
-                assertEquals("Hình: Mũi tên", shapes.getText());
+                var shapes = board.lookupAll(".toggle-button").stream()
+                        .filter(ToggleButton.class::isInstance).map(ToggleButton.class::cast)
+                        .filter(b -> java.util.Set.of("Đường thẳng","Mũi tên","Chữ nhật","Elip").contains(b.getText())).toList();
+                assertEquals(4, shapes.size());
+                var arrow = shapes.stream().filter(b -> "Mũi tên".equals(b.getText())).findFirst().orElseThrow();
+                arrow.fire();
+                assertTrue(arrow.isSelected());
             } finally { board.close(); session.close(); }
         });
     }

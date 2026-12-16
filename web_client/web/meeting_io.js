@@ -126,7 +126,7 @@
       rid: ["low", "mid", "high"][i],
       active: i === 0,
       maxBitrate: p.bps,
-      maxFramerate: p.fps,
+      maxFramerate: profiles[2].fps,
       scaleResolutionDownBy: p.scale,
     }));
     try {
@@ -184,8 +184,13 @@
       send(0).catch(() => {});
     };
   };
-  window.mmrReceiveQuality = (pc, high, choose) => {
-    let layer = high ? "high" : "low",
+  window.mmrCameraLimit = (pc, limit) => {
+    if (pc._mmrLimit === limit) return;
+    pc._mmrLimit = limit;
+    pc._mmrApply?.().catch(() => {});
+  };
+  window.mmrReceiveQuality = (pc, ceiling, choose) => {
+    let layer = ceiling,
       healthySince = 0,
       busy = false,
       last = 0,
@@ -193,7 +198,7 @@
       stopped = false,
       promotedUntil = Date.now() + 3000;
     const timer = setInterval(async () => {
-      if (stopped || busy || !high) return;
+      if (stopped || busy || ceiling === "low") return;
       busy = true;
       try {
         const stats = await pc.getStats();
@@ -243,7 +248,7 @@
           : poor
             ? "mid"
             : healthySince && now - healthySince >= 8000
-              ? "high"
+              ? ceiling
               : layer;
         if (next !== layer) {
           await choose(next);
@@ -288,14 +293,18 @@
       const p = sender.getParameters();
       if (!p.encodings?.length) return;
       p.degradationPreference = "maintain-resolution";
+      const ceiling = Math.min(level, pc._mmrLimit ?? 2);
+      const requested = pc._mmrDemand ?? ["low"];
+      const rate = p.encodings.length === 1 || requested.includes("high")
+        ? ceiling : Math.min(ceiling, requested.includes("mid") ? 1 : 0);
       for (const e of p.encodings) {
         const index = ["low", "mid", "high"].indexOf(e.rid);
-        const quality = index >= 0 ? Math.min(index, level) : level;
+        const quality = index >= 0 ? Math.min(index, ceiling) : ceiling;
         e.active = index < 0 || (pc._mmrDemand ?? ["low"]).includes(e.rid);
         e.maxBitrate = profiles[quality].bitrate;
-        e.maxFramerate = screen ? [10, 15, 24][level] : profiles[level].fps;
+        e.maxFramerate = screen ? [10, 15, 24][rate] : profiles[rate].fps;
         e.scaleResolutionDownBy =
-          profiles[level].scale * (index < 0 ? 1 : profiles[index].scale);
+          profiles[quality].scale;
       }
       await sender.setParameters(p);
     }
@@ -583,5 +592,28 @@
         for (const id of peers.keys()) end(id);
       },
     };
+  };
+})();
+
+(() => {
+  let context;
+  function unlock() {
+    if (!window.AudioContext) return;
+    context ??= new AudioContext();
+    if (context.state === 'suspended') context.resume().catch(() => {});
+  }
+  window.addEventListener('pointerdown', unlock, { once: true });
+  window.addEventListener('keydown', unlock, { once: true });
+  window.mmrInboxSound = () => {
+    if (context?.state !== 'running') return;
+    const tone = context.createOscillator(), gain = context.createGain();
+    const start = context.currentTime;
+    tone.frequency.setValueAtTime(660, start);
+    tone.frequency.setValueAtTime(880, start + 0.09);
+    gain.gain.setValueAtTime(0.06, start);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.38);
+    tone.connect(gain).connect(context.destination);
+    tone.start(start);
+    tone.stop(start + 0.4);
   };
 })();

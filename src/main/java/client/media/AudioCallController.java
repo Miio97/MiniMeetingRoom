@@ -397,7 +397,7 @@ public final class AudioCallController implements AutoCloseable {
         wanted();
         if (consent.read().access() != MicrophoneConsentStore.Access.ALLOWED)
             throw new SignalException("MICROPHONE_PERMISSION_REQUIRED");
-        if (room.get() == null) throw new SignalException("NOT_A_MEMBER");
+        if (entered && room.get() == null) throw new SignalException("NOT_A_MEMBER");
         boolean attempted = false;
         try {
             if (!headless && selectedMicrophone == null) {
@@ -415,7 +415,7 @@ public final class AudioCallController implements AutoCloseable {
             }
             wanted();
             active = true;
-            // Pre-join opens capture only after the user's click, and creates no publication.
+            // Pre-join prepares the selected device. Capture starts once publication is accepted.
             if (entered) {
                 attempted = true;
                 publish();
@@ -434,6 +434,7 @@ public final class AudioCallController implements AutoCloseable {
     }
 
     private void publish() throws Exception {
+        if (room.get() == null || self.get() == null) throw new SignalException("NOT_A_MEMBER");
         boolean reused = false;
         wanted();
         if (canReusePublisher()) {
@@ -466,7 +467,7 @@ public final class AudioCallController implements AutoCloseable {
             body.addProperty("sdp", publisher.offer());
             wanted();
             JsonObject answer = command("AUDIO_PUBLISH", body);
-            publisher.answer(answer.get("sdp").getAsString());
+            DirectMedia.published(signaling, "AUDIO", publisher, answer);
             publisherTransport =
                     answer.has("transport") ? answer.get("transport").getAsString() : null;
         }
@@ -670,7 +671,8 @@ public final class AudioCallController implements AutoCloseable {
             }
         }
         if (publisher != null
-                && (publisher.failed() || publisher.stalled())
+                && (DirectMedia.migrate(signaling, "AUDIO", publisher)
+                        || (!DirectMedia.waiting(signaling, "AUDIO", publisher) && (publisher.failed() || publisher.stalled())))
                 && microphone.wanted()) {
             // Repair the transport only while the user still wants the microphone on.
             publisher.close();
@@ -806,10 +808,10 @@ public final class AudioCallController implements AutoCloseable {
                 JsonObject body = new JsonObject();
                 body.addProperty("source", source.getKey());
                 body.addProperty("publication", source.getValue().getAsString());
-                body.addProperty("sdp", peer.offer());
+                body.addProperty("sdp", body.get("publication").getAsString().startsWith("d_") ? "direct" : peer.offer());
                 JsonObject answer = command("AUDIO_SUBSCRIBE", body);
                 transport = answer.get("transport").getAsString();
-                peer.answer(answer.get("sdp").getAsString());
+                DirectMedia.received(signaling, peer, body, answer);
                 var ready = new Subscription(source.getValue().getAsString(), transport, peer);
                 if (closed.get()
                         || !controlConnected

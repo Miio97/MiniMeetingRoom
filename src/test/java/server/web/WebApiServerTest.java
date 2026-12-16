@@ -13,6 +13,34 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class WebApiServerTest {
     @TempDir Path directory;
+
+    @Test void pageRevalidatesRecordingAssetsAfterLiveRebuild() throws Exception {
+        Files.writeString(directory.resolve("index.html"), "<base href=\"/\" data-versioned>");
+        var recording = Files.writeString(directory.resolve("meeting_recording.js"), "old()");
+        Files.setLastModifiedTime(recording, java.nio.file.attribute.FileTime.fromMillis(1000));
+        try (var api = new WebApiServer(WebTestSupport.serverTls(directory), new InetSocketAddress("127.0.0.1", 0),
+                request -> AuthResponse.ok("ok", null, null, null),
+                WebTestSupport.validator(new AtomicBoolean(true)), null, null, null,
+                new WebOrigins("https://meeting.test"), "wss://meeting.test/signaling", directory);
+             var client = HttpClient.newBuilder().sslContext(WebTestSupport.clientTls()).build()) {
+            api.start();
+            String base = "https://localhost:" + api.port();
+            var index = HttpRequest.newBuilder(URI.create(base + "/")).GET().build();
+            var first = client.send(index, HttpResponse.BodyHandlers.ofString());
+            var conditional = HttpRequest.newBuilder(index, (name, value) -> true)
+                    .header("If-None-Match", first.headers().firstValue("ETag").orElseThrow()).build();
+            assertEquals(304, client.send(conditional, HttpResponse.BodyHandlers.ofString()).statusCode());
+            Files.writeString(recording, "new()"); // Equal length must still invalidate the cached page.
+            var second = client.send(conditional, HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, second.statusCode());
+            assertNotEquals(first.body(), second.body());
+            var match = java.util.regex.Pattern.compile("/_build/[a-f0-9]{24}/").matcher(second.body());
+            assertTrue(match.find());
+            var js = HttpRequest.newBuilder(URI.create(base + match.group() + "meeting_recording.js")).build();
+            assertEquals("new()", client.send(js, HttpResponse.BodyHandlers.ofString()).body());
+        }
+    }
+
     @Test void httpsEnforcesOriginBearerLimitsAndSanitizedErrors() throws Exception {
         AtomicReference<common.auth.AuthRequest> captured = new AtomicReference<>();
         Files.writeString(directory.resolve("index.html"), "<base href=\"/\"><title>MiniMeeting</title>");

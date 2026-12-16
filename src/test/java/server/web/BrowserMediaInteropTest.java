@@ -69,7 +69,8 @@ class BrowserMediaInteropTest {
                 public void close() {}
             };
             var videoSender = video.publisher(input, mailbox); nativePeers.add(videoSender);
-            var audioSenderOwner = new NativeAudioSession(true, true, null, null); nativePeers.add(audioSenderOwner);
+            var microphone = new SyntheticMicrophone();
+            var audioSenderOwner = microphone.session(); nativePeers.add(audioSenderOwner);
             var audioReceiverOwner = new NativeAudioSession(true, false, null, null); nativePeers.add(audioReceiverOwner);
             var audioSender = audioSenderOwner.publisher(); nativePeers.add(audioSender);
             String nativeVideoId = UUID.randomUUID().toString(), nativeAudioId = UUID.randomUUID().toString();
@@ -102,7 +103,7 @@ class BrowserMediaInteropTest {
                     short value = (short) (Math.sin((start + i) * 2 * Math.PI * 440 / 48000) * 8000);
                     pcm[2 * i] = (byte) value; pcm[2 * i + 1] = (byte) (value >> 8);
                 }
-                audioSenderOwner.push(pcm);
+                microphone.emit(pcm);
             }, 0, 10, TimeUnit.MILLISECONDS);
             AtomicLong audioFrames = new AtomicLong();
             Map<String, String> browserPublications = new ConcurrentHashMap<>();

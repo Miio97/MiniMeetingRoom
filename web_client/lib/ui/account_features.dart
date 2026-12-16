@@ -1,0 +1,254 @@
+part of 'meeting_app.dart';
+
+Future<Uint8List?> _pickAvatar() async {
+  try {
+    final file = await pickFile(5 * 1024 * 1024);
+    if (file == null) return null;
+    if (!RegExp(r'\.(png|jpe?g)$', caseSensitive: false).hasMatch(file.name)) {
+      throw const MeetingException('INVALID_AVATAR');
+    }
+    return await file.read(0, file.size);
+  } catch (_) {
+    throw const MeetingException('INVALID_AVATAR');
+  }
+}
+
+Widget _portrait(AppController app, int? id, String name, double radius) {
+  if (id != null && !app.avatars.containsKey(id)) {
+    unawaited(app.loadAvatar(id));
+  }
+  final image = app.avatars[id];
+  return CircleAvatar(
+    radius: radius,
+    backgroundColor: _avatarColor(name),
+    foregroundColor: Colors.white,
+    foregroundImage: image == null ? null : MemoryImage(image),
+    child: Text(_initials(name), style: TextStyle(fontSize: radius * .7)),
+  );
+}
+
+Widget _profileImage(AppController app) => Wrap(
+  crossAxisAlignment: WrapCrossAlignment.center,
+  spacing: 8,
+  children: [
+    _portrait(app, app.user?['id'], app.user?['displayName'] ?? '', 28),
+    TextButton.icon(
+      onPressed: app.busy
+          ? null
+          : () => app.perform(() async {
+              final bytes = await _pickAvatar();
+              if (bytes != null) await app.setAvatar(bytes);
+            }),
+      icon: const Icon(Icons.add_a_photo_outlined),
+      label: const Text('Đổi ảnh đại diện'),
+    ),
+    if (app.avatars[app.user?['id']] != null)
+      IconButton(
+        tooltip: 'Xóa ảnh đại diện',
+        onPressed: app.busy
+            ? null
+            : () => app.perform(() => app.setAvatar(null)),
+        icon: const Icon(Icons.delete_outline),
+      ),
+  ],
+);
+
+Widget _inviteField(TextEditingController emails) => TextField(
+  controller: emails,
+  minLines: 1,
+  maxLines: 3,
+  maxLength: 8192,
+  decoration: const InputDecoration(
+    labelText: 'Mời qua email (tùy chọn)',
+    counterText: '',
+    helperText: 'Tối đa 100 email, cách bằng dấu phẩy hoặc xuống dòng.',
+    helperMaxLines: 2,
+  ),
+);
+
+Future<void> _inviteDialog(BuildContext context, AppController app) async {
+  final emails = TextEditingController();
+  final send = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Mời thành viên'),
+      content: SizedBox(width: 420, child: _inviteField(emails)),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('Hủy'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(ctx, true),
+          child: const Text('Gửi lời mời'),
+        ),
+      ],
+    ),
+  );
+  final text = emails.text.trim();
+  await Future<void>.delayed(const Duration(milliseconds: 250));
+  emails.dispose();
+  if (send == true && text.isNotEmpty) {
+    await app.perform(() => app.invite(text));
+  }
+}
+
+Widget _bell(BuildContext context, AppController app) => IconButton(
+  tooltip: 'Thông báo (${app.unread} chưa đọc)',
+  onPressed: () => _openInbox(context, app),
+  icon: Badge.count(
+    count: app.unread,
+    isLabelVisible: app.unread > 0,
+    child: const Icon(Icons.notifications_outlined),
+  ),
+);
+
+Future<void> _openInbox(
+  BuildContext context,
+  AppController app, {
+  bool manage = false,
+}) async {
+  unawaited(app.syncInbox());
+  final chosen = await showDialog<JsonMap>(
+    context: context,
+    builder: (ctx) => ListenableBuilder(
+      listenable: app,
+      builder: (_, _) => AlertDialog(
+        title: Text('Thông báo · ${app.unread} chưa đọc'),
+        content: SizedBox(
+          width: 460,
+          height: 360,
+          child: ListView(
+            children: [
+              if (app.inboxFailed)
+                TextButton(
+                  onPressed: app.syncInbox,
+                  child: const Text('Không thể tải. Thử lại'),
+                )
+              else if (app.inboxItems.isEmpty)
+                const Center(child: Text('Chưa có thông báo')),
+              for (final item in app.inboxItems)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(switch (item['kind']) {
+                    'INVITATION' => Icons.mail_outline,
+                    'SECURITY' => Icons.shield_outlined,
+                    _ => Icons.event_outlined,
+                  }, color: item['read'] == true ? _muted(ctx) : _accent),
+                  title: Text(
+                    item['detail'],
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: item['read'] == true
+                          ? FontWeight.normal
+                          : FontWeight.bold,
+                    ),
+                  ),
+                  subtitle: Text(
+                    '${DateTime.fromMillisecondsSinceEpoch(item['created']).toString().substring(0, 16)}${item['invitationId'] == null ? '' : ' · Xem trước'}',
+                  ),
+                  onTap: () {
+                    if (item['read'] != true) {
+                      unawaited(
+                        app.perform(() => app.updateInbox(id: item['id'])),
+                      );
+                    }
+                    if (item['invitationId'] != null) Navigator.pop(ctx, item);
+                  },
+                  trailing: manage
+                      ? IconButton(
+                          tooltip: 'Xóa thông báo',
+                          icon: const Icon(Icons.delete_outline),
+                          onPressed: () => app.perform(
+                            () => app.updateInbox(id: item['id'], delete: true),
+                          ),
+                        )
+                      : null,
+                ),
+              if (app.moreInbox)
+                TextButton(
+                  onPressed: () => app.syncInbox(older: true),
+                  child: const Text('Xem thêm'),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          if (manage && app.inboxItems.isNotEmpty)
+            TextButton(
+              onPressed: () async {
+                final yes = await showDialog<bool>(
+                  context: ctx,
+                  builder: (confirm) => AlertDialog(
+                    title: const Text('Xóa toàn bộ thông báo?'),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(confirm),
+                        child: const Text('Hủy'),
+                      ),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(confirm, true),
+                        child: const Text('Xóa'),
+                      ),
+                    ],
+                  ),
+                );
+                if (yes == true) {
+                  await app.perform(() => app.updateInbox(delete: true));
+                }
+              },
+              child: const Text('Xóa tất cả'),
+            ),
+          if (app.unread > 0)
+            TextButton(
+              onPressed: () => app.perform(() => app.updateInbox()),
+              child: const Text('Đọc tất cả'),
+            ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Đóng'),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (chosen == null || !context.mounted) return;
+  if (app.room != null || app.waiting) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Hãy rời phòng hiện tại trước khi tham gia phòng khác.'),
+      ),
+    );
+    return;
+  }
+  final code = chosen['joinCode'] as String;
+  final invitation = chosen['invitationId'] as String;
+  try {
+    final result = await app.api.request(
+      'rooms',
+      body: {
+        'action': 'LOOKUP_ROOM',
+        'joinCode': code,
+        'pin': '',
+        'invitationId': invitation,
+      },
+    );
+    if (context.mounted) {
+      await showDialog<void>(
+        context: context,
+        builder: (_) => _Prejoin(
+          app: app,
+          code: code,
+          pin: '',
+          invitationId: invitation,
+          preview: result['preview'],
+        ),
+      );
+    }
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(app.describe(e))));
+    }
+  }
+}

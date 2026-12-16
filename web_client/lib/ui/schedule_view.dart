@@ -2,27 +2,36 @@ part of 'meeting_app.dart';
 
 class _ScheduleDialog extends StatefulWidget {
   final AppController app;
-  const _ScheduleDialog({required this.app});
+  final String? initialDay, initialCode;
+  const _ScheduleDialog({required this.app, this.initialDay, this.initialCode});
   @override
   State<_ScheduleDialog> createState() => _ScheduleDialogState();
 }
 
 class _ScheduleDialogState extends State<_ScheduleDialog> {
   final title = TextEditingController(), pin = TextEditingController();
-  String? slot, code, failure;
+  final titleFocus = FocusNode(), pinFocus = FocusNode();
+  String? slot, code, failure, titleError, pinError;
   int minutes = 60;
+  final bookingPin = TextEditingController();
+  bool protected = false;
+  String roomType = 'MEETING';
   bool busy = false;
   AppController get app => widget.app;
   @override
   void initState() {
     super.initState();
-    _run(() => app.loadSchedule());
+    code = widget.initialCode;
+    _run(() => app.loadSchedule(day: widget.initialDay));
   }
 
   @override
   void dispose() {
+    titleFocus.dispose();
+    pinFocus.dispose();
     title.dispose();
     pin.dispose();
+    bookingPin.dispose();
     super.dispose();
   }
 
@@ -51,9 +60,17 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
   Widget build(BuildContext context) {
     final board = app.schedule;
     final slots = (board?['slots'] as List? ?? []).cast<String>();
-    final meetings = (board?['meetings'] as List? ?? []).cast<JsonMap>();
+    final meetings =
+        (board?['meetings'] as List? ?? []).whereType<JsonMap>().where((m) {
+          final start = DateTime.tryParse(m['startsAt'] as String? ?? '');
+          return start != null && _dayKey(_vietnamDay(start)) == board?['date'];
+        }).toList()..sort((a, b) => a['startsAt'].compareTo(b['startsAt']));
+    final needsPin =
+        meetings.where((m) => m['joinCode'] == code).firstOrNull?['hasPin'] !=
+        false;
     final start = slots.contains(slot) ? slot : slots.firstOrNull;
     return AlertDialog(
+      insetPadding: const EdgeInsets.all(_Layout.gutter),
       title: const Text('Lịch hẹn'),
       content: SizedBox(
         width: 440,
@@ -68,11 +85,11 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
                     child: TextButton.icon(
                       icon: const Icon(Icons.calendar_month),
                       label: Text(board?['date'] as String? ?? 'Chọn ngày'),
-                      onPressed: busy
+                      onPressed: busy || board == null
                           ? null
                           : () async {
                               final first = DateTime.parse(
-                                board!['earliestDate'] as String,
+                                board['earliestDate'] as String,
                               );
                               final day = await showDatePicker(
                                 context: context,
@@ -80,7 +97,13 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
                                   board['date'] as String,
                                 ),
                                 firstDate: first,
-                                lastDate: first.add(const Duration(days: 365)),
+                                lastDate:
+                                    DateTime.parse(board['date'] as String)
+                                        .isAfter(
+                                          first.add(const Duration(days: 365)),
+                                        )
+                                    ? DateTime.parse(board['date'] as String)
+                                    : first.add(const Duration(days: 365)),
                               );
                               if (day != null && mounted) {
                                 await _run(() async {
@@ -113,8 +136,36 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
               TextField(
                 controller: title,
                 maxLength: 100,
-                decoration: const InputDecoration(labelText: 'Tên cuộc họp'),
+                focusNode: titleFocus,
+                onChanged: (_) {
+                  if (titleError != null) setState(() => titleError = null);
+                },
+                decoration: InputDecoration(
+                  labelText: 'Tên cuộc họp',
+                  errorText: titleError,
+                ),
               ),
+              RoomTypePicker(
+                roomType,
+                busy ? null : (v) => setState(() => roomType = v),
+              ),
+              CheckboxListTile(
+                title: const Text('Yêu cầu PIN'),
+                value: protected,
+                onChanged: busy
+                    ? null
+                    : (v) => setState(() => protected = v == true),
+              ),
+              if (protected)
+                TextField(
+                  controller: bookingPin,
+                  obscureText: true,
+                  maxLength: 6,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'PIN 4–6 chữ số',
+                  ),
+                ),
               DropdownButton<String>(
                 isExpanded: true,
                 value: start,
@@ -141,10 +192,15 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
                     ? null
                     : () => _run(() async {
                         if (title.text.trim().isEmpty) {
-                          throw const MeetingException(
-                            'TITLE_REQUIRED',
-                            'Nhập tên cuộc họp.',
-                          );
+                          setState(() => titleError = 'Nhập tên cuộc họp.');
+                          titleFocus.requestFocus();
+                          return;
+                        }
+                        if (protected &&
+                            !RegExp(r'^[0-9]{4,6}$')
+                                .hasMatch(bookingPin.text)) {
+                          setState(() => failure = 'PIN phải gồm 4–6 chữ số.');
+                          return;
                         }
                         await app.bookSchedule(
                           title.text.trim(),
@@ -153,35 +209,60 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
                               .add(Duration(minutes: minutes))
                               .toUtc()
                               .toIso8601String(),
+                          protected ? bookingPin.text : '',
+                          roomType,
                         );
+                        bookingPin.clear();
+                        protected = false;
                         title.clear();
                       }),
                 child: const Text('Đặt lịch'),
               ),
+              if (!busy && failure == null && board != null && meetings.isEmpty)
+                const Text(
+                  'Chưa có lịch hẹn trong ngày này. Chọn khung giờ để đặt lịch.',
+                ),
               for (final m in meetings)
                 ListTile(
                   title: Text(m['title'] as String),
                   subtitle: Text(
-                    '${clock(m['startsAt'])} – ${clock(m['endsAt'])}',
+                    '${clock(m['startsAt'])} – ${clock(m['endsAt'])}'
+                    ' · ${RoomTypePicker.label(m['roomType'] as String?)}',
                   ),
                   selected: code == m['joinCode'],
                   onTap: busy
                       ? null
-                      : () => setState(() => code = m['joinCode'] as String),
+                      : () => setState(() {
+                          code = m['joinCode'] as String;
+                          pin.clear();
+                          pinError = null;
+                        }),
                 ),
               if (code != null) ...[
-                TextField(
-                  controller: pin,
-                  obscureText: true,
-                  maxLength: 6,
-                  decoration: const InputDecoration(
-                    labelText: 'PIN trong email',
+                if (needsPin)
+                  TextField(
+                    controller: pin,
+                    obscureText: true,
+                    maxLength: 6,
+                    focusNode: pinFocus,
+                    keyboardType: TextInputType.number,
+                    onChanged: (_) {
+                      if (pinError != null) setState(() => pinError = null);
+                    },
+                    decoration: InputDecoration(
+                      errorText: pinError,
+                      labelText: 'PIN mở phòng',
+                    ),
                   ),
-                ),
                 FilledButton(
-                  onPressed: busy
+                  onPressed: busy || failure != null
                       ? null
                       : () => _run(() async {
+                          if (needsPin && pin.text.trim().isEmpty) {
+                            setState(() => pinError = 'Nhập PIN đã đặt.');
+                            pinFocus.requestFocus();
+                            return;
+                          }
                           await app.openSchedule(code!, pin.text.trim());
                           if (context.mounted) Navigator.pop(context);
                         }),

@@ -318,6 +318,14 @@ public final class ScreenCallController implements AutoCloseable {
         return frames.computeIfAbsent(participant, ignored -> new VideoFrameMailbox());
     }
 
+    /** FX thread only. The source picker also uses the local mailbox before publication. */
+    public javafx.scene.image.Image publishedFrame() {
+        if (!active || !requested.get() || userPaused || networkPaused || closed.get()) return null;
+        String id = self.get();
+        var mailbox = id == null ? null : frames.get(id);
+        return mailbox == null ? null : mailbox.imageProperty().get();
+    }
+
     public CompletableFuture<List<ScreenVideoInput.Choice>> choices() {
         return submit(catalog::get);
     }
@@ -508,7 +516,7 @@ public final class ScreenCallController implements AutoCloseable {
             var settings = ScreenVideoInput.Settings.configured();
             publisher =
                     nativeSession.publisher(
-                            input, frames(self.get()), settings.bitrate(), settings.fps());
+                            input, frames(self.get()), settings.bitrate(), settings.fps(), room.get().roomType() != common.meeting.RoomType.PERSONAL);
             long before = frames(self.get()).receivedFrames();
             wanted();
             if (!reuse) input.start();
@@ -525,7 +533,7 @@ public final class ScreenCallController implements AutoCloseable {
             attempted = true;
             var reply = command("SCREEN_PUBLISH", body);
             ownPublication = reply.get("transport").getAsString();
-            publisher.answer(reply.get("sdp").getAsString());
+            DirectMedia.published(signaling, "SCREEN", publisher, reply);
             quality = AdaptiveVideoPolicy.Profile.HD;
             qualityReason = NetworkSample.Limitation.UNKNOWN;
             publisher.layers(demandedLayers);
@@ -601,7 +609,21 @@ public final class ScreenCallController implements AutoCloseable {
             boolean shareRequested = own.map(p -> p.mediaState().shareRequested()).orElse(false);
             if (publisher != null) {
                 shareRequestConfirmed |= shareRequested;
-                if (publisher.failed()
+                if (active && shareRequested && DirectMedia.migrate(signaling, "SCREEN", publisher)) {
+                    publisher.close();
+                    var settings = ScreenVideoInput.Settings.configured();
+                    publisher = nativeSession.publisher(input, frames(self.get()), settings.bitrate(), settings.fps(), false);
+                    var body = new JsonObject();
+                    body.addProperty("sdp", publisher.offer());
+                    body.addProperty("simulcast", publisher.simulcast());
+                    var result = command("SCREEN_PUBLISH", body);
+                    ownPublication = result.get("transport").getAsString();
+                    DirectMedia.published(signaling, "SCREEN", publisher, result);
+                    systemAudio.publication(ownPublication);
+                    publisher.layers(demandedLayers);
+                    publisher.pauseTransmission(userPaused || networkPaused);
+                }
+                if ((publisher.failed() && !DirectMedia.waiting(signaling, "SCREEN", publisher))
                         || VideoCallController.shouldStopPublication(
                                 shareRequested,
                                 shareRequestConfirmed,
@@ -654,7 +676,7 @@ public final class ScreenCallController implements AutoCloseable {
         }
         flushUnsubscribes();
         for (var item : subscriptions.entrySet()) {
-            if (!receiveLayer.equals(receivedLayers.get(item.getKey()))) {
+            if (!item.getValue().publication().startsWith("d_") && !receiveLayer.equals(receivedLayers.get(item.getKey()))) {
                 var body = new JsonObject();
                 body.addProperty("transport", item.getValue().transport());
                 body.addProperty("layer", receiveLayer);
@@ -675,10 +697,10 @@ public final class ScreenCallController implements AutoCloseable {
                 body.addProperty("source", target);
                 body.addProperty("layer", receiveLayer);
                 body.addProperty("publication", source.getValue().getAsString());
-                body.addProperty("sdp", peer.offer());
+                body.addProperty("sdp", body.get("publication").getAsString().startsWith("d_") ? "direct" : peer.offer());
                 var reply = command("SCREEN_SUBSCRIBE", body, transport);
                 transport = reply.get("transport").getAsString();
-                peer.answer(reply.get("sdp").getAsString());
+                DirectMedia.received(signaling, peer, body, reply);
                 subscriptions.put(
                         target, new Subscription(source.getValue().getAsString(), transport, peer));
                 receivedLayers.put(target, receiveLayer);

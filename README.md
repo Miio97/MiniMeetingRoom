@@ -1,6 +1,7 @@
 # Mini Meeting Room
 
 Flutter Web dùng chung backend: xem [kiến trúc, cách chạy HTTPS/WSS và kiểm thử](WEB_CLIENT.md).
+Xem [hướng dẫn ghi hình trên desktop và quản lý quyền ghi trên desktop hoặc web](RECORDING.md).
 Các lệnh `./scripts/start-server.ps1` và `./scripts/start-meeting-server.ps1` khởi động cả desktop và web, tự build Flutter và chuẩn bị chứng chỉ web. Thêm `-SkipWebBuild` để dùng lại bản build đã có.
 
 Ứng dụng họp trực tuyến cho Windows, gồm Java/JavaFX client, Java server,
@@ -17,7 +18,27 @@ và `server.Main`.
 - Thống kê media tại client, chất lượng video AUTO tối đa 720p/30 FPS.
 - Phục hồi signaling tối đa hai phút; dọn nội dung phòng đóng trước khi mở lại.
 
-Mặc định 10 người/phòng. Tối đa 20 người/ phòng
+### Loại phòng
+
+Chạy [scripts/012-room-types.sql](scripts/012-room-types.sql) sau bản cập nhật 011
+trên database đang sử dụng. Script tạo bảng `Loai_Phong`, liên kết `Phong_Hop`
+và thêm thủ tục `mmr_create_room_v2`. Giữ lại thủ tục v1 cho bản cũ.
+Cập nhật đồng thời server Java, Go SFU, Desktop và bản build Flutter Web.
+
+Khi tạo phòng hoặc đặt lịch, chọn một trong năm loại. Mở lại phòng sẽ giữ loại
+đã chọn. Các phòng có trước bản cập nhật thuộc loại Họp nhóm.
+
+| Loại | Bố cục khi không chia sẻ | Đường truyền |
+| --- | --- | --- |
+| Cá nhân | Hai ô bằng nhau, tự xếp ngang hoặc dọc | P2P, tự chuyển sang SFU khi cần |
+| Giải trí | Lưới tối đa 12 ô, vượt 12 thì ô cuối mở danh sách người còn lại | SFU |
+| Họp nhóm | Ô chính và một ô nổi | SFU |
+| Giảng dạy | Ô chính và ba ô bên phải | SFU |
+| Hội thảo | Ô chính và năm ô phía trên | SFU |
+
+Phòng Cá nhân giới hạn hai người tính cả chủ phòng. Phòng thường mặc định
+10 người, có thể chọn tối đa theo `meeting.maxParticipants` (mặc định 20, trần 50).
+Xem [quy tắc chất lượng và chia sẻ](WEB_CLIENT.md#bố-cục-simulcast-và-đồng-bộ-theo-sự-kiện).
 
 ## Chạy nhanh
 
@@ -62,9 +83,31 @@ cài đặt lịch hẹn. Chạy
 Tại sảnh, chọn **Lịch hẹn**, nhập tên và chọn ngày bắt đầu trên lịch. Các
 mốc bắt đầu cách nhau 15 phút và phải cách thời điểm đặt ít nhất 15 phút.
 Nếu giờ kết thúc sớm hơn giờ bắt đầu trên đồng hồ, lịch kết thúc vào hôm sau.
-Mỗi lịch giữ một phòng 20 người. Server tự sinh PIN 6 số và gửi đến email
-đã xác thực của người đặt trước giờ họp 10 phút. Khi tới giờ, chọn lịch
-đã đặt và nhập PIN trong email để mở phòng trong 10 phút đầu.
+Lịch Cá nhân giữ hai chỗ. Các loại khác giữ tối đa 20 chỗ theo cấu hình server. Người đặt cần có email đã xác thực. Khi
+tạo phòng hoặc đặt lịch, chọn **Yêu cầu PIN** nếu muốn đặt mã từ 4 đến
+6 chữ số. Ghi nhớ mã đã chọn để mở phòng trong 10 phút đầu. Nếu không
+đặt PIN, chỉ cần chọn lịch và bấm **Mở phòng**. Hệ thống nhắc trước
+10 phút qua chuông và email. Lịch cũ vẫn dùng PIN tự sinh trong email.
+
+### Thông báo, ảnh đại diện và lời mời
+
+Chạy [scripts/011-account-features.sql](scripts/011-account-features.sql)
+trên database của ứng dụng trước khi khởi động bản server mới. Script
+tạo hai bảng nếu còn thiếu. Cấp cho tiến trình server quyền ghi thư mục
+`storage/avatars`. Sao lưu thư mục đó cùng database để giữ ảnh đại diện.
+Ảnh JPEG hoặc PNG tối đa 5 MiB và 32 triệu điểm ảnh được cắt vuông ở giữa
+và lưu dưới dạng JPEG 256 × 256.
+
+Bấm chuông để xem thông báo. Vào **Cài đặt → Tài khoản → Quản lý thông báo**
+để xóa từng mục hoặc xóa tất cả. Desktop có thể báo qua khay hệ thống khi
+cửa sổ mất tiêu điểm. Web phát âm báo sau lần tương tác đầu tiên với trang.
+
+Chủ phòng có thể nhập tối đa 100 email khi tạo phòng hoặc trong **Thành viên**
+sau khi mở phòng, kể cả phòng đặt lịch. Phân cách bằng dấu phẩy, chấm phẩy
+hoặc xuống dòng. Lời mời đến chuông của tài khoản có email đã xác thực.
+Người nhận chọn **Xem trước** rồi bấm **Vào phòng họp**. Lời mời bỏ qua
+PIN và chờ duyệt, vẫn áp dụng giới hạn số người và khóa phòng. Lời mời
+hết hiệu lực khi phòng đóng hoặc người nhận bị mời ra.
 
 ## Cấu trúc
 

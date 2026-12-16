@@ -9,7 +9,7 @@ import java.util.List;
 public final class BalancedVideoGrid extends Pane {
     private static final double GAP = 14, RATIO = 16.0 / 9;
 
-    public BalancedVideoGrid(List<VideoTile> tiles) {
+    public BalancedVideoGrid(List<? extends Node> tiles) {
         getChildren().setAll(tiles);
         setMinSize(0, 0);
     }

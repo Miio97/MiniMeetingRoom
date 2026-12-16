@@ -30,6 +30,10 @@ public final class LobbyCache {
         this.clock = clock;
     }
 
+    public Path avatarFile(long user) {
+        return file == null ? null : file.resolveSibling(file.getFileName() + ".avatar-" + user);
+    }
+
     public void load() {
         if (file == null) return;
         try {

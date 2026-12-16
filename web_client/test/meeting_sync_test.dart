@@ -2,8 +2,13 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/gestures.dart';
+import 'package:material_ui/material_ui.dart'
+    show FilledButton, Icons, ListTile;
 import 'package:minimeeting_web/core/api_client.dart';
 import 'package:minimeeting_web/media/meeting_media.dart';
+
 import 'package:minimeeting_web/signaling/signaling_client.dart';
 import 'package:minimeeting_web/state/app_controller.dart';
 import 'package:minimeeting_web/ui/meeting_app.dart';
@@ -41,28 +46,36 @@ JsonMap chat(int id) => {
 
 class _Api extends ApiClient {
   _Api() : super(Uri.parse('https://meeting.test'));
+  final decisions = <(String, int)>[];
   @override
   Future<JsonMap> request(
     String path, {
     JsonMap? body,
     String? requestId,
-  }) async => {
-    'preview': {'roomId': 'r'},
-  };
+  }) async {
+    if (path == 'room-control') {
+      decisions.add((body!['action'] as String, body['target'] as int));
+    }
+    return {
+      'preview': {'roomId': 'r', 'name': 'Preview'},
+    };
+  }
 }
 
 class _Media extends MeetingMedia {
   Set<String> visible = {};
   String? focus;
+  String? quality;
   @override
-  void visibleVideos(Set<String> ids, String? primary) {
+  void visibleVideos(Set<String> ids, String? primary, [String layer = 'low']) {
+    quality = layer;
     visible = ids;
     focus = primary;
   }
 
   final received = <JsonMap>[];
   @override
-  List<MediaFeed> get feeds => [];
+  final List<MediaFeed> feeds = [];
   @override
   Set<String> get publishing => {};
   @override
@@ -154,9 +167,11 @@ void main() {
   late AppController app;
   late _Signal signal;
   late _Media media;
+
   setUp(() {
     signal = _Signal()..connected = true;
     media = _Media();
+
     app =
         AppController(
             _Api()..token = 'test',
@@ -166,7 +181,471 @@ void main() {
           ..config = {'signalingUrl': 'wss://meeting.test'}
           ..user = {'id': 1, 'displayName': 'self'};
   });
-  tearDown(() => app.dispose());
+
+  testWidgets('Only the host can reopen a closed room after prejoin', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    app.catalogLoaded = true;
+    app.catalog = [
+      for (final host in [1, 2])
+        {
+          'id': host,
+          'hostId': host,
+          'name': 'Old room $host',
+          'code': 'CODE',
+          'status': 'DA_DONG',
+          'people': 0,
+          'capacity': 10,
+        },
+    ];
+    signal.replies['REOPEN_ROOM'] = (_) => {'room': snapshot(1)};
+    await tester.pumpWidget(MeetingApp(controller: app));
+    await tester.pumpAndSettle();
+    final reopen = find.text('Mở lại');
+    expect(reopen, findsOneWidget);
+    await tester.ensureVisible(reopen);
+    await tester.pumpAndSettle();
+    await tester.tap(reopen);
+    await tester.pumpAndSettle();
+    expect(signal.sent('REOPEN_ROOM'), isEmpty);
+    final enter = find.text('Mở lại và vào phòng');
+    await tester.ensureVisible(enter);
+    await tester.pumpAndSettle();
+    await tester.tap(enter);
+    await tester.pumpAndSettle();
+    expect(signal.sent('REOPEN_ROOM').single, {'joinCode': 'CODE'});
+    expect(signal.sent('JOIN_ROOM').single['pin'], '');
+    expect(app.host, isTrue);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+    'Inbox invitation previews before joining with the server grant',
+    (tester) async {
+      signal.replies['INBOX_SYNC'] = (_) => {
+        'items': [
+          {
+            'id': 7,
+            'read': false,
+            'kind': 'INVITATION',
+            'detail': 'Mời họp video',
+            'created': 1000,
+            'invitationId': 'grant',
+            'joinCode': 'CODE',
+          },
+        ],
+        'unread': 1,
+      };
+      signal.replies['INBOX_READ'] = (_) => {};
+      await tester.pumpWidget(MeetingApp(controller: app));
+      await tester.pumpAndSettle();
+      await tester.runAsync(() async {
+        signal.pushes.add({
+          'type': 'INBOX_CHANGED',
+          'body': <String, dynamic>{'detail': 'Mời họp video'},
+        });
+        await Future<void>.delayed(Duration.zero);
+      });
+      await tester.pumpAndSettle();
+      expect(app.unread, 1);
+      await tester.tap(find.byTooltip('Thông báo (1 chưa đọc)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, 'Mời họp video'));
+      await tester.pumpAndSettle();
+      expect(signal.sent('INBOX_READ').single['id'], 7);
+      expect(signal.sent('JOIN_ROOM'), isEmpty);
+      expect(find.text('Bạn đã sẵn sàng?'), findsOneWidget);
+      final enter = find.text('Vào phòng họp');
+      await tester.ensureVisible(enter);
+      await tester.pumpAndSettle();
+      await tester.tap(enter);
+      await tester.pumpAndSettle();
+      expect(signal.sent('JOIN_ROOM').single['invitationId'], 'grant');
+      expect(signal.sent('JOIN_ROOM').single['pin'], '');
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  test('A room reopened on another device can still be joined', () async {
+    signal.replies['REOPEN_ROOM'] = (_) =>
+        throw const MeetingException('ROOM_ALREADY_ACTIVE');
+    signal.replies['LOOKUP_ROOM'] = (_) => {
+      'preview': {'roomId': 'r'},
+    };
+    await app.reopenRoom('CODE');
+    expect(signal.sent('JOIN_ROOM').single['joinCode'], 'CODE');
+    app.dispose();
+  });
+
+  test('Cleanup blocks reopen without creating a new room', () async {
+    signal.replies['REOPEN_ROOM'] = (_) =>
+        throw const MeetingException('ROOM_CLEANING');
+    await app.perform(() => app.reopenRoom('CODE'));
+    expect(app.error, contains('dọn dữ liệu'));
+    expect(signal.sent('JOIN_ROOM'), isEmpty);
+    expect(signal.roomId, isNull);
+    app.dispose();
+  });
+
+  for (final reason in [
+    'TU_ROI',
+    'BI_MOI_RA',
+    'DEVICE_REPLACED',
+    'OTHER_REASON',
+  ]) {
+    test('Room exit does not expose $reason', () async {
+      await app.joinRoom('code', 'pin');
+      signal.push('ROOM_LEFT', {'reason': reason});
+      await Future<void>.delayed(Duration.zero);
+      expect(app.room, isNull);
+      if (reason == 'TU_ROI') {
+        expect(app.info, isNull);
+      } else {
+        expect(app.info, isNotNull);
+        expect(app.info, isNot(contains(reason)));
+      }
+    });
+  }
+
+  testWidgets(
+    'Room header idles, reveals at the top edge and preserves sharing and REC',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1440, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await app.joinRoom('code', 'pin');
+      app.room!['roomType'] = 'CLASSROOM';
+      app.meetingStage!['sharing'] = true;
+      app.recording = {
+        'active': ['self'],
+      };
+      final ratio = ValueNotifier(9 / 16);
+      media.feeds.add(
+        MediaFeed(
+          'local-SCREEN',
+          'self',
+          'SCREEN',
+          Object(),
+          local: true,
+          aspectRatio: ratio,
+        ),
+      );
+      await tester.pumpWidget(MeetingApp(controller: app));
+      final header = find.byKey(const ValueKey('meeting-header'));
+      final frame = find.byKey(const ValueKey('share-native-frame'));
+      final initialHeight = tester.getSize(frame).height;
+      final source = tester.element(frame);
+      expect(header, findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(header, findsNothing);
+      expect(tester.getSize(frame).height, initialHeight);
+      expect(tester.getSize(frame).aspectRatio, closeTo(9 / 16, .001));
+      expect(tester.element(frame), same(source));
+      expect(
+        find.byKey(const ValueKey('meeting-recording-status')),
+        findsOneWidget,
+      );
+      expect(signal.sent('SCREEN_STOP'), isEmpty);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(700, 200));
+      for (var i = 0; i < 30; i++) {
+        await mouse.moveTo(const Offset(700, 2));
+        await tester.pump(const Duration(milliseconds: 12));
+        await mouse.moveTo(const Offset(700, 200));
+      }
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(header, findsNothing);
+      await mouse.moveTo(const Offset(700, 2));
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(header, findsNothing);
+      await tester.pump(const Duration(milliseconds: 40));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(frame).height, initialHeight);
+      expect(tester.element(frame), same(source));
+      expect(header, findsOneWidget);
+      await mouse.moveTo(tester.getCenter(header));
+      await tester.pump(const Duration(seconds: 4));
+      expect(header, findsOneWidget);
+      await mouse.moveTo(const Offset(700, 400));
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(header, findsNothing);
+      await tester.tap(find.byKey(const ValueKey('meeting-header-reveal')));
+      await tester.pumpAndSettle();
+      expect(header, findsOneWidget);
+      Focus.of(tester.element(find.byIcon(Icons.copy_outlined))).requestFocus();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 4));
+      expect(header, findsOneWidget);
+      await mouse.removePointer();
+      await tester.pumpWidget(const SizedBox());
+      ratio.dispose();
+    },
+  );
+
+  testWidgets('Web host grants, denies and revokes desktop recording', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await app.joinRoom('code', 'pin');
+    var revision = 0;
+    signal.replies['RECORDING_PERMISSION'] = (body) => {
+      'revision': ++revision,
+      'allowed': <String>[if (body['allowed'] == true) 'guest'],
+    };
+    await tester.pumpWidget(MeetingApp(controller: app));
+    await tester.tap(find.byTooltip('Trong cuộc họp'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Quyền ghi hình'));
+    await tester.pumpAndSettle();
+    Future<void> decide(String label, bool allowed) async {
+      await tester.ensureVisible(find.text(label));
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+      expect(signal.sent('RECORDING_PERMISSION').last, {
+        'targetParticipantId': 'guest',
+        'allowed': allowed,
+      });
+    }
+    await decide('Cho phép', true);
+    signal.push('RECORDING_CHANGED', {
+      'revision': ++revision,
+      'allowed': ['guest'],
+      'paused': ['guest'],
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('Tạm dừng ghi · guest'), findsOneWidget);
+    await decide('Thu hồi', false);
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    await tester.pumpAndSettle();
+    // The narrow layout opens a separate full-width member panel.
+    await tester.tap(find.text('Quyền ghi hình'));
+    await tester.pumpAndSettle();
+    for (final allow in [false, true]) {
+      signal.push('RECORDING_CHANGED', {
+        'revision': ++revision,
+        'requested': ['guest'],
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('1 yêu cầu đang chờ duyệt'), findsOneWidget);
+      await decide(allow ? 'Duyệt' : 'Từ chối', allow);
+    }
+    signal.push('RECORDING_CHANGED', {'revision': 1, 'allowed': []});
+    await tester.pumpAndSettle();
+    expect(find.text('Thu hồi'), findsOneWidget);
+    app.room!['hostParticipantId'] = 'guest';
+    await tester.pumpWidget(MeetingApp(controller: app));
+    expect(find.text('Quyền ghi hình'), findsNothing);
+    expect(signal.sent('RECORDING_START'), isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+    'Host notices pin one request, dismiss safely and send the right decision',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await app.joinRoom('code', 'pin');
+      await tester.pumpWidget(MeetingApp(controller: app));
+      void waiting(int version, List<int> ids) {
+        signal.push('ADMISSION_CHANGED', {
+          'admission': {
+            'version': version,
+            'state': {
+              'waiting': [
+                for (final id in ids)
+                  <String, dynamic>{'userId': id, 'name': 'Guest $id'},
+              ],
+            },
+          },
+        });
+      }
+
+      waiting(2, [11, 12, 13]);
+      signal.push('HAND_CHANGED', {
+        'raised': ['guest', 'self'],
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('guest đã giơ tay'), findsOneWidget);
+      expect(find.text('self đã giơ tay'), findsNothing);
+      String? clipboard;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            clipboard = call.arguments['text'] as String;
+          }
+          return null;
+        },
+      );
+      await tester.tap(find.byTooltip('Sao chép mã phòng'));
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pumpAndSettle();
+      expect(clipboard, 'CODE');
+      expect(find.text('Đã sao chép mã phòng'), findsOneWidget);
+      expect(find.byTooltip('Đóng thông báo'), findsNWidgets(3));
+      await tester.pump(const Duration(seconds: 7));
+      expect(find.byTooltip('Đóng thông báo'), findsOneWidget);
+      await tester.tap(find.byTooltip('Đóng thông báo'));
+      await tester.pump();
+      waiting(3, [11, 12, 13]);
+      await tester.pump();
+      expect(find.text('Guest 12 muốn tham gia'), findsOneWidget);
+      expect((app.api as _Api).decisions, isEmpty);
+      await tester.tap(find.byKey(const ValueKey('notice-approve-12')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('notice-reject-13')));
+      await tester.pumpAndSettle();
+      expect((app.api as _Api).decisions, [
+        ('ROOM_PENDING_APPROVE', 12),
+        ('ROOM_PENDING_REJECT', 13),
+      ]);
+      waiting(4, []);
+      await tester.pump();
+      app.room!['locked'] = true;
+      waiting(5, [11]);
+      await tester.pump();
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.byKey(const ValueKey('notice-approve-11')),
+            )
+            .onPressed,
+        isNull,
+      );
+      app.room!['hostParticipantId'] = 'guest';
+      await tester.pumpWidget(MeetingApp(controller: app));
+      expect(find.text('Guest 11 muốn tham gia'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  for (final size in [
+    const Size(375, 812),
+    const Size(1100, 680),
+    const Size(1536, 686),
+    const Size(1920, 1080),
+  ]) {
+    testWidgets(
+      'Share keeps its ratio and position during notices at ${size.width}',
+      (tester) async {
+        await tester.binding.setSurfaceSize(size);
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        await app.joinRoom('code', 'pin');
+        app.room!['roomType'] = 'CLASSROOM';
+        app.meetingStage!['sharing'] = true;
+        app.recording = {
+          'active': ['self'],
+        };
+        final ratio = ValueNotifier(2.4);
+        media.feeds.add(
+          MediaFeed(
+            'local-SCREEN',
+            'self',
+            'SCREEN',
+            Object(),
+            local: true,
+            aspectRatio: ratio,
+          ),
+        );
+        await tester.pumpWidget(MeetingApp(controller: app));
+        final frame = find.byKey(const ValueKey('share-native-frame'));
+        final before = tester.getRect(frame);
+        expect(before.width / before.height, closeTo(2.4, .001));
+        if (size.width < 600) {
+          expect(before.width, greaterThan(240));
+          expect(tester.getCenter(find.byKey(const ValueKey('meeting-side-strip'))).dx, greaterThan(before.right));
+        }
+        expect(find.text('Dừng chia sẻ'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('meeting-recording-status')),
+          findsOneWidget,
+        );
+        await app.perform(
+          () async => throw const MeetingException('TEST', 'Thử thông báo'),
+        );
+        await tester.pump();
+        final toast = find.byKey(const ValueKey('meeting-toast'));
+        expect(tester.getSize(toast).width, lessThan(size.width));
+        expect(tester.getRect(frame), before);
+        await tester.tap(find.byTooltip('Đóng thông báo'));
+        await tester.pump();
+        expect(toast, findsNothing);
+        expect(tester.getRect(frame), before);
+        ratio.value = 9 / 16;
+        await tester.pump();
+        expect(tester.getSize(frame).aspectRatio, closeTo(9 / 16, .001));
+        await app.perform(() async {
+          app.info = 'Đã lưu bản ghi';
+        });
+        await tester.pump();
+        expect(toast, findsOneWidget);
+        await tester.pump(const Duration(seconds: 6));
+        expect(toast, findsNothing);
+        await tester.pumpWidget(const SizedBox());
+        ratio.dispose();
+      },
+    );
+  }
+
+  testWidgets('Social grid caps streams and counts all hidden members', (
+    tester,
+  ) async {
+    await app.joinRoom('code', 'pin');
+    app.room!['roomType'] = 'SOCIAL';
+    for (final size in [2, 3, 6, 7, 12, 13, 20]) {
+      app.room!['participants'] = [
+        person('self'),
+        for (int i = 1; i < size; i++) person('p$i'),
+      ];
+      signal.push('MEETING_STAGE', {
+        'revision': size + 10,
+        'primary': 'self',
+        'sharing': false,
+        'order': ['p${size - 1}', 'self'],
+      });
+      await tester.pump();
+      expect(media.visible.length, size > 12 ? 11 : size);
+      expect(media.visible.contains('p${size - 1}'), isTrue);
+      expect(media.focus, isNull);
+      expect(
+        media.quality,
+        size <= 2
+            ? 'high'
+            : size <= 6
+            ? 'mid'
+            : 'low',
+      );
+    }
+    await tester.pumpWidget(MeetingApp(controller: app));
+    expect(find.text('+9'), findsOneWidget);
+    expect(find.byKey(const ValueKey('seat-p19')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Personal seats turn vertically in a narrow window', (
+    tester,
+  ) async {
+    await app.joinRoom('code', 'pin');
+    app.room!['roomType'] = 'PERSONAL';
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    for (final width in [1560.0, 440.0]) {
+      await tester.binding.setSurfaceSize(Size(width, 800));
+      await tester.pumpWidget(MeetingApp(controller: app));
+      await tester.pumpAndSettle();
+      final a = tester.getRect(find.byKey(const ValueKey('seat-self')));
+      final b = tester.getRect(find.byKey(const ValueKey('seat-guest')));
+      expect(a.size, b.size);
+      expect(width > 1000 ? a.top : a.left, width > 1000 ? b.top : b.left);
+      expect(
+        width > 1000 ? b.left : b.top,
+        greaterThan(width > 1000 ? a.right : a.bottom),
+      );
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
 
   test(
     'Stage chooses only the main and visible thumbnail videos for each layout',
@@ -183,12 +662,15 @@ void main() {
         'order': ['p3', 'p1', 'p7', 'self', 'p0', 'p2', 'p4', 'p5', 'p6'],
       });
       await Future<void>.delayed(Duration.zero);
-      app.setMeetingLayout('left');
+      app.room!['roomType'] = 'CLASSROOM';
+      signal.push('MEETING_STAGE', {...app.meetingStage!});
       expect(media.focus, 'p3');
       expect(media.visible, {'p3', 'p1', 'p7', 'self'});
-      app.setMeetingLayout('top');
+      app.room!['roomType'] = 'WEBINAR';
+      signal.push('MEETING_STAGE', {...app.meetingStage!});
       expect(media.visible.length, 6);
-      app.setMeetingLayout('float');
+      app.room!['roomType'] = 'MEETING';
+      signal.push('MEETING_STAGE', {...app.meetingStage!});
       expect(media.visible, {'p3', 'p1'});
       signal.push('MEETING_STAGE', {
         'revision': 3,
@@ -481,6 +963,187 @@ void main() {
     expect(app.strokes, isEmpty);
   });
 
+  JsonMap game(int revision, {int session = 1, String? kind, int age = 0}) {
+    final now = DateTime.now().millisecondsSinceEpoch + 40000;
+    return {
+      'revision': revision,
+      'session': session,
+      'serverTime': now,
+      'kind': kind,
+      'startsAt': now - age,
+      'seconds': 5,
+      'winner': 1,
+      'players': <JsonMap>[
+        if (kind != null) ...[
+          {'participantId': 'self', 'name': 'Lan'},
+          {'participantId': 'guest', 'name': 'An'},
+        ],
+      ],
+    };
+  }
+
+  testWidgets(
+    'Only the viewing member switches to the game, with no media requests',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1200, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      Future<void> tapGame() async {
+        final reveal = find.byKey(const ValueKey('meeting-header-reveal'));
+        if (reveal.evaluate().isNotEmpty) {
+          await tester.tap(reveal);
+          await tester.pumpAndSettle();
+        }
+        await tester.tap(find.byKey(const ValueKey('meeting-game')));
+      }
+
+      await app.joinRoom('code', 'pin');
+      app.room!['hostParticipantId'] = 'guest';
+      await tester.pumpWidget(MeetingApp(controller: app));
+      expect(find.text('Mini game'), findsNothing);
+      final count = signal.calls.length;
+      signal.push('GAME_CHANGED', game(1));
+      await tester.pump();
+      expect(find.text('Mini game'), findsOneWidget);
+      expect(find.textContaining('đang chuẩn bị'), findsNothing);
+      await tapGame();
+      await tester.pump();
+      expect(find.textContaining('đang chuẩn bị'), findsOneWidget);
+      expect(find.text('Bắt đầu'), findsNothing);
+      for (final entry in ['WHEEL', 'DUCKS', 'ROULETTE'].indexed) {
+        signal.push(
+          'GAME_CHANGED',
+          game(2 + entry.$1, kind: entry.$2, age: 3200),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.textContaining('Chiến thắng'), findsNothing);
+        await tester.pump(const Duration(seconds: 2));
+        expect(find.textContaining('#2  An'), findsOneWidget);
+        expect(find.text('Ván mới'), findsNothing);
+      }
+      await tapGame();
+      await tester.pump();
+      expect(find.textContaining('Chiến thắng'), findsNothing);
+      signal.push('GAME_CHANGED', game(5, session: 0));
+      signal.push('GAME_CHANGED', game(2, kind: 'DUCKS'));
+      await tester.pump();
+      expect(find.text('Mini game'), findsNothing);
+      expect(signal.calls.length, count);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'Late join gets the result via sync and a reopened game requires another click',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1200, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      Future<void> tapGame() async {
+        final reveal = find.byKey(const ValueKey('meeting-header-reveal'));
+        if (reveal.evaluate().isNotEmpty) {
+          await tester.tap(reveal);
+          await tester.pumpAndSettle();
+        }
+        await tester.tap(find.byKey(const ValueKey('meeting-game')));
+      }
+
+      signal.replies['INTERACTION_SYNC'] = (_) => {
+        'hands': <String>[],
+        'wb': {'open': true},
+        'game': game(2, kind: 'ROULETTE', age: 6200),
+      };
+      await app.joinRoom('code', 'pin');
+      app.room!['hostParticipantId'] = 'guest';
+      await tester.pumpWidget(MeetingApp(controller: app));
+      await tapGame();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('#2  An'), findsOneWidget);
+      signal.push('GAME_CHANGED', game(3, session: 0));
+      await tester.pump();
+      expect(find.textContaining('Chiến thắng'), findsNothing);
+      signal.push('GAME_CHANGED', game(4, session: 4));
+      await tester.pump();
+      expect(find.text('Mini game'), findsOneWidget);
+      expect(find.textContaining('đang chuẩn bị'), findsNothing);
+      await tapGame();
+      await tester.pump();
+      await app.logout();
+      await tester.pump();
+      expect(app.game, isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'Host selects members, names and duration without editing the meeting roster',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1200, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      Future<void> tapGame() async {
+        final reveal = find.byKey(const ValueKey('meeting-header-reveal'));
+        if (reveal.evaluate().isNotEmpty) {
+          await tester.tap(reveal);
+          await tester.pumpAndSettle();
+        }
+        await tester.tap(find.byKey(const ValueKey('meeting-game')));
+      }
+
+      await app.joinRoom('code', 'pin');
+      app.room!['participants'] = [
+        person('self'),
+        person('guest'),
+        person('other'),
+      ];
+      final opening = Completer<JsonMap>();
+      signal.replies['GAME_OPEN'] = (_) => opening.future;
+      signal.replies['GAME_START'] = (_) => game(2, kind: 'WHEEL', age: 6000);
+      signal.replies['GAME_CLOSE'] = (_) => game(3, session: 0);
+      await tester.pumpWidget(MeetingApp(controller: app));
+      await tapGame();
+      await tester.pump();
+      expect(
+        app.busy,
+        isFalse,
+        reason: 'Game commands must not disable the call controls',
+      );
+      await tapGame();
+      expect(signal.sent('GAME_OPEN'), hasLength(1));
+      opening.complete(game(1));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Bỏ chọn'));
+      await tester.pump();
+      expect(find.textContaining('ít nhất 2'), findsOneWidget);
+      await tester.tap(find.text('Chọn tất cả'));
+      await tester.pump();
+      await tester.enterText(
+        find.byKey(const ValueKey('game-name-guest')),
+        'An',
+      );
+      await tester.enterText(find.byKey(const ValueKey('game-seconds')), '61');
+      await tester.pump();
+      expect(find.textContaining('1 đến 60'), findsOneWidget);
+      await tester.enterText(find.byKey(const ValueKey('game-seconds')), '9');
+      await tester.pump();
+      await tester.ensureVisible(find.text('Bắt đầu'));
+      await tester.tap(find.text('Bắt đầu'));
+      await tester.pumpAndSettle();
+      final body = signal.sent('GAME_START').single;
+      expect(body['revision'], 1);
+      expect(body['seconds'], 9);
+      expect((body['players'] as List)[1]['name'], 'An');
+      expect(app.participants[1]['displayName'], 'guest');
+      expect(find.textContaining('#2  An'), findsOneWidget);
+      await tester.tap(find.text('Ván mới'));
+      await tester.pumpAndSettle();
+      expect(find.text('Thiết lập ván chơi'), findsOneWidget);
+      await tester.tap(find.text('Đóng cho cả phòng'));
+      await tester.pumpAndSettle();
+      expect(app.gameSession, 0);
+      expect(find.text('Về cuộc họp'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets(
     'Compact rails center real participants and layout selector stays in footer',
     (tester) async {
@@ -488,14 +1151,20 @@ void main() {
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await app.joinRoom('code', 'pin');
       await tester.pumpWidget(MeetingApp(controller: app));
-      for (final layout in ['left', 'right', 'top', 'float']) {
-        app.setMeetingLayout(layout);
+      for (final layout in ['CLASSROOM', 'WEBINAR', 'MEETING']) {
+        app.room!['roomType'] = layout;
+        signal.push('MEETING_STAGE', {
+          'revision': 50,
+          'primary': 'self',
+          'order': ['self', 'guest'],
+        });
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
+        expect(find.byKey(const ValueKey('meeting-recording')), findsNothing);
         final selector = find.byKey(const ValueKey('meeting-layout'));
-        expect(tester.getCenter(selector).dy, greaterThan(600));
+        expect(selector, findsNothing);
         final thumbnail = find.byKey(const ValueKey('thumbnail-guest'));
-        if (layout == 'float') {
+        if (layout == 'MEETING') {
           expect(media.focus, 'self');
           expect(media.visible, {'self', 'guest'});
           continue;
@@ -503,11 +1172,14 @@ void main() {
         expect(tester.getSize(thumbnail), const Size(160, 100));
         final strip = find.byKey(
           ValueKey(
-            layout == 'top' ? 'meeting-top-strip' : 'meeting-side-strip',
+            layout == 'WEBINAR'
+                ? 'meeting-horizontal-strip'
+                : 'meeting-side-strip',
           ),
         );
         final center = tester.getCenter(strip);
-        if (layout == 'top') {
+        if (layout == 'WEBINAR') {
+          expect(tester.getCenter(thumbnail).dy, lessThan(400));
           expect(tester.getCenter(thumbnail).dx, closeTo(center.dx, .1));
         } else {
           expect(tester.getCenter(thumbnail).dy, closeTo(center.dy, .1));

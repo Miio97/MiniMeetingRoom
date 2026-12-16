@@ -48,18 +48,23 @@ public final class NativeVideoSession implements AutoCloseable {
     }
 
     public Peer publisher(VideoInput input, VideoFrameMailbox preview, int bitrate, int fps) {
+        return publisher(input, preview, bitrate, fps, true);
+    }
+
+    public Peer publisher(VideoInput input, VideoFrameMailbox preview, int bitrate, int fps, boolean simulcast) {
         VideoTrack track = factory.createVideoTrack("camera-video", input.source());
         try {
             Peer peer;
-            try { peer = new Peer(track, true, preview, bitrate, fps, true); }
+            try { peer = new Peer(track, true, preview, bitrate, fps, simulcast); }
             catch (RuntimeException unsupported) {
                 peer = new Peer(track, true, preview, bitrate, fps, false);
             }
+            peer.screen = input instanceof ScreenVideoInput;
             peer.sourceWidth = input.width();
             peer.sourceHeight = input.height();
             peer.sourceFps = input.fps();
             return peer;
-        } catch (RuntimeException failure) {
+        } catch (RuntimeException | LinkageError failure) {
             track.dispose();
             throw failure;
         }
@@ -103,7 +108,7 @@ public final class NativeVideoSession implements AutoCloseable {
         }
     }
 
-    public final class Peer implements PeerConnectionObserver, AutoCloseable {
+    public final class Peer implements PeerConnectionObserver, AutoCloseable, DirectMedia.Peer {
         private final RTCPeerConnection connection;
         private final boolean publisher;
         private VideoTrack local;
@@ -192,7 +197,7 @@ public final class NativeVideoSession implements AutoCloseable {
                 }
                 if (publisher) track.addSink(binding);
                 peers.add(this);
-            } catch (RuntimeException failure) {
+            } catch (RuntimeException | LinkageError failure) {
                 connection.close();
                 if (sender != null) sender.dispose();
                 throw failure;
@@ -286,12 +291,18 @@ public final class NativeVideoSession implements AutoCloseable {
             receiver.dispose();
         }
 
-        public String offer() throws Exception {
+        public String offer() throws Exception { return describe(false); }
+
+        public String accept(String sdp) throws Exception {
+            set(new RTCSessionDescription(RTCSdpType.OFFER, sdp), true);
+            String answer = describe(true);
+            return answer;
+        }
+
+        private String describe(boolean answering) throws Exception {
             CompletableFuture<RTCSessionDescription> offer = new CompletableFuture<>();
             pending.add(offer);
-            connection.createOffer(
-                    new RTCOfferOptions(),
-                    new CreateSessionDescriptionObserver() {
+            var observer = new CreateSessionDescriptionObserver() {
                         public void onSuccess(RTCSessionDescription value) {
                             offer.complete(value);
                         }
@@ -300,7 +311,9 @@ public final class NativeVideoSession implements AutoCloseable {
                             offer.completeExceptionally(
                                     new IllegalStateException("VIDEO_OFFER_FAILED"));
                         }
-                    });
+                    };
+            if (answering) connection.createAnswer(new RTCAnswerOptions(), observer);
+            else connection.createOffer(new RTCOfferOptions(), observer);
             try {
                 set(offer.get(10, TimeUnit.SECONDS), false);
                 gathered.get(10, TimeUnit.SECONDS);
@@ -315,6 +328,16 @@ public final class NativeVideoSession implements AutoCloseable {
         }
 
         private boolean transmissionPaused;
+        private boolean screen;
+        private AdaptiveVideoPolicy.Profile ceiling = AdaptiveVideoPolicy.Profile.HD;
+
+        public void cameraCeiling(AdaptiveVideoPolicy.Profile next) {
+            synchronized (nativeLifecycle) {
+                if (ceiling == next) return;
+                ceiling = next;
+                quality(budget, budgetReason, budgetConfig);
+            }
+        }
         private Set<String> demanded = Set.of("low");
         private AdaptiveVideoPolicy.Profile budget = AdaptiveVideoPolicy.Profile.HD;
         private NetworkSample.Limitation budgetReason = NetworkSample.Limitation.UNKNOWN;
@@ -350,6 +373,11 @@ public final class NativeVideoSession implements AutoCloseable {
                 budget = profile;
                 budgetReason = reason;
                 budgetConfig = config;
+                if (profile != AdaptiveVideoPolicy.Profile.VOICE_PRIORITY && profile.ordinal() > ceiling.ordinal())
+                    profile = ceiling;
+                // Native VP8 requires a common frame-rate ceiling across simulcast layers.
+                int fpsLimit = parameters.encodings.size() == 1 || demanded.contains("high")
+                        ? sourceFps : Math.min(sourceFps, demanded.contains("mid") ? 24 : 15);
                 for (var encoding : parameters.encodings) {
                     int index = encoding.rid == null ? -1 : List.of("low", "mid", "high").indexOf(encoding.rid);
                     var target = index < 0 ? profile : AdaptiveVideoPolicy.Profile.values()[Math.min(index, Math.min(2, profile.ordinal()))];
@@ -364,14 +392,19 @@ public final class NativeVideoSession implements AutoCloseable {
                     encoding.maxFramerate =
                             (double)
                                     Math.min(
-                                            sourceFps,
+                                            fpsLimit,
                                             reason == NetworkSample.Limitation.CPU_LIMITED
                                                     ? 15
                                                     : profile.fps);
-                    encoding.scaleResolutionDownBy =
-                            Math.max(1, Math.max((double) sourceWidth / profile.width,
-                                    (double) sourceHeight / profile.height))
-                                    * (index < 0 ? 1 : 1 << (2 - index));
+                    if (screen && target == AdaptiveVideoPolicy.Profile.HD) {
+                        encoding.maxBitrate = ScreenVideoInput.Settings.configured().bitrate();
+                        encoding.scaleResolutionDownBy = 1.0;
+                    } else {
+                        // Keep distinct spatial layers even when the input is smaller than 720p.
+                        double base = index < 0 ? 1 : 1 << (2 - index);
+                        encoding.scaleResolutionDownBy = Math.max(base, Math.max(
+                                (double) sourceWidth / target.width, (double) sourceHeight / target.height));
+                    }
                 }
                 sender.setParameters(parameters);
                 if (profile != AdaptiveVideoPolicy.Profile.VOICE_PRIORITY)
