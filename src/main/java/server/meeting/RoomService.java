@@ -72,7 +72,7 @@ public final class RoomService implements AutoCloseable {
 
     private final java.util.concurrent.CopyOnWriteArrayList<Consumer<String>> liveRoomClosed =
             new java.util.concurrent.CopyOnWriteArrayList<>();
-    private final java.util.concurrent.CopyOnWriteArrayList<java.util.function.BiConsumer<String, String>>
+    private final java.util.concurrent.CopyOnWriteArrayList<ConnectionListener>
             liveConnectionsRemoved = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     /** RAM lifecycle, independent of eventual database cleanup. Listener must never do I/O. */
@@ -85,14 +85,18 @@ public final class RoomService implements AutoCloseable {
         liveRoomClosed.forEach(listener -> listener.accept(roomId));
     }
 
-    /** Membership lifecycle for an individual signaling connection; listeners only enqueue events. */
-    public Runnable onLiveConnectionRemoved(java.util.function.BiConsumer<String, String> listener) {
+    /** Retained ID is unchanged during suspension, new on authenticated resume, null on departure or device replacement. */
+    public interface ConnectionListener {
+        void removed(String roomId, String connectionId, String retainedId);
+    }
+
+    public Runnable onLiveConnectionRemoved(ConnectionListener listener) {
         liveConnectionsRemoved.add(Objects.requireNonNull(listener));
         return () -> liveConnectionsRemoved.remove(listener);
     }
 
-    private void liveConnectionRemoved(String roomId, String connectionId) {
-        liveConnectionsRemoved.forEach(listener -> listener.accept(roomId, connectionId));
+    private void liveConnectionRemoved(String roomId, String connectionId, String retainedId) {
+        liveConnectionsRemoved.forEach(listener -> listener.removed(roomId, connectionId, retainedId));
     }
 
     public void legacyOwner(String instance) {
@@ -213,12 +217,23 @@ public final class RoomService implements AutoCloseable {
         }
     }
 
+    private static common.meeting.RoomType type(String name) {
+        try {
+            return name == null ? common.meeting.RoomType.MEETING : common.meeting.RoomType.valueOf(name);
+        } catch (IllegalArgumentException ex) {
+            throw new RoomException("INVALID_ROOM");
+        }
+    }
+
     public RoomSnapshot create(
             SessionPrincipal principal, String requestId, CreateRoomParams params)
             throws SQLException {
         checkPrincipal(principal);
         requestId(requestId);
         Objects.requireNonNull(params);
+        var type = type(params.roomType());
+        if (type == common.meeting.RoomType.PERSONAL && params.capacity() != 2)
+            throw new RoomException("INVALID_ROOM");
         String name = params.name() == null ? "" : params.name().strip();
         if (name.isEmpty()
                 || name.length() > 100
@@ -227,7 +242,7 @@ public final class RoomService implements AutoCloseable {
         validatePin(params.pin());
         repository.validateJoinSession(principal, clock.instant());
         byte[] hash =
-                fingerprint("CREATE_ROOM", name, params.pin(), params.capacity(), params.locked());
+                fingerprint("CREATE_ROOM", name, params.pin(), params.capacity(), params.locked(), type.name());
         String pinHash = emptyPin(params.pin()) ? null : pins.hash(params.pin());
         openingLock.readLock().lock();
         boolean reserved = false;
@@ -258,7 +273,7 @@ public final class RoomService implements AutoCloseable {
                                     name,
                                     pinHash,
                                     params.capacity(),
-                                    params.locked(),
+                                    params.locked(), type,
                                     roomBudget,
                                     clock.instant());
                     break;
@@ -307,13 +322,13 @@ public final class RoomService implements AutoCloseable {
     }
 
     public ScheduledMeeting book(
-            SessionPrincipal principal, String requestId, String title, String startsAt, String endsAt, String pin)
+            SessionPrincipal principal, String requestId, String title, String startsAt, String endsAt, String pin, String roomType)
             throws SQLException {
         validatePin(pin);
         checkPrincipal(principal);
         requireScheduleSchema();
         requestId(requestId);
-        if (maxParticipants < 20) throw new RoomException("ROOM_CAPACITY_POLICY");
+        var type = type(roomType);
         if (title == null || title.isBlank() || title.strip().length() > 100)
             throw new RoomException("INVALID_ROOM");
         if (startsAt == null) throw new RoomException("SCHEDULE_SLOT_UNAVAILABLE");
@@ -330,7 +345,7 @@ public final class RoomService implements AutoCloseable {
             try {
                 var booked = repository.reserve(principal, requestId, instanceId, opaque("r_"), joinCode,
                         title.strip(), pinHash, start, end, clock.instant(),
-                        storedHash -> storedHash == null ? emptyPin(pin) : matchesPin(pin, storedHash));
+                        storedHash -> storedHash == null ? emptyPin(pin) : matchesPin(pin, storedHash), type);
                 inbox.notify(principal.userId(), "BOOKING", "Đã đặt lịch “" + booked.title()
                         + "” · " + booked.joinCode() + " · "
                         + java.time.format.DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy")
@@ -704,7 +719,7 @@ public final class RoomService implements AutoCloseable {
                                     opaque("p_"),
                                     instanceId,
                                     epoch,
-                                    clock.instant())
+                                    clock.instant(), stored.roomType())
                             : repository.replaceDevice(
                                     principal,
                                     requestId,
@@ -739,7 +754,7 @@ public final class RoomService implements AutoCloseable {
                     connections.remove(replaced.connectionId);
                     room.members.put(replacement.participantId, replacement);
                     connections.put(connectionId, replacement);
-                    liveConnectionRemoved(roomId, replaced.connectionId);
+                    liveConnectionRemoved(roomId, replaced.connectionId, null);
                     if (room.waiting.remove(principal.userId()) != null) admissionChanged(room);
                     room.revision++;
                     installed = true;
@@ -922,7 +937,7 @@ public final class RoomService implements AutoCloseable {
                     member.participantId,
                     member.generation,
                     member.role,
-                    member.media);
+                    member.media, requireRoom(roomId).stored.roomType());
         }
     }
 
@@ -939,6 +954,15 @@ public final class RoomService implements AutoCloseable {
             Member participant = member(connectionId);
             sameRoom(participant, roomId);
             return operation.call();
+        }
+    }
+
+    /** Includes a reserved seat so its permissions can be revoked during recovery. */
+    public String participantConnection(String roomId, String participantId) {
+        synchronized (lock) {
+            var target = requireRoom(roomId).members.get(participantId);
+            if (target == null) throw new RoomException("PARTICIPANT_NOT_FOUND");
+            return target.connectionId;
         }
     }
 
@@ -1280,7 +1304,7 @@ public final class RoomService implements AutoCloseable {
             Member member = connections.get(connectionId);
             if (member != null && member.reconnectUntil == null) {
                 member.reconnectUntil = clock.instant().plus(RECONNECT_GRACE);
-                liveConnectionRemoved(member.roomId, connectionId);
+                liveConnectionRemoved(member.roomId, connectionId, connectionId);
                 member.media = new MediaState(false, false, false, false, false, false);
                 LiveRoom room = requireRoom(member.roomId);
                 room.revision++;
@@ -1336,7 +1360,7 @@ public final class RoomService implements AutoCloseable {
                     member.generation = generation;
                     member.media = new MediaState(false, false, false, false, false, false);
                     connections.put(connectionId, member);
-                    liveConnectionRemoved(roomId, previous);
+                    liveConnectionRemoved(roomId, previous, connectionId);
                     room.revision++;
                     broadcast(
                             room,
@@ -1715,7 +1739,7 @@ public final class RoomService implements AutoCloseable {
         } else {
             room.members.remove(member.participantId);
             connections.remove(member.connectionId);
-            liveConnectionRemoved(member.roomId, member.connectionId);
+            liveConnectionRemoved(member.roomId, member.connectionId, null);
             if (!alreadyPersisted)
                 persist(new PendingHistory(false, member.membershipId, null, now, reason));
             if (member.role == RoomRole.HOST) {
@@ -2024,7 +2048,36 @@ public final class RoomService implements AutoCloseable {
                 host,
                 room.revision,
                 room.members.values().stream().map(Member::view).toList(),
-                collaboration);
+                collaboration, stored.roomType());
+    }
+
+    /** A relay decision belongs to this live room only. A reopened room starts fresh. */
+    public boolean directAllowed(String connectionId, String roomId) {
+        synchronized (lock) {
+            sameRoom(member(connectionId), roomId);
+            LiveRoom room = requireRoom(roomId);
+            return room.stored.roomType() == common.meeting.RoomType.PERSONAL && !room.relay;
+        }
+    }
+
+    public void directSignal(String connectionId, String roomId, String publication, String answer) {
+        synchronized (lock) {
+            Member sender = member(connectionId);
+            sameRoom(sender, roomId);
+            LiveRoom room = requireRoom(roomId);
+            if (room.stored.roomType() != common.meeting.RoomType.PERSONAL)
+                throw new RoomException("INVALID_ROOM");
+            if (room.relay) return;
+            boolean fallback = answer == null;
+            if (fallback) room.relay = true;
+            var events = new ArrayList<RoomEvent>();
+            for (Member target : room.members.values()) {
+                if (!fallback && target == sender) continue;
+                events.add(new RoomEvent(target.connectionId, fallback ? "DIRECT_RELAY" : "DIRECT_ANSWER",
+                        roomId, room.revision, fallback ? Map.of() : Map.of("publication", publication, "sdp", answer)));
+            }
+            enqueue(events);
+        }
     }
 
     private void broadcast(LiveRoom room, String type, Map<String, ?> body) {
@@ -2174,6 +2227,7 @@ public final class RoomService implements AutoCloseable {
     }
 
     private static final class LiveRoom {
+        boolean relay;
         ExitWork exit;
         final Map<String, String> deferredRemovals = new LinkedHashMap<>();
         RoomRepository.StoredRoom stored;

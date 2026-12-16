@@ -107,7 +107,7 @@ public final class NativeAudioSession implements AutoCloseable {
         }
     }
 
-    public final class Peer implements PeerConnectionObserver, AutoCloseable {
+    public final class Peer implements PeerConnectionObserver, AutoCloseable, DirectMedia.Peer {
         private final RTCPeerConnection connection;
         private final AudioTrackSink binding;
         private final AtomicBoolean closing = new AtomicBoolean();
@@ -287,12 +287,19 @@ public final class NativeAudioSession implements AutoCloseable {
             receiver.dispose();
         }
 
-        public String offer() throws Exception {
+        public String offer() throws Exception { return describe(false); }
+
+        public String accept(String sdp) throws Exception {
+            set(new RTCSessionDescription(RTCSdpType.OFFER, sdp), true);
+            String answer = describe(true);
+            if (physicalPlayback) playbackStarted = true;
+            return answer;
+        }
+
+        private String describe(boolean answering) throws Exception {
             CompletableFuture<RTCSessionDescription> offer = new CompletableFuture<>();
             pending.add(offer);
-            connection.createOffer(
-                    new RTCOfferOptions(),
-                    new CreateSessionDescriptionObserver() {
+            var observer = new CreateSessionDescriptionObserver() {
                         public void onSuccess(RTCSessionDescription value) {
                             offer.complete(value);
                         }
@@ -301,7 +308,9 @@ public final class NativeAudioSession implements AutoCloseable {
                             offer.completeExceptionally(
                                     new IllegalStateException("VIDEO_OFFER_FAILED"));
                         }
-                    });
+                    };
+            if (answering) connection.createAnswer(new RTCAnswerOptions(), observer);
+            else connection.createOffer(new RTCOfferOptions(), observer);
             try {
                 set(offer.get(10, TimeUnit.SECONDS), false);
                 gathered.get(10, TimeUnit.SECONDS);

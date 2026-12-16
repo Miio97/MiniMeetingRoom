@@ -192,7 +192,7 @@ Flutter chia thành `core/` (HTTP/lỗi), `signaling/`, `state/`, `media/`, `fil
 `platform/` và `ui/`. WebRTC dùng bindings chuẩn `package:web` ở adapter web riêng;
 `MeetingMedia` và `MediaFeed` là boundary cho adapter mobile/desktop sau này.
 `gatherOffer` chờ ICE gathering hoàn tất trước khi gửi SDP. Mỗi AUDIO/VIDEO/SCREEN có
-PeerConnection riêng theo giao thức SFU. Camera/micro mặc định tắt. Mất signaling sẽ
+PeerConnection riêng cho kết nối trực tiếp hoặc qua SFU. Camera/micro mặc định tắt. Mất signaling sẽ
 dừng capture, thử RESUME_ROOM trong tối đa 2 phút, đồng bộ lại room/chat/files/media;
 người dùng chủ động bật lại camera/micro sau khi phục hồi. Trường hợp phiên hết hạn,
 bị thay thế thiết bị hoặc hết thời gian giữ phòng được trả về sảnh/đăng nhập.
@@ -254,6 +254,33 @@ mvn '-Dtest=server.web.*Test,server.signalingapi.*Test,client.meeting.RoomDeltaT
 ./scripts/test-web-interop.ps1
 ```
 
+Để kiểm tra loại phòng trên Windows, chạy các lệnh sau từ thư mục dự án.
+Bài thử tạo Java signaling, MySQL giả lập bằng H2, một Go SFU riêng và các
+nguồn hình, tiếng tổng hợp. Hai kịch bản trình duyệt cần Microsoft Edge.
+
+```powershell
+. ./scripts/common.ps1
+./scripts/init-go-toolchain.ps1
+$go = Join-Path $PWD '.tools/go1.27.2/go/bin/go.exe'
+New-Item -ItemType Directory -Path .tools/bin -Force | Out-Null
+& $go -C media/video build -o ../../.tools/bin/mmr-direct-test.exe .
+Push-Location web_client
+flutter build web --release --no-web-resources-cdn --target=test/browser/personal_call.dart --output=build/personal
+Pop-Location
+$mvn = Resolve-Maven
+$pair = @('-Dtest=server.web.PersonalMediaInteropTest', '-Dmmr.personal=true')
+& $mvn @pair test
+& $mvn @pair '-Dmmr.dropAnswer=true' test
+& $mvn @pair '-Dmmr.personal.web=true' test
+& $mvn @pair '-Dmmr.personal.twoBrowsers=true' test
+& $mvn @pair '-Dmmr.social=true' test
+& $mvn @pair '-Dmmr.grid=true' test
+```
+
+`mmr.dropAnswer` giả lập mất phản hồi P2P. `mmr.social` đo bộ đếm media tại SFU
+trong 3 giây ở mỗi lớp. `mmr.grid` kết nối 12 phiên và kiểm tra một máy nhận
+11 camera, sau đó giảm xuống 5. Số đo chỉ phản ánh nguồn thử và máy chạy.
+
 `WebApiServerTest` dùng chứng chỉ và session giả lập riêng: HTTPS, CORS, Bearer precedence,
 giới hạn JSON, lỗi database không lộ chi tiết. `WebTransportTest` chạy cả TCP/TLS và WSS
 thật: xác thực bắt buộc, event chung, thu hồi phiên đóng cả hai, từ chối origin/URL sai.
@@ -293,29 +320,36 @@ Nghiệm thu tích hợp với backend đang vận hành:
 - Kiểm tra SMTP/OTP với email thử nghiệm, Chrome/Edge, Safari và điện thoại HTTPS thực tế.
 
 Giới hạn: web buffer tệp trong RAM và giới hạn 64 MiB; upload lỗi có thể retry/resume khi
-vẫn giữ trang và nguồn trong RAM, download retry bắt đầu lại. V1 chia sẻ hình màn hình,
-chưa gửi âm thanh hệ thống từ web. Tối đa 6 camera từ xa cùng lúc theo giới hạn SFU;
-micro của các thành viên vẫn được nhận riêng. Không đảm bảo chia sẻ màn hình trên mọi
+vẫn giữ trang và nguồn trong RAM, download retry bắt đầu lại. Âm thanh màn hình phụ thuộc
+trình duyệt và nguồn được chọn. Mỗi máy chỉ đăng ký những camera đang hiển thị.
+Micro của các thành viên vẫn được nhận riêng. Không đảm bảo chia sẻ màn hình trên mọi
 trình duyệt điện thoại; UI hiển thị lỗi hỗ trợ/quyền. Autoplay có thể cần nút Bật âm thanh.
 Chưa có thông báo đẩy, cuộc gọi nền mobile hay app cài đặt. Kiểm thử synthetic không thay
 cho nghiệm thu thiết bị thật, SMTP, database và các mạng Internet thực tế.
 
 ## Bố cục, simulcast và đồng bộ theo sự kiện
 
-Desktop và Flutter Web dùng cùng ô chính do server quyết định. Màn hình chia sẻ được ưu tiên;
-khi không chia sẻ, chủ phòng đang nói được ưu tiên, sau đó đến người đang nói hiện tại.
-Giữ người nói thêm 2 giây sau khi im lặng; nếu không còn người nói thì trở về chủ phòng.
-Không có thao tác ghim camera thủ công trong phòng SFU. Camera tắt vẫn có thể xuất hiện ở ô chính bằng avatar.
+Desktop và Flutter Web hiển thị [bố cục theo loại phòng](README.md#loại-phòng).
+Người dùng không đổi bố cục hay ghim thủ công. Chia sẻ màn hình luôn chiếm ô chính.
+Trong Họp nhóm, Giảng dạy và Hội thảo, server ưu tiên chủ phòng đang nói rồi đến
+người đang nói khác. Sau 2 giây im lặng, ô chính trở về chủ phòng.
+Các ô nhỏ ưu tiên người nói, người bật camera rồi thành viên còn lại.
+Dải ô căn giữa khi thiếu người, mỗi ô tối đa 160×100.
+
+Phòng Cá nhân dùng một luồng cho mỗi nguồn. Server quản lý phiên, quyền và trao đổi SDP.
+Khi P2P kết nối, media đi trực tiếp giữa hai máy. Nếu hai người cùng ở trong phòng
+và kết nối thất bại trong khoảng 5 giây, cả hai chuyển sang SFU cho đến khi đóng phòng.
+Hai camera ưu tiên chất lượng cao. Khi chia sẻ, dải dưới hiển thị bản xem trước và
+hai camera ở mức trung bình qua P2P hoặc tiết kiệm qua SFU.
+
+Phòng Giải trí dùng lớp cao khi có 1–2 người, trung bình khi có 3–6 và tiết kiệm từ 7.
+Trên 12 người, lưới giữ 11 ô và một nút `+N` mở danh sách thành viên.
+Khi có chia sẻ, phía trên màn hình chính là tối đa 5 camera tiết kiệm.
+SFU cho phép tối đa 12 camera từ xa trong phòng Giải trí và 6 ở các loại khác.
 
 Trong cuộc họp, nút Cài đặt mở lựa chọn giao diện, âm thanh và thiết bị. Bảng trắng có cỡ nét và cỡ chữ riêng. Dán ảnh bằng Ctrl+V hoặc ⌘+V sẽ tải ảnh lên kho tệp chung của phòng.
 
-Bố cục mặc định gồm ô chính và 3 ô trái; có thể chọn 3 ô phải, 5 ô dưới hoặc 1 ô nổi trong giao diện.
-Các ô nhỏ giữ kích thước tối đa 160×100 và căn giữa cả dải khi thiếu người; chỉ thu nhỏ khi khung hiển thị không đủ chỗ.
-Nút bố cục nằm trên thanh công cụ dưới. Camera trong ô nổi dùng lớp thấp, camera ở ô chính vẫn dùng lớp cao.
-Ô nhỏ xếp người nói, người bật camera, rồi thành viên còn lại. Mỗi máy chỉ đăng ký video đang hiển thị,
-tối đa 6 camera; micro vẫn nhận đầy đủ. Các lựa chọn bố cục được lưu trên máy người dùng.
-
-Video VP8 có ba RID low/mid/high. SFU tổng hợp nhu cầu của các lượt đăng ký và chỉ báo lại
+Trong các phòng nhiều người, video VP8 có ba RID low/mid/high. SFU tổng hợp nhu cầu của các lượt đăng ký và chỉ báo lại
 những lớp mà chính nguồn đó cần gửi; không có người nhận thì cả ba lớp được dừng.
 Ô chính bắt đầu yêu cầu lớp cao, ô nhỏ dùng lớp thấp. Khi đổi người nói, nguồn được nâng về cấu hình cao
 và lấy số liệu mạng mới trước khi hạ chất lượng. SFU giữ lớp đang phát cho đến khung hình khóa của lớp mới;

@@ -31,6 +31,16 @@ class AppController extends ChangeNotifier {
   List<String> recordingIds(String field) =>
       (recording[field] as List? ?? []).cast<String>();
 
+  Future<void> setRecordingPermission(String participant, bool allowed) async {
+    if (!host || participant == self || recovering || !signal.connected) return;
+    final epoch = _roomEpoch;
+    final result = await signal.request('RECORDING_PERMISSION', {
+      'targetParticipantId': participant,
+      'allowed': allowed,
+    });
+    if (_current(epoch)) _applyRecording(result);
+  }
+
   void _applyRecording(JsonMap value) {
     if ((value['revision'] as num? ?? -1) <
         (recording['revision'] as num? ?? -1)) {
@@ -118,10 +128,12 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  String meetingLayout = switch (readPreference('meetingLayout')) {
-    'top' => 'bottom',
-    final value => value ?? 'left',
-  };
+  String get roomType => room?['roomType'] as String? ?? 'MEETING';
+  bool get sharing =>
+      meetingStage?['sharing'] == true ||
+      participants.any((p) => p['mediaState']?['sharePublishing'] == true);
+  bool get gallery =>
+      !sharing && (roomType == 'PERSONAL' || roomType == 'SOCIAL');
   String? self, pendingRoom;
   List<JsonMap> catalog = [], messages = [], roomFiles = [];
   PendingUpload? pendingUpload;
@@ -200,9 +212,9 @@ class AppController extends ChangeNotifier {
     String title,
     String start,
     String end, [
-    String pin = '',
+    String pin = '', String roomType = 'MEETING',
   ]) async {
-    final key = jsonEncode([title, start, end, pin]);
+    final key = jsonEncode([title, start, end, pin, roomType]);
     if (_bookingKey != key) {
       _bookingKey = key;
       _bookingId = newId();
@@ -210,7 +222,7 @@ class AppController extends ChangeNotifier {
     await signal.request('SCHEDULE_BOOK', {
       'title': title,
       'startsAt': start,
-      'endsAt': end,
+      'endsAt': end, 'roomType': roomType,
       'pin': pin,
     }, id: _bookingId);
     _bookingKey = null;
@@ -611,11 +623,18 @@ class AppController extends ChangeNotifier {
       );
     });
   }
-  int get sideCount => meetingLayout == 'bottom'
-      ? 5
-      : meetingLayout == 'float'
-      ? 1
-      : 3;
+  int get sideCount => switch (roomType) {
+    'PERSONAL' => 2,
+    'SOCIAL' =>
+      sharing
+          ? 5
+          : participants.length > 12
+          ? 11
+          : 12,
+    'CLASSROOM' => 3,
+    'WEBINAR' => 5,
+    _ => 1,
+  };
   String? get focusedParticipant =>
       meetingStage?['primary'] as String? ??
       room?['hostParticipantId'] as String?;
@@ -630,29 +649,37 @@ class AppController extends ChangeNotifier {
 
       return index(a).compareTo(index(b));
     });
+    if (gallery) {
+      final seats = ranked.take(sideCount).toSet();
+      return participants.where(seats.contains).toList();
+    }
     return ranked
-        .where(
-          (p) =>
-              meetingStage?['sharing'] == true ||
-              p['participantId'] != focusedParticipant,
-        )
+        .where((p) => sharing || p['participantId'] != focusedParticipant)
         .take(sideCount)
         .toList();
   }
 
-  void setMeetingLayout(String value) {
-    if (!['left', 'right', 'bottom', 'float'].contains(value)) return;
-    meetingLayout = value;
-    writePreference('meetingLayout', value);
-    _applyViewport();
-    _notify();
+  void _applyViewport() {
+    media.personalRoom(
+      roomType == 'PERSONAL',
+      participants.length == 2,
+      sharing,
+    );
+    final members = stageMembers;
+    final focus = sharing || gallery ? null : focusedParticipant;
+    media.visibleVideos(
+      {?focus, for (final p in members) p['participantId'] as String},
+      focus,
+      !gallery
+          ? 'low'
+          : members.length <= 2
+          ? 'high'
+          : members.length <= 6
+          ? 'mid'
+          : 'low',
+    );
   }
 
-  void _applyViewport() => media.visibleVideos({
-    if (meetingStage?['sharing'] != true && focusedParticipant != null)
-      focusedParticipant!,
-    for (final p in stageMembers) p['participantId'] as String,
-  }, meetingStage?['sharing'] == true ? null : focusedParticipant);
   void _stageUpdate(JsonMap data) {
     if ((data['revision'] as int? ?? 0) <
         (meetingStage?['revision'] as int? ?? -1)) {
@@ -918,12 +945,12 @@ class AppController extends ChangeNotifier {
     String name,
     String pin,
     int capacity, [
-    String emails = '',
+    String emails = '', String roomType = 'MEETING',
   ]) async {
     final result = await api.request(
       'rooms',
       requestId: newId(),
-      body: {'name': name, 'pin': pin, 'capacity': capacity, 'locked': false},
+      body: {'name': name, 'pin': pin, 'capacity': capacity, 'locked': false, 'roomType': roomType},
     );
     final created = result['room'] as JsonMap;
     await joinRoom(created['joinCode'] as String, pin);
@@ -1189,6 +1216,7 @@ class AppController extends ChangeNotifier {
       }
       return;
     }
+    _applyViewport();
     directFiles.retain(
       participants
           .where((p) => p['mediaState']?['disconnected'] != true)
@@ -1594,6 +1622,10 @@ class AppController extends ChangeNotifier {
     if (type == 'DOC_CHANGED') {
       document = body;
       _notify();
+      return;
+    }
+    if (type == 'DIRECT_ANSWER' || type == 'DIRECT_RELAY') {
+      await media.directEvent(type, body);
       return;
     }
     if (type == 'MEDIA_SOURCES') {

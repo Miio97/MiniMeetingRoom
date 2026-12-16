@@ -202,7 +202,7 @@ final class SystemAudioController implements AutoCloseable {
             body.addProperty("sdp", publisher.offer());
             body.addProperty("publication", parent);
             var reply = command("SCREEN_AUDIO_PUBLISH", body, UUID.randomUUID().toString());
-            publisher.answer(reply.get("sdp").getAsString());
+            DirectMedia.published(signaling, "SCREEN_AUDIO", publisher, reply);
             publishedFor = parent;
             if (!wanted || paused || !Objects.equals(parent, publication) || closed.get()) {
                 stopSend(true);
@@ -272,7 +272,8 @@ final class SystemAudioController implements AutoCloseable {
             closeReceivers();
             return;
         }
-        if (publisher != null && (publisher.failed() || (input != null && input.failed()))) {
+        if (publisher != null) DirectMedia.migrate(signaling, "SCREEN_AUDIO", publisher);
+        if (publisher != null && ((publisher.failed() && !DirectMedia.waiting(signaling, "SCREEN_AUDIO", publisher)) || (input != null && input.failed()))) {
             wanted = false;
             update();
             stopSend(true);
@@ -324,10 +325,10 @@ final class SystemAudioController implements AutoCloseable {
                 var body = new JsonObject();
                 body.addProperty("source", target);
                 body.addProperty("publication", source.getValue().getAsString());
-                body.addProperty("sdp", peer.offer());
+                body.addProperty("sdp", body.get("publication").getAsString().startsWith("d_") ? "direct" : peer.offer());
                 var answer = command("SCREEN_AUDIO_SUBSCRIBE", body, transport);
                 transport = answer.get("transport").getAsString();
-                peer.answer(answer.get("sdp").getAsString());
+                DirectMedia.received(signaling, peer, body, answer);
                 subscriptions.put(
                         target, new Subscription(source.getValue().getAsString(), transport, peer));
             } catch (Exception | Error failure) {

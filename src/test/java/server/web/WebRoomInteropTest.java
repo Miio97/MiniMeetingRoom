@@ -100,6 +100,9 @@ public class WebRoomInteropTest {
                 desktop.request("RECORDING_START", roomId, obj()).get(8, TimeUnit.SECONDS);
                 var recordingView = host.request("INTERACTION_SYNC", roomId, obj("includeBoard", false));
                 assertEquals(guestId, recordingView.getAsJsonObject("recording").getAsJsonArray("active").get(0).getAsString());
+                desktop.request("RECORDING_PAUSE", roomId, obj()).get(8, TimeUnit.SECONDS);
+                assertEquals(guestId, host.request("RECORDING_SYNC", roomId, obj()).getAsJsonArray("paused").get(0).getAsString());
+                desktop.request("RECORDING_RESUME", roomId, obj()).get(8, TimeUnit.SECONDS);
                 var revoke = host.request("RECORDING_PERMISSION", roomId, obj("targetParticipantId", guestId, "allowed", false));
                 assertTrue(revoke.getAsJsonArray("active").isEmpty());
                 assertThrows(Exception.class, () -> desktop.request("RECORDING_START", roomId, obj()).get(8, TimeUnit.SECONDS));
@@ -197,9 +200,13 @@ public class WebRoomInteropTest {
                     assertEquals(3, rooms.participantCount());
                     pendingRecovery.request("LEAVE_ROOM", roomId, obj());
                 }
+                host.request("RECORDING_START", roomId, obj());
                 host.socket.abort();
                 try (var recovered = new Browser(http, wss.getPort(), token(1))) {
                     var resumed = recovered.request("RESUME_ROOM", roomId, obj("participantId", self));
+                    assertEquals(self, recovered.request("RECORDING_SYNC", roomId, obj()).getAsJsonArray("paused").get(0).getAsString());
+                    assertEquals(self, recovered.request("RECORDING_RESUME", roomId, obj()).getAsJsonArray("active").get(0).getAsString());
+                    recovered.request("RECORDING_STOP", roomId, obj());
                     var restored = recovered.request("INTERACTION_SYNC", roomId, obj("includeBoard", false)).getAsJsonObject("game");
                     for (var field : List.of("revision", "session", "players", "winner", "startsAt", "kind"))
                         assertEquals(replay.get(field), restored.get(field));
@@ -217,7 +224,7 @@ public class WebRoomInteropTest {
                  var guestFlow = new client.meeting.MeetingSession(token(3), java.time.Instant.now().plusSeconds(120),
                         listener -> new SignalingClient(new SignalingClient.Settings("localhost", signaling.port(),
                                 directory.resolve("unused.cer"), SignalWire.DEFAULT_MAX_BYTES), clientTls, listener))) {
-                var preview = ownerFlow.create(new common.meeting.CreateRoomParams("Desktop lifecycle", "1234", 4, false))
+                var preview = ownerFlow.create(new common.meeting.CreateRoomParams("Desktop lifecycle", "1234", 4, false, "SOCIAL"))
                         .get(8, TimeUnit.SECONDS);
                 var joined = ownerFlow.join(false, false).get(8, TimeUnit.SECONDS);
                 assertEquals(preview.roomId(), joined.roomId());
@@ -261,7 +268,9 @@ public class WebRoomInteropTest {
                 ownerFlow.leave(null, true).get(8, TimeUnit.SECONDS);
                 var reopened = ownerFlow.reopen(Long.toString(joined.collaborationRoom().id())).get(8, TimeUnit.SECONDS);
                 assertEquals(preview.joinCode(), reopened.joinCode());
-                assertEquals(reopened.roomId(), ownerFlow.join(false, false).get(8, TimeUnit.SECONDS).roomId());
+                var afterReopen = ownerFlow.join(false, false).get(8, TimeUnit.SECONDS);
+                assertEquals(reopened.roomId(), afterReopen.roomId());
+                assertEquals(common.meeting.RoomType.SOCIAL, afterReopen.roomType());
                 var invited = new SessionValidator(connections, Clock.systemUTC()).validate(token(3)).orElseThrow();
                 assertEquals("INVITATION_EXPIRED", assertThrows(RoomException.class,
                         () -> rooms.lookup(invited, preview.joinCode(), "", invitation)).code());
@@ -273,8 +282,11 @@ public class WebRoomInteropTest {
                 rooms.inbox().update(3, 0, true);
                 assertEquals(0, rooms.inbox().page(3, 0).getAsJsonArray("items").size());
                 ownerFlow.leave(null, true).get(8, TimeUnit.SECONDS);
+                assertEquals("INVALID_ROOM", assertThrows(RoomException.class, () ->
+                        rooms.create(other, UUID.randomUUID().toString(),
+                                new common.meeting.CreateRoomParams("Oversized pair", "", 3, false, "PERSONAL"))).code());
                 var noPin = rooms.create(other, UUID.randomUUID().toString(),
-                        new common.meeting.CreateRoomParams("No PIN", "", 4, false));
+                        new common.meeting.CreateRoomParams("No PIN", "", 2, false, "PERSONAL"));
                 rooms.join(other, "other-owner", 1, UUID.randomUUID().toString(),
                         noPin.roomId(), noPin.joinCode(), "", false, false);
                 assertEquals(noPin.roomId(), rooms.lookup(invited, noPin.joinCode(), "").roomId());
@@ -285,6 +297,13 @@ public class WebRoomInteropTest {
                 var grant = rooms.inbox().page(3, 0).getAsJsonArray("items").get(0)
                         .getAsJsonObject().get("invitationId").getAsString();
                 assertEquals(noPin.roomId(), rooms.lookup(invited, noPin.joinCode(), "", grant).roomId());
+                var third = new SessionValidator(connections, Clock.systemUTC()).validate(token(1)).orElseThrow();
+                rooms.invite("other-owner", noPin.roomId(), "person1@example.org");
+                String extraGrant = rooms.inbox().page(1, 0).getAsJsonArray("items").get(0)
+                        .getAsJsonObject().get("invitationId").getAsString();
+                assertEquals("ROOM_FULL", assertThrows(RoomException.class,
+                        () -> rooms.join(third, "third", 1, UUID.randomUUID().toString(), noPin.roomId(),
+                                noPin.joinCode(), "", false, false, extraGrant)).code());
                 rooms.kick("other-owner", guestInOpenRoom.selfParticipantId());
                 assertEquals("INVITATION_EXPIRED", assertThrows(RoomException.class,
                         () -> rooms.lookup(invited, noPin.joinCode(), "", grant)).code());
@@ -359,11 +378,14 @@ public class WebRoomInteropTest {
     }
     private static String token(int user) { return String.valueOf((char) ('A' + user - 1)).repeat(43); }
     public static void schema(ConnectionProvider connections) throws Exception {
+        schema(connections, 3);
+    }
+    static void schema(ConnectionProvider connections, int users) throws Exception {
         try (var connection = connections.getConnection(); var sql = connection.createStatement()) {
             for (String statement : List.of(
                     "CREATE TABLE Nguoi_Dung(Ma_Nguoi_Dung BIGINT PRIMARY KEY,Ten_Hien_Thi VARCHAR(100),Trang_Thai VARCHAR(20))",
                     "CREATE TABLE Phien_Dang_Nhap(Ma_Phien BIGINT PRIMARY KEY,Ma_Nguoi_Dung BIGINT,Token_Bam VARCHAR(43),Het_Han_Luc TIMESTAMP,Thu_Hoi_Luc TIMESTAMP)",
-                    "CREATE TABLE Phong_Hop(Ma_Phong BIGINT AUTO_INCREMENT PRIMARY KEY,Ma_Phong_Tham_Gia VARCHAR(20) UNIQUE,Ten_Phong VARCHAR(100),Ma_PIN_Bam VARCHAR(255),Ma_Chu_Phong BIGINT,Trang_Thai VARCHAR(20),Da_Khoa BOOLEAN,So_Nguoi_Toi_Da INT,Ngay_Tao TIMESTAMP,Ngay_Dong TIMESTAMP)",
+                    "CREATE TABLE Phong_Hop(Ma_Phong BIGINT AUTO_INCREMENT PRIMARY KEY,Ma_Phong_Tham_Gia VARCHAR(20) UNIQUE,Ten_Phong VARCHAR(100),Ma_PIN_Bam VARCHAR(255),Ma_Chu_Phong BIGINT,Trang_Thai VARCHAR(20),Da_Khoa BOOLEAN,So_Nguoi_Toi_Da INT,Ma_Loai_Phong INT DEFAULT 1,Ngay_Tao TIMESTAMP,Ngay_Dong TIMESTAMP)",
                     "CREATE TABLE Thanh_Vien_Phong(Ma_Thanh_Vien_Phong BIGINT AUTO_INCREMENT PRIMARY KEY,Ma_Phong BIGINT,Ma_Nguoi_Dung BIGINT,Vai_Tro VARCHAR(20),Tham_Gia_Luc TIMESTAMP,Roi_Phong_Luc TIMESTAMP,Ly_Do_Roi VARCHAR(30))",
                     "CREATE TABLE MMR_Phong_Van_Hanh(Ma_Phong BIGINT PRIMARY KEY,Room_Opaque_ID VARCHAR(24),Instance_ID VARCHAR(64),Server_Epoch VARCHAR(24),Ngay_Tao TIMESTAMP)",
                     "CREATE TABLE MMR_Yeu_Cau_Phong(Ma_Phien BIGINT,Request_ID VARCHAR(64),Operation VARCHAR(32),Body_HMAC BINARY(32),Result_Code VARCHAR(32),Ma_Phong BIGINT,Ma_Thanh_Vien_Phong BIGINT,Participant_Opaque_ID VARCHAR(24),Ngay_Tao TIMESTAMP,Het_Han_Luc TIMESTAMP,PRIMARY KEY(Ma_Phien,Request_ID))",
@@ -374,7 +396,7 @@ public class WebRoomInteropTest {
             for (String statement : features.split(";")) if (!statement.isBlank()) sql.execute(statement);
             sql.execute("CREATE TABLE Auth_Email_OTP(Email VARCHAR(255), Account_Id BIGINT, Purpose VARCHAR(20), Consumed BOOLEAN)");
             sql.execute("ALTER TABLE Nguoi_Dung ADD Email VARCHAR(255)");
-            for (int user = 1; user <= 3; user++) {
+            for (int user = 1; user <= users; user++) {
                 sql.execute("INSERT INTO Nguoi_Dung VALUES(" + user + ",'User " + user
                         + "','HOAT_DONG','person" + user + "@example.org')");
                 sql.execute("INSERT INTO Auth_Email_OTP VALUES('person" + user

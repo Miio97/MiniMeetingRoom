@@ -98,7 +98,7 @@ func (e *engine) expirePaused() {
 func (e *engine) detachPublisherLocked(source *mediaPeer) []*mediaPeer {
 	removed := []*mediaPeer{}
 	for id, peer := range e.peers {
-		if peer == source || peer.upstream == source {
+		if peer == source || peer.upstream == source || peer.screen == source || (peer.upstream != nil && peer.upstream.screen == source) {
 			delete(e.peers, id)
 			removed = append(removed, peer)
 		}

@@ -34,11 +34,21 @@ class DesktopSceneRecordingTest {
             long origin = System.nanoTime();
             for (int tick = 0; tick < 300; tick++) {
                 if (tick == 130) {
+                    long pauseStart = System.nanoTime();
+                    recorder.pause();
+                    long elapsed = recorder.elapsedSeconds();
+                    Thread.sleep(150);
+                    long frames = recorder.videoFramesWritten(), blocks = recorder.audioBlocksWritten();
+                    Thread.sleep(2100); // Longer than the encoder backlog limit.
+                    assertEquals(elapsed, recorder.elapsedSeconds());
+                    assertEquals(frames, recorder.videoFramesWritten());
+                    assertEquals(blocks, recorder.audioBlocksWritten());
                     MeetingFrameCaptureTest.fx(() -> {
                         ((Rectangle) source.getChildren().getFirst()).setFill(Color.BLUE);
                         return null;
                     });
-                    recorder.frame(MeetingFrameCaptureTest.fx(() -> MeetingFrameCapture.capture(source, profile)));
+                    recorder.resume(MeetingFrameCaptureTest.fx(() -> MeetingFrameCapture.capture(source, profile)));
+                    origin += System.nanoTime() - pauseStart;
                 }
                 byte[] tone = new byte[960];
                 for (int i = 0; i < 480; i++) {
@@ -46,6 +56,11 @@ class DesktopSceneRecordingTest {
                     tone[i * 2] = (byte)value; tone[i * 2 + 1] = (byte)(value >> 8);
                 }
                 if (tick == 220) sender.pauseInput();
+                if (tick == 245) {
+                    recorder.pause();
+                    for (int i = 0; i < 20; i++) RecordingAudio.offer("paused", tone, 16, 48000, 1, 480, 1);
+                    recorder.resume(MeetingFrameCaptureTest.fx(() -> MeetingFrameCapture.capture(source, profile)));
+                }
                 microphone.emit(tone);
                 long wait = origin + (tick + 1) * 10_000_000L - System.nanoTime();
                 if (wait > 0) TimeUnit.NANOSECONDS.sleep(wait);
@@ -68,14 +83,14 @@ class DesktopSceneRecordingTest {
         var red = decode(output, "-ss", "0.5", "-an", "-vf", "crop=2:2:320:360,scale=1:1", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24");
         assertEquals(3, red.length);
         assertTrue((red[0] & 255) > 220 && (red[1] & 255) < 30 && (red[2] & 255) < 30, "The actual scene must be visible, not black");
-        var blue = decode(output, "-ss", "2", "-an", "-vf", "crop=2:2:320:360,scale=1:1", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24");
+        var blue = decode(output, "-ss", "1.6", "-an", "-vf", "crop=2:2:320:360,scale=1:1", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24");
         assertEquals(3, blue.length);
         assertTrue((blue[2] & 255) > 220 && (blue[0] & 255) < 30, "Video must contain the updated scene");
         byte[] audio = decode(output, "-ss", "0.5", "-t", "1", "-vn", "-ac", "1", "-ar", "48000", "-f", "s16le");
         assertTrue(audio.length > 48000, "Audio samples present");
         double rms = rms(audio);
         assertTrue(rms > 100, "The output must contain audible audio, not only an AAC stream of silence");
-        byte[] muted = decode(output, "-ss", "2.6", "-t", "0.2", "-vn", "-ac", "1", "-ar", "48000", "-f", "s16le");
+        byte[] muted = decode(output, "-ss", "2.5", "-t", "0.3", "-vn", "-ac", "1", "-ar", "48000", "-f", "s16le");
         assertTrue(muted.length >= 9600 && rms(muted) < 5, "No mic signal after mute");
         System.out.println("VERIFIED_SCENE_RECORDING=" + output + " bytes=" + Files.size(output) + " rms=" + Math.round(rms));
     }

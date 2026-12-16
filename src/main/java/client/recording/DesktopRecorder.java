@@ -11,7 +11,7 @@ import java.util.function.Consumer;
 /** Two local raw streams into FFmpeg. At most one pending video frame. */
 public final class DesktopRecorder implements AutoCloseable {
     private final RecordingProfile profile;
-    private final RecordingAudio audio = new RecordingAudio();
+    private RecordingAudio audio = new RecordingAudio();
     private final AtomicReference<byte[]> frame = new AtomicReference<>();
     private final AtomicBoolean stopped = new AtomicBoolean();
     private final List<Socket> sockets = new CopyOnWriteArrayList<>();
@@ -27,7 +27,7 @@ public final class DesktopRecorder implements AutoCloseable {
     private final Process encoder;
     private final ServerSocket videoPort, audioPort;
     private final Consumer<String> failure;
-    private volatile long startNanos;
+    private long startNanos, pausedAt;
     public final Path destination;
 
     public static Path ffmpeg() {
@@ -73,13 +73,43 @@ public final class DesktopRecorder implements AutoCloseable {
             throw new IllegalArgumentException("Kích thước khung ghi không hợp lệ.");
         if (!stopped.get()) { frame.set(bgra); firstFrame.complete(null); }
     }
+    public synchronized boolean isPaused() { return pausedAt != 0; }
+    public synchronized void pause() {
+        if (stopped.get() || isPaused()) return;
+        pausedAt = System.nanoTime();
+        audio.close();
+    }
+    public synchronized void resume(byte[] freshFrame) {
+        if (stopped.get() || !isPaused()) return;
+        frame(freshFrame);
+        audio = new RecordingAudio();
+        if (startNanos != 0) startNanos += System.nanoTime() - pausedAt;
+        pausedAt = 0;
+        notifyAll();
+    }
+
+    // Both streams share a clock that excludes pauses. Socket writes stay outside this lock.
+    private synchronized byte[] nextBlock(boolean video, long index) throws IOException, InterruptedException {
+        long step = video ? 1_000_000_000L / profile.fps : 10_000_000L;
+        while (!stopped.get()) {
+            if (isPaused()) { wait(); continue; }
+            long delay = startNanos + index * step - System.nanoTime();
+            if (delay > 0) { TimeUnit.NANOSECONDS.timedWait(this, delay); continue; }
+            if (delay < -2_000_000_000L) throw new IOException("Encoder backlog");
+            return video ? frame.get() : audio.mix();
+        }
+        return null;
+    }
     private void pump(ServerSocket port, boolean video) {
         try (port; Socket socket = port.accept()) {
             sockets.add(socket);
             socket.setSendBufferSize(4 * 1024 * 1024);
             socket.setTcpNoDelay(true);
             var out = socket.getOutputStream();
-            if (connected.incrementAndGet() == 2) { startNanos = System.nanoTime(); ready.complete(null); }
+            if (connected.incrementAndGet() == 2) {
+                synchronized (this) { startNanos = isPaused() ? pausedAt : System.nanoTime(); }
+                ready.complete(null);
+            }
             // Video must flow while FFmpeg probes its first input, before it opens audio.
             long index = 0;
             if (video) {
@@ -87,13 +117,9 @@ public final class DesktopRecorder implements AutoCloseable {
                 firstFrame.get(10, TimeUnit.SECONDS);
                 out.write(frame.get()); videoWritten.incrementAndGet(); ready.get(18, TimeUnit.SECONDS); index = 1;
             }
-            long origin = startNanos;
-            while (!stopped.get()) {
-                long due = origin + index * (video ? 1_000_000_000L / profile.fps : 10_000_000L);
-                long delay = due - System.nanoTime();
-                if (delay > 0) TimeUnit.NANOSECONDS.sleep(delay);
-                if (delay < -2_000_000_000L) throw new IOException("Encoder backlog");
-                out.write(video ? frame.get() : audio.mix());
+            byte[] block;
+            while ((block = nextBlock(video, index)) != null) {
+                out.write(block);
                 (video ? videoWritten : audioWritten).incrementAndGet();
                 index++;
             }
@@ -104,12 +130,14 @@ public final class DesktopRecorder implements AutoCloseable {
         ready.completeExceptionally(new IOException(reason));
         if (!stopped.get()) { failure.accept(reason); close(); }
     }
-    public long elapsedSeconds() { return startNanos == 0 ? 0 : (System.nanoTime() - startNanos) / 1_000_000_000L; }
+    public synchronized long elapsedSeconds() {
+        return startNanos == 0 ? 0 : ((isPaused() ? pausedAt : System.nanoTime()) - startNanos) / 1_000_000_000L;
+    }
     @Override public void close() {
         if (!stopped.compareAndSet(false, true)) return;
         firstFrame.completeExceptionally(new IOException("Đã dừng ghi hình."));
         ready.completeExceptionally(new IOException("Đã dừng ghi hình."));
-        audio.close();
+        synchronized (this) { audio.close(); notifyAll(); }
         try { videoPort.close(); } catch (IOException ignored) { }
         try { audioPort.close(); } catch (IOException ignored) { }
         workers.submit(() -> {

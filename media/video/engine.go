@@ -43,7 +43,19 @@ type quietFactory struct{}
 
 func (quietFactory) NewLogger(string) logging.LeveledLogger { return quietLogger{} }
 
+func (r controlRequest) viewportLimit() int {
+	if r.Kind == "AUDIO" {
+		return 50
+	}
+	if r.Kind == "VIDEO" && r.Grid {
+		return 12
+	}
+	return 6
+}
+
 type controlRequest struct {
+	Direct      bool     `json:"direct,omitempty"`
+	Grid        bool     `json:"grid,omitempty"`
 	Operation   string   `json:"operation"`
 	Kind        string   `json:"kind,omitempty"`
 	Instance    string   `json:"instance"`
@@ -70,6 +82,7 @@ type mediaPeer struct {
 	layer                   string                         // requested RID; guarded by engine.mu
 	forwardLayer            string                         // guarded by engine.mu
 	layers                  map[string]*webrtc.TrackRemote // guarded by engine.mu
+	direct                  bool
 	publisher               bool
 	active                  atomic.Bool
 	ssrc                    atomic.Uint32
@@ -367,7 +380,7 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		e.mu.Unlock()
 		reply(w, 200, map[string]any{"ok": true})
 	case "unsubscribe":
-		if len(request.Transports) > 50 || (request.Kind != "AUDIO" && len(request.Transports) > 6) {
+		if len(request.Transports) > request.viewportLimit() {
 			reply(w, 400, map[string]any{"code": "INVALID_REQUEST"})
 			return
 		}
@@ -384,6 +397,9 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				delete(e.peers, id)
 				removed = append(removed, peer)
 			}
+		}
+		if len(removed) > 0 {
+			e.sourcesChangedLocked()
 		}
 		e.mu.Unlock()
 		for _, peer := range removed {
@@ -436,7 +452,8 @@ func (e *engine) negotiate(w http.ResponseWriter, request controlRequest) {
 			peer.close()
 		}
 	}()
-	if !opaque.MatchString(request.Transport) || len(request.SDP) > 110000 || !strings.HasPrefix(request.SDP, "v=0") {
+	lookup := request.Operation == "subscribe" && strings.HasPrefix(request.Publication, "d_")
+	if !opaque.MatchString(request.Transport) || len(request.SDP) > 110000 || (!lookup && !strings.HasPrefix(request.SDP, "v=0")) {
 		reply(w, 400, map[string]any{"code": "INVALID_OFFER"})
 		return
 	}
@@ -452,12 +469,13 @@ func (e *engine) negotiate(w http.ResponseWriter, request controlRequest) {
 		valid := existing.owner == request.Participant && existing.generation == request.Generation && existing.room == request.Room && existing.source == request.Source && existing.publisher == publisher && existing.kind == request.Kind && existing.fingerprint == fingerprint
 		valid = valid && (request.Kind != "SCREEN_AUDIO" || !publisher || (existing.screen != nil && existing.screen.id == request.Publication))
 		answer := existing.answer
+		direct := existing.direct
 		e.mu.Unlock()
 		if !valid {
 			reply(w, 409, map[string]any{"code": "REQUEST_CONFLICT"})
 			return
 		}
-		reply(w, 200, map[string]any{"sdp": answer, "transport": request.Transport})
+		reply(w, 200, map[string]any{"sdp": answer, "transport": request.Transport, "direct": direct})
 		return
 	}
 	source := e.publisherLocked(request.Source, request.Kind)
@@ -485,6 +503,10 @@ func (e *engine) negotiate(w http.ResponseWriter, request controlRequest) {
 		reply(w, 429, map[string]any{"code": "MEDIA_BUSY"})
 		return
 	}
+	// An SFU retry replaces the old direct offer for the same authenticated publisher.
+	if current := e.publisherLocked(request.Participant, request.Kind); publisher && current != nil && current.direct && !request.Direct {
+		reclaimed = append(reclaimed, e.detachPublisherLocked(current)...)
+	}
 	if publisher && request.Kind != "SCREEN" && e.publisherLocked(request.Participant, request.Kind) != nil {
 		e.mu.Unlock()
 		reply(w, 409, map[string]any{"code": "ALREADY_PUBLISHING"})
@@ -500,6 +522,28 @@ func (e *engine) negotiate(w http.ResponseWriter, request controlRequest) {
 		reply(w, 403, map[string]any{"code": "SOURCE_UNAVAILABLE"})
 		return
 	}
+	// Direct offers use the normal source/lease lifecycle, without a Pion connection or RTP queue.
+	if publisher && request.Direct {
+		if current := e.publisherLocked(request.Participant, request.Kind); current != nil {
+			reclaimed = append(reclaimed, e.detachPublisherLocked(current)...)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		peer := &mediaPeer{id: request.Transport, room: request.Room, owner: request.Participant,
+			generation: request.Generation, kind: request.Kind, publisher: true, direct: true,
+			screen: screen, answer: request.SDP, fingerprint: fingerprint, ctx: ctx, cancel: cancel}
+		peer.active.Store(true)
+		e.peers[peer.id] = peer
+		e.sourcesChangedLocked()
+		e.mu.Unlock()
+		reply(w, 200, map[string]any{"transport": peer.id, "direct": true})
+		return
+	}
+	if !publisher && source.direct {
+		offer := source.answer
+		e.mu.Unlock()
+		reply(w, 200, map[string]any{"transport": request.Transport, "sdp": offer, "direct": true})
+		return
+	}
 	if !publisher {
 		visible := 0
 		for _, peer := range e.peers {
@@ -512,7 +556,7 @@ func (e *engine) negotiate(w http.ResponseWriter, request controlRequest) {
 				return
 			}
 		}
-		if request.Kind == "VIDEO" && visible >= 6 {
+		if request.Kind == "VIDEO" && visible >= request.viewportLimit() {
 			e.mu.Unlock()
 			reply(w, 429, map[string]any{"code": "VIDEO_VIEWPORT_LIMIT"})
 			return
@@ -853,7 +897,9 @@ func (peer *mediaPeer) close() {
 			peer.queue.close()
 			peer.queue.clear()
 		}
-		_ = peer.pc.Close()
+		if peer.pc != nil {
+			_ = peer.pc.Close()
+		}
 	})
 }
 func (e *engine) removePeer(peer *mediaPeer) {
@@ -872,8 +918,8 @@ func (e *engine) removePeer(peer *mediaPeer) {
 				removed = append(removed, other)
 			}
 		}
-		e.sourcesChangedLocked()
 	}
+	e.sourcesChangedLocked()
 	e.mu.Unlock()
 	for _, item := range removed {
 		item.close()

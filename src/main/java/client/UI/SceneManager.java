@@ -1226,6 +1226,11 @@ public final class SceneManager {
             boolean locked,
             Consumer<RoomInfo> success,
             Consumer<Throwable> failure) {
+        requestCreateRoom(name, pin, capacity, locked, "MEETING", success, failure);
+    }
+
+    public void requestCreateRoom(String name, String pin, int capacity, boolean locked,
+            String roomType, Consumer<RoomInfo> success, Consumer<Throwable> failure) {
         String token = sessionToken;
         if (meetingFactory == null) {
             legacyRoomRequest(
@@ -1234,7 +1239,7 @@ public final class SceneManager {
         }
         var session = sfuSession();
         deliverMeetingRoom(
-                session.create(new common.meeting.CreateRoomParams(name, pin, capacity, locked))
+                session.create(new common.meeting.CreateRoomParams(name, pin, capacity, locked, roomType))
                         .thenCompose(preview -> session.join(false, false)),
                 success,
                 failure);

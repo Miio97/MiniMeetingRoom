@@ -31,15 +31,17 @@ class SchedulePinTest {
                 String code = "MMR-AAAAAAAAAAAAAAA" + (i + 1);
                 var start = now.plusSeconds(3600L * i);
                 boolean protectedRoom = i == 2;
+                var type = protectedRoom ? common.meeting.RoomType.PERSONAL : common.meeting.RoomType.SOCIAL;
                 var requestId = UUID.randomUUID().toString();
                 String pin = protectedRoom ? "4321" : "";
                 var meeting = repo.reserve(owner, requestId, "test", "r_" + i,
                         code, "Room", service.schedulePinHash(pin), start, start.plusSeconds(1800), now,
-                        hash -> hash == null ? pin.isEmpty() : service.matchesPin(pin, hash));
+                        hash -> hash == null ? pin.isEmpty() : service.matchesPin(pin, hash), type);
+                assertEquals(type, repo.schedules(1, "test", now).get(i-1).roomType());
                 assertEquals("REQUEST_ID_REUSE", assertThrows(RoomException.class,
                         () -> repo.reserve(owner, requestId, "test", "retry", code, "Room",
                                 service.schedulePinHash("7331"), start, start.plusSeconds(1800), now,
-                                hash -> hash != null && service.matchesPin("7331", hash))).code());
+                                hash -> hash != null && service.matchesPin("7331", hash), type)).code());
                 assertEquals(protectedRoom, meeting.hasPin());
                 assertEquals(protectedRoom, repo.schedules(1, "test", now).get(i-1).hasPin());
                 assertEquals("SCHEDULE_TOO_EARLY", assertThrows(RoomException.class,
@@ -50,6 +52,8 @@ class SchedulePinTest {
                 var opened = repo.activateSchedule(owner, "test", "live", code,
                         hash -> protectedRoom && service.matchesPin(pin, hash), true, start);
                 assertEquals(code, opened.joinCode());
+                assertEquals(type, opened.roomType());
+                assertEquals(protectedRoom ? 2 : 20, opened.capacity());
                 assertNotEquals("4321", opened.pinHash());
             }
             service.close();

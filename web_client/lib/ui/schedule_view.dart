@@ -15,6 +15,7 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
   int minutes = 60;
   final bookingPin = TextEditingController();
   bool protected = false;
+  String roomType = 'MEETING';
   bool busy = false;
   AppController get app => widget.app;
   @override
@@ -144,6 +145,10 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
                   errorText: titleError,
                 ),
               ),
+              RoomTypePicker(
+                roomType,
+                busy ? null : (v) => setState(() => roomType = v),
+              ),
               CheckboxListTile(
                 title: const Text('Yêu cầu PIN'),
                 value: protected,
@@ -205,6 +210,7 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
                               .toUtc()
                               .toIso8601String(),
                           protected ? bookingPin.text : '',
+                          roomType,
                         );
                         bookingPin.clear();
                         protected = false;
@@ -220,7 +226,8 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
                 ListTile(
                   title: Text(m['title'] as String),
                   subtitle: Text(
-                    '${clock(m['startsAt'])} – ${clock(m['endsAt'])}',
+                    '${clock(m['startsAt'])} – ${clock(m['endsAt'])}'
+                    ' · ${RoomTypePicker.label(m['roomType'] as String?)}',
                   ),
                   selected: code == m['joinCode'],
                   onTap: busy

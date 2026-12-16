@@ -159,9 +159,17 @@ public final class MeetingSession implements AutoCloseable {
     private final javafx.beans.property.ReadOnlyObjectWrapper<JsonObject> recording =
             new javafx.beans.property.ReadOnlyObjectWrapper<>(new JsonObject());
     public ReadOnlyObjectProperty<JsonObject> recordingProperty() { return recording.getReadOnlyProperty(); }
+    public boolean recordingConnected() {
+        var transport = client;
+        return snapshot != null && recovery == null && transport != null
+                && transport.state() == SignalingClient.State.CONNECTED;
+    }
     public CompletableFuture<Void> recordingRequest(String action, JsonObject body) {
         var expected = snapshot;
-        return interact(action, body).thenAccept(value -> acceptRecording(expected == null ? null : expected.roomId(), value));
+        var transport = client;
+        return interact(action, body).thenAccept(value -> {
+            if (client == transport && expected != null) acceptRecording(expected.roomId(), value);
+        });
     }
     private void acceptRecording(String roomId, JsonObject value) {
         Platform.runLater(() -> {
@@ -199,7 +207,7 @@ public final class MeetingSession implements AutoCloseable {
                         "VIDEO_RESUME",
                         "AUDIO_PAUSE",
                         "AUDIO_RESUME",
-                        "MEDIA_WATCH")
+                        "DIRECT_ANSWER", "DIRECT_RELAY", "MEDIA_WATCH")
                 .contains(type))
             return CompletableFuture.failedFuture(new SignalException("INVALID_REQUEST"));
         final RoomSnapshot expected = snapshot;
@@ -917,13 +925,14 @@ public final class MeetingSession implements AutoCloseable {
     }
 
     public CompletableFuture<common.meeting.ScheduledMeeting> bookSchedule(
-            String title, String start, String end, String bookingPin) {
+            String title, String start, String end, String bookingPin, String roomType) {
         return submit(() -> {
             JsonObject body = new JsonObject();
             body.addProperty("title", title);
             body.addProperty("startsAt", start);
             body.addProperty("endsAt", end);
             body.addProperty("pin", bookingPin);
+            body.addProperty("roomType", roomType);
             if (scheduleIntent == null || !scheduleIntent.body().equals(body))
                 scheduleIntent = new Intent(UUID.randomUUID().toString(), body.deepCopy());
             var meeting = decode(command("SCHEDULE_BOOK", null, body, scheduleIntent.id()),
@@ -1526,7 +1535,6 @@ public final class MeetingSession implements AutoCloseable {
     }
 
     private void beginRecovery() {
-        Platform.runLater(() -> recording.set(new JsonObject()));
         Recovery pending;
         synchronized (recoveryLock) {
             if (closed.get()
@@ -1703,6 +1711,13 @@ public final class MeetingSession implements AutoCloseable {
         }
         if ("MEETING_STAGE".equals(message.type())) {
             applyStage(connection, message.roomId(), message.body());
+            return;
+        }
+        if ("DIRECT_ANSWER".equals(message.type()) || "DIRECT_RELAY".equals(message.type())) {
+            var current = snapshot;
+            var controller = video;
+            if (current != null && controller != null && connection == client && current.roomId().equals(message.roomId()))
+                controller.directEvent(message.type(), message.body());
             return;
         }
         if ("MEDIA_SOURCES".equals(message.type())) {

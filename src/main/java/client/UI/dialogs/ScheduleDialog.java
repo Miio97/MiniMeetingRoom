@@ -33,6 +33,7 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
             DateTimeFormatter.ofPattern("HH:mm").withResolverStyle(ResolverStyle.STRICT);
     private final SceneManager manager;
     private final String ownerToken;
+    private final RoomTypePicker types = new RoomTypePicker();
     private final TextField title = new TextField();
     private final DatePicker startDate = new DatePicker();
     private final ComboBox<String> slots = new ComboBox<>();
@@ -117,7 +118,7 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
             protected void updateItem(ScheduledMeeting meeting, boolean empty) {
                 super.updateItem(meeting, empty);
                 setText(empty || meeting == null ? null
-                        : meeting.title() + " · " + meeting.joinCode()
+                        : meeting.roomType().label + " · " + meeting.title() + " · " + meeting.joinCode()
                                 + "\n" + VietnamTime.formatDateTime(meeting.startsAt())
                                 + " – " + VietnamTime.formatDateTime(meeting.endsAt())
                                 + (meeting.reserved() ? "" : " · Đã mở"));
@@ -153,9 +154,8 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
         var booking = Ui.column(12,
                 Ui.label("Đặt lịch mới", "strong"),
                 Ui.field("Tên cuộc họp", title),
-                timeFields, note, Ui.row(10, protect, bookingPin), Ui.spacer(),
-                Ui.row(12, Ui.button("Đặt lịch hẹn", "primary", this::book),
-                        Ui.label("Tối đa 20 người / phòng", "caption")));
+                types, timeFields, note, Ui.row(10, protect, bookingPin), Ui.spacer(),
+                Ui.row(12, Ui.button("Đặt lịch hẹn", "primary", this::book)));
         booking.getStyleClass().add("schedule-section");
         var open = Ui.button("Mở phòng", "primary", this::open);
         open.disableProperty().bind(meetings.getSelectionModel().selectedItemProperty().isNull());
@@ -321,7 +321,7 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
         }
         busy(true);
         status.setText("Đang đặt phòng…");
-        manager.sfuSession().bookSchedule(name, slot, endsAt.toString(), secret).whenComplete((meeting, failure) -> Platform.runLater(() -> {
+        manager.sfuSession().bookSchedule(name, slot, endsAt.toString(), secret, types.code()).whenComplete((meeting, failure) -> Platform.runLater(() -> {
             if (!Objects.equals(ownerToken, manager.sessionToken())) return;
             if (failure != null) {
                 busy(false);
