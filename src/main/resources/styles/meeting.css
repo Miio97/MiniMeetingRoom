@@ -163,11 +163,81 @@
     -fx-background-color: -bg-elevated; -fx-border-color: -border; -fx-border-radius: 12;
 }
 
-.meeting-screen .meeting-panel { -fx-background-color: -glass; }
-.meeting-screen .tab-pane .tab:selected, .meeting-screen .host-badge {
-    -fx-background-color: -bg-selected; -fx-text-fill: -text-selected;
+.meeting-screen .meeting-panel {
+    -fx-background-color: -glass;
+    -fx-border-color: -border;
+    -fx-border-width: 0 0 0 1;
+    -fx-padding: 16;
 }
-.meeting-screen .tab-pane .tab:selected .tab-label { -fx-text-fill: -text-selected; }
+.meeting-screen #meeting-tabs .tab-header-area {
+    -fx-padding: 0 0 12 0;
+}
+.meeting-screen #meeting-tabs .tab-header-background {
+    -fx-background-color: -bg-subtle;
+    -fx-background-radius: 12;
+}
+.meeting-screen #meeting-tabs .headers-region {
+    -fx-padding: 4;
+}
+.meeting-screen #meeting-tabs .tab {
+    -fx-background-color: transparent;
+    -fx-background-radius: 8;
+    -fx-border-color: transparent;
+    -fx-padding: 6 8;
+}
+.meeting-screen #meeting-tabs .control-buttons-tab,
+.meeting-screen #meeting-tabs .tab-down-button {
+    -fx-padding: 0;
+    -fx-min-width: 0;
+    -fx-pref-width: 0;
+    -fx-max-width: 0;
+    -fx-opacity: 0;
+}
+.meeting-screen #meeting-tabs .tab:hover {
+    -fx-background-color: -bg-hover;
+}
+.meeting-screen .tab-pane .tab:selected, .meeting-screen .host-badge {
+    -fx-background-color: -bg-selected;
+    -fx-text-fill: -text-selected;
+}
+.meeting-screen #meeting-tabs .tab:selected {
+    -fx-border-color: transparent;
+}
+.meeting-screen .tab-pane .tab:selected .tab-label {
+    -fx-text-fill: -text-selected;
+    -fx-font-weight: bold;
+}
+.meeting-screen .host-badge {
+    -fx-background-radius: 9999;
+    -fx-padding: 2 8;
+    -fx-font-size: 11.5px;
+    -fx-font-weight: bold;
+}
+.meeting-screen .meeting-host-actions {
+    -fx-padding: 0 0 8 0;
+}
+.meeting-screen .meeting-host-actions .button {
+    -fx-padding: 8 12;
+    -fx-background-radius: 10;
+    -fx-border-radius: 10;
+    -fx-font-size: 13px;
+}
+.meeting-screen .participant-list {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-padding: 0;
+}
+.meeting-screen .participant-list .list-cell {
+    -fx-background-color: transparent;
+    -fx-background-radius: 12;
+    -fx-padding: 8 10;
+}
+.meeting-screen .participant-list .list-cell:filled:hover {
+    -fx-background-color: -bg-hover;
+}
+.meeting-screen .participant-list .list-cell:filled:selected {
+    -fx-background-color: -bg-subtle;
+}
 .meeting-screen .inbox { -fx-effect: dropshadow(gaussian, rgba(5,38,29,.20), 22, 0, 0, 6); -fx-padding: 18; -fx-background-radius: 20; -fx-border-radius: 20; }
 .meeting-screen .inbox .scroll-pane, .meeting-screen .inbox .viewport { -fx-background-color: transparent; }
 .meeting-screen .inbox-bell {

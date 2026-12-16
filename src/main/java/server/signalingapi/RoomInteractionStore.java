@@ -25,6 +25,9 @@ final class RoomInteractionStore implements AutoCloseable {
     synchronized void stampBoardChange(String room, JsonObject event) {
         event.addProperty("boardRevision", revisions.merge(room, 1L, Long::sum));
     }
+    synchronized void stampScreenChange(String room, JsonObject event) {
+        event.addProperty("screenRevision", revisions.merge(boardKey(room, "screen"), 1L, Long::sum));
+    }
     private record ArchivedBoard(DiskSnapshot<Board> file) {}
     private final Map<String, ArchivedBoard> archived = new HashMap<>();
     private final Map<String, Long> lastUse = new HashMap<>();
@@ -213,7 +216,7 @@ final class RoomInteractionStore implements AutoCloseable {
     static String layer(JsonObject in) throws SignalException {
         if (!in.has("layer")) return "board";
         String l = string(in, "layer");
-        if (!"board".equals(l)) throw invalid();
+        if (!"board".equals(l) && !"screen".equals(l)) throw invalid();
         return l;
     }
 
@@ -319,6 +322,8 @@ final class RoomInteractionStore implements AutoCloseable {
         if (entry != null) entry.file().close();
         lastUse.remove(room);
         revisions.remove(room);
+        revisions.remove(boardKey(room, "screen"));
+        boards.remove(boardKey(room, "screen"));
         boards.remove(boardKey(room, "board"));
         hands.remove(room);
         open.remove(room);
@@ -342,10 +347,18 @@ final class RoomInteractionStore implements AutoCloseable {
     }
 
     synchronized void page(String room, int after, JsonObject out, boolean includeBoard) {
+        pageLayer(room, after, out, includeBoard, "board");
+    }
+
+    synchronized void screenPage(String room, int after, JsonObject out) {
+        pageLayer(room, after, out, true, "screen");
+    }
+
+    private void pageLayer(String room, int after, JsonObject out, boolean include, String layer) {
         var strokes = new JsonArray();
         int budget = 0, last = after;
         boolean done = true;
-        Board board = includeBoard ? boards.get(boardKey(room, "board")) : null;
+        Board board = include ? boards.get(boardKey(room, layer)) : null;
         if (board != null)
             for (var s : board.strokes.values()) {
                 int seq = s.get("seq").getAsInt();
@@ -359,7 +372,9 @@ final class RoomInteractionStore implements AutoCloseable {
         out.add("strokes", strokes);
         out.addProperty("done", done);
         out.addProperty("next", last);
-        out.addProperty("boardRevision", revisions.getOrDefault(room, 0L));
+        boolean screen = "screen".equals(layer);
+        out.addProperty(screen ? "screenRevision" : "boardRevision",
+                revisions.getOrDefault(screen ? boardKey(room, layer) : room, 0L));
     }
 
     private static String string(JsonObject o, String k) throws SignalException {

@@ -17,7 +17,6 @@ final class BookingForm extends VBox {
     final TextField title = new TextField();
     final ComboBox<String> time = new ComboBox<>();
     final ToggleButton protect = new ToggleButton("PIN");
-    final PasswordField pin = new PasswordField();
     private final Button save, stop;
     final RoomTypePicker types = new RoomTypePicker(false);
     ScheduledMeeting editing;
@@ -41,26 +40,21 @@ final class BookingForm extends VBox {
             public String toString(String slot) { return slot == null ? "" : VietnamTime.formatTime(Instant.parse(slot)); }
             public String fromString(String text) { return text; }
         });
+        protect.setSelected(true);
         protect.setMinWidth(USE_PREF_SIZE);
-        protect.setTooltip(new Tooltip("Yêu cầu mã PIN khi tham gia"));
-        pin.setPromptText("PIN gồm 4–6 chữ số");
-        pin.setTextFormatter(new TextFormatter<String>(change ->
-                change.getControlNewText().matches("[0-9]{0,6}") ? change : null));
-        pin.visibleProperty().bind(protect.selectedProperty());
-        pin.managedProperty().bind(pin.visibleProperty());
-        protect.selectedProperty().addListener((o, before, on) -> { if (!on) pin.clear(); });
+        protect.setTooltip(new Tooltip("Máy chủ tự tạo PIN 6 chữ số cho khách"));
         save = Ui.button("Thêm", "primary", submit);
         save.setId("schedule-submit");
         save.setMaxWidth(Double.MAX_VALUE);
         save.disableProperty().bind(javafx.beans.binding.Bindings.createBooleanBinding(
-                () -> !valid(title.getText(), time.getValue(), protect.isSelected(), pin.getText()),
-                title.textProperty(), time.valueProperty(), protect.selectedProperty(), pin.textProperty()));
+                () -> !valid(title.getText(), time.getValue()),
+                title.textProperty(), time.valueProperty()));
         stop = Ui.button("Bỏ sửa", "text-button", this::reset);
         stop.managedProperty().bind(stop.visibleProperty());
         reset();
         var fields = Ui.row(8, title, time, protect);
         if (header == null) {
-            getChildren().addAll(Ui.row(4, date, Ui.spacer(), stop), status, fields, pin, types, save);
+            getChildren().addAll(Ui.row(4, date, Ui.spacer(), stop), status, fields, types, save);
         } else {
             status.getStyleClass().add("agenda-summary");
             status.setMaxWidth(Double.MAX_VALUE);
@@ -68,16 +62,13 @@ final class BookingForm extends VBox {
             save.setText("Đặt lịch");
             save.setDefaultButton(true);
             HBox.setHgrow(save, Priority.ALWAYS);
-            getChildren().addAll(header, status, fields, pin, types, Ui.row(10, close, save));
+            getChildren().addAll(header, status, fields, types, Ui.row(10, close, save));
         }
     }
 
-    static boolean valid(String title, String time, boolean protectedRoom, String pin) {
-        return !title.isBlank() && title.strip().length() <= 100 && time != null
-                && (!protectedRoom || pin.matches("[0-9]{4,6}"));
+    static boolean valid(String title, String time) {
+        return !title.isBlank() && title.strip().length() <= 100 && time != null;
     }
-
-    String secret() { return protect.isSelected() ? pin.getText() : ""; }
 
     void slots(List<String> values) {
         String previous = time.getValue();
@@ -91,6 +82,7 @@ final class BookingForm extends VBox {
         stop.setVisible(true);
         title.setText(target.title());
         types.select(MeetingKind.of(target.roomType()).type());
+        protect.setSelected(target.hasPin());
         protect.setDisable(true);
         protect.setText(target.hasPin() ? "Có PIN" : "PIN");
         protect.setTooltip(new Tooltip("Giữ nguyên thiết lập PIN khi sửa"));
@@ -100,11 +92,10 @@ final class BookingForm extends VBox {
     void reset() {
         editing = null;
         title.clear();
-        pin.clear();
-        protect.setSelected(false);
+        protect.setSelected(true);
         protect.setDisable(false);
         protect.setText("PIN");
-        protect.setTooltip(new Tooltip("Yêu cầu mã PIN khi tham gia"));
+        protect.setTooltip(new Tooltip("Máy chủ tự tạo PIN 6 chữ số cho khách"));
         stop.setVisible(false);
         types.select(RoomType.MEETING);
         save.setText("Thêm");

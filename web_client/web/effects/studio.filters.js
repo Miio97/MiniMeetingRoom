@@ -88,6 +88,7 @@ function filterButtons() {
 }
 
 function chooseFilter(item) {
+  queuePreview();
   activeFilter = item;
   library.filterId = item ? item.id : '';
   filterButtons();

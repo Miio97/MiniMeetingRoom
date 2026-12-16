@@ -1,7 +1,6 @@
 package client.UI.screens;
 
 import client.UI.SceneManager;
-import client.UI.components.Sidebar;
 import client.effects.*;
 import client.media.*;
 import com.google.gson.Gson;
@@ -32,6 +31,7 @@ public final class ExploreScreen extends BorderPane {
     private final ExecutorService tasks = Executors.newSingleThreadExecutor(
             Thread.ofPlatform().daemon().name("effects-library").factory());
     private final VideoFrameMailbox frames = new VideoFrameMailbox();
+    private final StackPane cameraSlot = new StackPane();
     private final CameraConsentStore consent = CameraConsentStore.local();
     private final Timeline permissions = new Timeline();
     private final Bridge bridge = new Bridge();
@@ -46,23 +46,32 @@ public final class ExploreScreen extends BorderPane {
         effects = meeting == null ? new CameraEffects() : meeting.effects();
         library = EffectLibrary.local(manager.effectsAccount());
         if (meeting == null) {
-            setLeft(new Sidebar(manager, "explore"));
             var view = new ImageView();
             view.imageProperty().bind(frames.imageProperty());
             view.setPreserveRatio(true);
-            view.fitWidthProperty().bind(widthProperty().multiply(.31));
-            view.visibleProperty().bind(view.imageProperty().isNotNull());
-            view.managedProperty().bind(view.visibleProperty());
-            setRight(view);
+            view.fitWidthProperty().bind(cameraSlot.widthProperty());
+            view.fitHeightProperty().bind(cameraSlot.heightProperty());
+            cameraSlot.getChildren().add(view);
+            cameraSlot.setManaged(false);
+            cameraSlot.setMouseTransparent(true);
+            cameraSlot.setVisible(false);
+            var clip = new javafx.scene.shape.Rectangle();
+            clip.widthProperty().bind(cameraSlot.widthProperty());
+            clip.heightProperty().bind(cameraSlot.heightProperty());
+            clip.setArcWidth(24);
+            clip.setArcHeight(24);
+            cameraSlot.setClip(clip);
         }
         editor.setContextMenuEnabled(false);
+        if (meeting == null) editor.setPageFill(javafx.scene.paint.Color.TRANSPARENT);
         editor.setMinWidth(0);
-        setCenter(editor);
+        setCenter(meeting == null ? new StackPane(editor, cameraSlot) : editor);
         var engine = editor.getEngine();
         engine.setCreatePopupHandler(config -> null);
         engine.getLoadWorker().stateProperty().addListener((observable, before, state) -> {
             if (disposed || window != null || state != Worker.State.SUCCEEDED || !engine.getLocation().isEmpty()) return;
             window = (JSObject) engine.executeScript("window");
+            if (!client.UI.ThemeManager.isLight()) engine.executeScript("document.body.classList.add('dark')");
             window.call("startStudio", bridge, meeting != null, allowed(), true, manager.sfuSession().effectCatalog());
             if (meeting != null) {
                 permissions.getKeyFrames().add(new KeyFrame(Duration.millis(300),
@@ -110,6 +119,12 @@ public final class ExploreScreen extends BorderPane {
     }
 
     public final class Bridge {
+        public void positionPreview(double x, double y, double width, double height) {
+            if (disposed || meeting != null) return;
+            cameraSlot.setVisible(width > 0 && height > 0);
+            cameraSlot.resizeRelocate(x, y, width, height);
+        }
+
         public void request(String method, String value, int id) {
             if (disposed) return;
             if ("export".equals(method)) {
@@ -132,7 +147,7 @@ public final class ExploreScreen extends BorderPane {
                 });
                 return;
             }
-            if (method.equals("apply") && meeting == null) {
+            if (method.equals("apply") && meeting == null && camera == null) {
                 try {
                     if (consent.read().access() != CameraConsentStore.Access.ALLOWED) {
                         var ask = new Alert(Alert.AlertType.CONFIRMATION,

@@ -21,6 +21,8 @@ public final class ScheduleScreen extends Workspace {
     private final Label month = Ui.label("", "subtitle");
     private final VBox calendar = new VBox(8), upcoming = new VBox(8);
     private final Button mode = Ui.button("Danh sách", "secondary", this::toggle);
+    private final GridPane columns;
+    private final VBox side;
     private final String token;
     private LocalDate date = VietnamTime.today();
     private List<ScheduledMeeting> meetings = List.of();
@@ -28,6 +30,7 @@ public final class ScheduleScreen extends Workspace {
     private int revision;
     private String loadState;
     private boolean loading;
+    private Runnable dismissDetails;
 
     public ScheduleScreen(SceneManager manager) {
         this(manager, VietnamTime.today(), null);
@@ -49,13 +52,11 @@ public final class ScheduleScreen extends Workspace {
         var agenda = sheet(Ui.row(6, Ui.label("Sắp diễn ra", "section-title"), Ui.spacer(),
                 Ui.button("Làm mới", "text-button", () -> load(date))), upcoming);
         VBox.setVgrow(agenda, Priority.ALWAYS);
-        var right = Ui.column(14, form, agenda);
-        var grid = columns(left, right, 68);
-        widthProperty().addListener((o, old, width) -> {
-            double ratio = Math.min(69, Math.max(56, 100 - 40200 / Math.max(1, width.doubleValue() - 114)));
-            grid.getColumnConstraints().get(0).setPercentWidth(ratio);
-            grid.getColumnConstraints().get(1).setPercentWidth(100 - ratio);
-        });
+        side = Ui.column(14, form, agenda);
+        columns = columns(left, side, 68);
+        var grid = columns;
+        widthProperty().addListener(o -> resizeColumns());
+        resizeColumns();
         main.getChildren().addAll(Ui.row(10, Ui.column(2, Ui.label("Lịch họp", "title"), summary),
                 Ui.spacer(), mode, Ui.button("Hôm nay", "primary", () -> load(VietnamTime.today()))), grid);
         load(date);
@@ -65,8 +66,18 @@ public final class ScheduleScreen extends Workspace {
         return Instant.parse(m.startsAt()).atZone(VietnamTime.ZONE).toLocalDate();
     }
 
+    private void resizeColumns() {
+        double ratio = Math.min(69, Math.max(56, 100 - 40200 / Math.max(1, getWidth() - 114)));
+        columns.getColumnConstraints().get(0).setPercentWidth(list ? 100 : ratio);
+        columns.getColumnConstraints().get(1).setPercentWidth(list ? 0 : 100 - ratio);
+        columns.setHgap(list ? 0 : 18);
+    }
+
     private void toggle() {
         list = !list;
+        side.setVisible(!list);
+        side.setManaged(!list);
+        resizeColumns();
         mode.setText(list ? "Lịch tháng" : "Danh sách");
         draw();
     }
@@ -166,6 +177,18 @@ public final class ScheduleScreen extends Workspace {
             content.setAlignment(Pos.CENTER);
             var cell = Ui.button("", "day", () -> load(d));
             cell.setGraphic(content);
+            String agenda = meetings.stream().filter(m -> day(m).equals(d))
+                    .map(m -> DateTimeFormatter.ofPattern("HH:mm").withZone(VietnamTime.ZONE)
+                            .format(Instant.parse(m.startsAt())) + "   " + m.title())
+                    .collect(java.util.stream.Collectors.joining("\n"));
+            if (!agenda.isEmpty()) {
+                var tip = new Tooltip(agenda);
+                tip.setShowDelay(javafx.util.Duration.millis(180));
+                tip.setShowDuration(javafx.util.Duration.INDEFINITE);
+                tip.setWrapText(true);
+                tip.setMaxWidth(380);
+                cell.setTooltip(tip);
+            }
             cell.setAccessibleText(d.format(DateTimeFormatter.ofPattern("dd/MM/uuuu")));
             cell.setMinWidth(0);
             cell.setMaxWidth(Double.MAX_VALUE);
@@ -187,47 +210,114 @@ public final class ScheduleScreen extends Workspace {
         return b;
     }
 
-    private void details(ScheduledMeeting m) {
-        var dialog = new Dialog<ButtonType>();
-        dialog.initOwner(manager.stage());
-        dialog.setTitle("Chi tiết lịch họp");
-        dialog.setHeaderText("Chi tiết lịch họp");
-        Ui.style(dialog);
-        var edit = new ButtonType("Sửa");
-        var cancel = new ButtonType("Hủy lịch");
-        var open = new ButtonType("Mở phòng");
-        var buttons = dialog.getDialogPane().getButtonTypes();
-        if (m.reserved() && Instant.parse(m.startsAt()).isAfter(Instant.now())) buttons.addAll(edit, cancel);
-        buttons.addAll(open, ButtonType.CLOSE);
-        var info = Ui.column(10, Ui.label(m.title(), "subtitle"),
-                Ui.label(VietnamTime.formatDateTime(m.startsAt()) + "  ·  " + m.joinCode(), "muted"));
-        info.setPrefWidth(400);
-        var pin = new PasswordField();
-        if (m.hasPin()) {
-            pin.setPromptText("PIN đã đặt");
-            pin.setTextFormatter(new TextFormatter<String>(v -> v.getControlNewText().matches("[0-9]{0,6}") ? v : null));
-            info.getChildren().add(pin);
-            dialog.getDialogPane().lookupButton(open).disableProperty().bind(pin.lengthProperty().lessThan(4));
-        }
-        dialog.getDialogPane().setContent(info);
-        var result = dialog.showAndWait().orElse(ButtonType.CLOSE);
-        String secret = pin.getText();
-        pin.clear();
-        if (!active()) return;
-        if (result == edit) {
+    void details(ScheduledMeeting m) {
+        if (dismissDetails != null || !active()) return;
+        var kind = MeetingKind.of(m.roomType());
+        var title = Ui.label(m.title(), "subtitle");
+        title.setId("meeting-details-title");
+        title.setWrapText(false);
+        title.setMaxWidth(350);
+        var copy = Ui.button("", "text-button", () -> {
+            var data = new javafx.scene.input.ClipboardContent();
+            data.putString(m.joinCode());
+            try {
+                if (javafx.scene.input.Clipboard.getSystemClipboard().setContent(data))
+                    ToastLayer.on(this).copied(m.joinCode());
+                else ToastLayer.on(this).error("Không thể sao chép mã phòng");
+            } catch (IllegalStateException unavailable) {
+                ToastLayer.on(this).error("Không thể sao chép mã phòng");
+            }
+        });
+        copy.setAccessibleText(m.title() + " – Sao chép mã phòng");
+        copy.setId("meeting-details-copy");
+        copy.setTooltip(new Tooltip(m.title() + " – Sao chép mã phòng"));
+        var badge = kind.badge();
+        badge.setId("meeting-details-icon");
+        var category = Ui.label(kind.type().label, "muted");
+        category.setWrapText(false);
+        var labels = Ui.column(3, title, category);
+        labels.setAlignment(Pos.CENTER_LEFT);
+        labels.setMaxHeight(Region.USE_PREF_SIZE);
+        var heading = Ui.row(12, badge, labels);
+        heading.setMaxHeight(Region.USE_PREF_SIZE);
+        copy.setGraphic(heading);
+        // ButtonSkin measures a resizable graphic before the overlay gets its width.
+        // Keep the clickable header to the two text lines and the room badge.
+        copy.setPrefHeight(56);
+        copy.setMinHeight(Region.USE_PREF_SIZE);
+        copy.setMaxHeight(Region.USE_PREF_SIZE);
+        var state = Ui.label("", "muted");
+        var dateRow = Ui.row(10, Icons.icon("calendar", 18),
+                Ui.label(VietnamTime.formatDateTime(m.startsAt()), "strong"), Ui.spacer(), state);
+        dateRow.getStyleClass().add("meeting-details-time");
+        var info = Ui.column(12, copy, dateRow);
+        if (m.hasPin() || m.reserved()) info.getChildren().add(RoomPinView.detailsRow(manager, m.joinCode(),
+                m.reserved() ? Instant.parse(m.startsAt()) : null, m.hasPin()));
+        info.setId("meeting-details");
+        info.getStyleClass().add("sheet");
+        info.setAccessibleText("Chi tiết lịch họp");
+        info.setMaxSize(480, Region.USE_PREF_SIZE);
+        var editing = new Button("Chỉnh sửa");
+        editing.getStyleClass().add("secondary");
+        var cancelButton = new Button("Hủy lịch");
+        cancelButton.getStyleClass().add("text-button");
+        cancelButton.setId("meeting-details-cancel");
+        cancelButton.visibleProperty().bind(editing.visibleProperty());
+        editing.managedProperty().bind(editing.visibleProperty());
+        cancelButton.managedProperty().bind(cancelButton.visibleProperty());
+        var enter = new Button(m.reserved() ? "Mở phòng" : "Vào phòng");
+        enter.getStyleClass().add("primary");
+        enter.setDefaultButton(true);
+        var start = Instant.parse(m.startsAt());
+        var end = start.plus(ScheduledMeeting.OPEN_WINDOW);
+        var available = new javafx.beans.property.SimpleBooleanProperty();
+        enter.disableProperty().bind(available.not());
+        Runnable update = () -> {
+            var now = Instant.now();
+            boolean early = m.reserved() && now.isBefore(start);
+            boolean expired = m.reserved() && !now.isBefore(end);
+            editing.setVisible(early);
+            available.set(!early && !expired);
+            state.setText(!m.reserved() ? "Đã mở" : early ? "Chưa đến giờ"
+                    : expired ? "Đã hết hạn" : "Có thể mở phòng");
+        };
+        if (m.reserved()) info.getChildren().add(Ui.label("Có thể mở phòng từ "
+                + VietnamTime.formatTime(start) + " đến trước " + VietnamTime.formatTime(end)
+                + " (giờ Việt Nam).", "caption"));
+        update.run();
+        var timer = new javafx.animation.Timeline(new javafx.animation.KeyFrame(
+                javafx.util.Duration.seconds(1), e -> update.run()));
+        timer.setCycleCount(javafx.animation.Animation.INDEFINITE);
+        info.getChildren().add(Ui.row(10, cancelButton, Ui.spacer(), editing, enter));
+        var source = getScene() == null ? null : getScene().getFocusOwner();
+        var dismiss = overlay(info, source == null ? mode : source, false, () -> {
+            timer.stop();
+            dismissDetails = null;
+        });
+        dismissDetails = dismiss;
+        editing.setOnAction(e -> {
+            dismiss.run();
+            if (!active()) return;
+            if (list) toggle();
             form.edit(m);
             load(day(m));
             scroll.setVvalue(0);
-        } else if (result == cancel) {
+        });
+        cancelButton.setOnAction(e -> {
+            dismiss.run();
+            if (!active()) return;
             var confirm = new Alert(Alert.AlertType.CONFIRMATION, "Hủy cuộc họp này?", ButtonType.YES, ButtonType.NO);
             confirm.initOwner(manager.stage());
             Ui.style(confirm);
             if (confirm.showAndWait().orElse(ButtonType.NO) == ButtonType.YES && active())
                 send(manager.sfuSession().changeSchedule(m.joinCode(), null, null, null, true), "Đã hủy lịch",
                         form.editing != null && form.editing.joinCode().equals(m.joinCode()));
-        } else if (result == open) {
+        });
+        enter.setOnAction(e -> {
+            dismiss.run();
+            if (!active()) return;
             busy(true);
-            manager.requestOpenSchedule(m.joinCode(), secret, room -> {
+            manager.requestOpenSchedule(m.joinCode(), room -> {
                 if (active()) manager.preJoin(room);
             }, failure -> {
                 if (active()) {
@@ -235,15 +325,17 @@ public final class ScheduleScreen extends Workspace {
                     ToastLayer.on(this).error(SceneManager.connectionError(failure));
                 }
             });
-        }
+        });
+        timer.play();
+        info.requestFocus();
     }
 
     private void save() {
         if (pending || loading || !active()) return;
         String name = form.title.getText().strip(), slot = form.time.getValue();
-        if (!BookingForm.valid(name, slot, form.protect.isSelected(), form.secret())) return;
+        if (!BookingForm.valid(name, slot)) return;
         if (form.editing == null)
-            send(manager.sfuSession().bookSchedule(name, slot, form.secret(), form.types.code()), "Đã đặt lịch", true);
+            send(manager.sfuSession().bookSchedule(name, slot, form.protect.isSelected(), form.types.code()), "Đã đặt lịch", true);
         else
             send(manager.sfuSession().changeSchedule(form.editing.joinCode(), name, slot, form.types.code(), false),
                     "Đã cập nhật lịch", true);
@@ -274,6 +366,6 @@ public final class ScheduleScreen extends Workspace {
 
     @Override public void dispose() {
         disposed = true;
-        form.pin.clear();
+        if (dismissDetails != null) dismissDetails.run();
     }
 }

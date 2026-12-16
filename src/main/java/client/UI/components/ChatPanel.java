@@ -8,7 +8,11 @@ import client.meeting.MeetingSession;
 import common.chat.*;
 import common.signaling.SignalException;
 
+import javafx.animation.FadeTransition;
+import javafx.animation.Interpolator;
+import javafx.animation.ParallelTransition;
 import javafx.animation.PauseTransition;
+import javafx.animation.TranslateTransition;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -37,6 +41,8 @@ public final class ChatPanel extends BorderPane {
     private final javafx.collections.ObservableList<ChatRow> rows =
             javafx.collections.FXCollections.observableArrayList();
     private final ListView<ChatRow> virtualMessages = new ListView<>(rows);
+    private final java.util.Set<ChatRow> freshRows =
+            java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
     private final java.util.Map<String, ChatRow> pending = new java.util.LinkedHashMap<>();
     private final TextField input = new TextField();
     private final IconButton send = new IconButton("send", "Gửi tin nhắn");
@@ -97,6 +103,7 @@ public final class ChatPanel extends BorderPane {
                                                                         () -> sendPending(row)));
                                         }
                                         setGraphic(content);
+                                        if (freshRows.remove(row)) animateMessage(content);
                                     }
                                 }
                             });
@@ -274,6 +281,7 @@ public final class ChatPanel extends BorderPane {
                             new ChatMessage(
                                     0, roomId, userId, "Bạn", content, Instant.now().toString()),
                             "Đang gửi…");
+            freshRows.add(row);
             rows.add(row);
             pending.put(row.nonce(), row);
             input.clear();
@@ -521,8 +529,28 @@ public final class ChatPanel extends BorderPane {
         return entry;
     }
 
+    private static void animateMessage(javafx.scene.Node node) {
+        node.setOpacity(0);
+        node.setTranslateY(8);
+        var fade = new FadeTransition(Duration.millis(160), node);
+        fade.setFromValue(0);
+        fade.setToValue(1);
+        fade.setInterpolator(Interpolator.EASE_OUT);
+        var slide = new TranslateTransition(Duration.millis(160), node);
+        slide.setFromY(8);
+        slide.setToY(0);
+        slide.setInterpolator(Interpolator.EASE_OUT);
+        var enter = new ParallelTransition(fade, slide);
+        enter.setOnFinished(e -> {
+            node.setOpacity(1);
+            node.setTranslateY(0);
+        });
+        enter.play();
+    }
+
     public void dispose() {
         disposed = true;
+        freshRows.clear();
         reconnect.stop();
         if (chatListener != null && session != null) session.removeChatListener(chatListener);
         if (connection != null) connection.close();

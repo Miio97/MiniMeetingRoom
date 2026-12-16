@@ -32,7 +32,6 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
     private final DatePicker startDate = new DatePicker();
     private final ComboBox<String> slots = new ComboBox<>();
     private final ListView<ScheduledMeeting> meetings = new ListView<>();
-    private final PasswordField pin = new PasswordField(), bookingPin = new PasswordField();
     private final javafx.scene.control.CheckBox protect = new javafx.scene.control.CheckBox("Yêu cầu PIN");
     private final Label status = Ui.label("", "muted");
     private final GridPane content;
@@ -41,6 +40,7 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
 
     public ScheduleDialog(SceneManager manager) {
         this.manager = manager;
+        protect.setSelected(true);
         ownerToken = manager.sessionToken();
         initOwner(manager.stage());
         setTitle("Lịch hẹn");
@@ -110,14 +110,6 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
             }
         });
 
-        pin.setPromptText("PIN đã đặt");
-        bookingPin.setPromptText("PIN 4–6 chữ số");
-        bookingPin.setTextFormatter(new TextFormatter<String>(change ->
-                change.getControlNewText().matches("[0-9]{0,6}") ? change : null));
-        bookingPin.visibleProperty().bind(protect.selectedProperty());
-        bookingPin.managedProperty().bind(bookingPin.visibleProperty());
-        pin.setTextFormatter(new TextFormatter<String>(change ->
-                change.getControlNewText().matches("[0-9]{0,6}") ? change : null));
         status.setWrapText(true);
         status.getStyleClass().add("schedule-status");
         status.setMinHeight(Region.USE_PREF_SIZE);
@@ -138,20 +130,18 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
         var booking = Ui.column(12,
                 Ui.label("Đặt lịch mới", "strong"),
                 Ui.field("Tên cuộc họp", title),
-                types, timeFields, note, Ui.row(10, protect, bookingPin), Ui.spacer(),
+                types, timeFields, note, Ui.row(10, protect, Ui.label("Tự tạo 6 chữ số", "caption")), Ui.spacer(),
                 Ui.row(12, Ui.button("Đặt lịch hẹn", "primary", this::book)));
         booking.getStyleClass().add("schedule-section");
         var open = Ui.button("Mở phòng", "primary", this::open);
         open.disableProperty().bind(meetings.getSelectionModel().selectedItemProperty().isNull());
-        var pinField = field("PIN mở phòng", pin);
-        pinField.setVisible(false);
-        pinField.managedProperty().bind(pinField.visibleProperty());
+        var openRow = Ui.row(12, open);
         meetings.getSelectionModel().selectedItemProperty().addListener((o, old, selected) -> {
-            pin.clear();
-            pinField.setVisible(selected != null && selected.hasPin());
+            openRow.getChildren().setAll(open);
+            if (selected != null && (selected.hasPin() || selected.reserved()))
+                openRow.getChildren().add(client.UI.components.RoomPinView.button(manager, selected.joinCode(),
+                        selected.reserved() ? java.time.Instant.parse(selected.startsAt()) : null, selected.hasPin()));
         });
-        HBox.setHgrow(pinField, Priority.ALWAYS);
-        var openRow = Ui.row(12, pinField, open);
         openRow.setAlignment(javafx.geometry.Pos.BOTTOM_LEFT);
         var refresh = Ui.button("Làm mới", "secondary", () -> load(null, true));
         refresh.getStyleClass().add("small-button");
@@ -196,7 +186,6 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
         setOnCloseRequest(event -> {
             if (pending) event.consume();
         });
-        setOnHidden(event -> pin.clear());
     }
 
     private static VBox field(String label, Node control) {
@@ -274,14 +263,9 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
             status.setText("Nhập tên tối đa 100 ký tự và chọn giờ bắt đầu.");
             return;
         }
-        String secret = protect.isSelected() ? bookingPin.getText() : "";
-        if (protect.isSelected() && !secret.matches("[0-9]{4,6}")) {
-            status.setText("PIN phải gồm 4–6 chữ số.");
-            return;
-        }
         busy(true);
         status.setText("Đang đặt phòng…");
-        manager.sfuSession().bookSchedule(name, slot, secret, types.code()).whenComplete((meeting, failure) -> Platform.runLater(() -> {
+        manager.sfuSession().bookSchedule(name, slot, protect.isSelected(), types.code()).whenComplete((meeting, failure) -> Platform.runLater(() -> {
             if (!Objects.equals(ownerToken, manager.sessionToken())) return;
             if (failure != null) {
                 busy(false);
@@ -290,8 +274,7 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
                 return;
             }
             title.clear();
-            bookingPin.clear();
-            protect.setSelected(false);
+            protect.setSelected(true);
             manager.invalidateSchedule();
             load("Đã đặt phòng " + meeting.joinCode()
                     + ". Bạn sẽ được nhắc trước giờ họp 10 phút.", true);
@@ -300,24 +283,17 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
 
     private void open() {
         ScheduledMeeting selected = meetings.getSelectionModel().getSelectedItem();
-        String value = pin.getText().strip();
-        if (selected == null || selected.hasPin() && !value.matches("[0-9]{4,6}")) {
-            status.setText("Chọn lịch hẹn và nhập PIN đã đặt.");
-            return;
-        }
-
+        if (selected == null) return;
         busy(true);
         status.setText("Đang mở phòng…");
-        manager.requestOpenSchedule(selected.joinCode(), value,
+        manager.requestOpenSchedule(selected.joinCode(),
                 room -> {
                     busy(false);
-                    pin.clear();
                     setResult(room);
                     close();
                 },
                 cause -> {
                     busy(false);
-                    pin.clear();
                     status.setText("");
                     ToastLayer.on(getDialogPane()).error(SceneManager.connectionError(cause));
                 });

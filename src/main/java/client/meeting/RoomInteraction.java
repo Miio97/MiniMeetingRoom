@@ -49,6 +49,8 @@ public final class RoomInteraction {
 
     private final List<Listener> listeners = new CopyOnWriteArrayList<>();
     private final Map<String, Stroke> strokes = new LinkedHashMap<>();
+    private final Map<String, Stroke> screenStrokes = new LinkedHashMap<>();
+    private long screenRevision = -1;
     private volatile Set<String> hands = Set.of();
     private volatile boolean wbOpen = true;
     private volatile Set<String> wbEditors = Set.of();
@@ -102,6 +104,8 @@ public final class RoomInteraction {
     public boolean wbOpen() { return wbOpen; }
     public Set<String> wbEditors() { return wbEditors; }
     public synchronized List<Stroke> strokes() { return List.copyOf(strokes.values()); }
+    public synchronized List<Stroke> strokes(String layer) { return List.copyOf(layerStrokes(layer).values()); }
+    private Map<String, Stroke> layerStrokes(String layer) { return "screen".equals(layer) ? screenStrokes : strokes; }
     public void append(String id, String owner, String color, int width, boolean eraser, List<double[]> pts) {
         append(id, owner, color, width, eraser, "PEN", false, "", "board", pts);
     }
@@ -117,15 +121,15 @@ public final class RoomInteraction {
             String text,
             String layer,
             List<double[]> pts) {
-        if (!"board".equals(layer)) return;
-        Map<String, Stroke> map = strokes;
+        if (!"board".equals(layer) && !"screen".equals(layer)) return;
+        Map<String, Stroke> map = layerStrokes(layer);
         Stroke s;
         int from;
         synchronized (this) {
             s = map.get(id);
             if (s == null) {
                 if (map.size() >= 1000) return;
-                s = new Stroke(id, owner, color, width, eraser, kind, fill, text, "board");
+                s = new Stroke(id, owner, color, width, eraser, kind, fill, text, layer);
                 map.put(id, s);
             }
             from = s.points.size();
@@ -134,19 +138,24 @@ public final class RoomInteraction {
         for (var l : listeners) l.stroke(s, from);
     }
 
-    public void remove(String id) {
-        synchronized (this) { strokes.remove(id); }
+    public void remove(String id) { remove(id, "board"); }
+
+    public void remove(String id, String layer) {
+        synchronized (this) { layerStrokes(layer).remove(id); }
         listeners.forEach(Listener::redraw);
     }
 
-    public void clearBoard() {
-        synchronized (this) { strokes.clear(); }
+    public void clearBoard() { clearBoard("board"); }
+
+    public void clearBoard(String layer) {
+        synchronized (this) { layerStrokes(layer).clear(); }
         listeners.forEach(Listener::redraw);
     }
 
     public void reset() {
         synchronized (this) {
-            boardRevision = -1;
+            boardRevision = screenRevision = -1;
+            screenStrokes.clear();
             strokes.clear();
             document = null;
             game = MiniGame.idle(0, false);
@@ -205,9 +214,26 @@ public final class RoomInteraction {
         }
     }
 
+    public synchronized boolean replaceScreen(JsonArray page, long revision) {
+        if (revision < screenRevision) return false;
+        screenStrokes.clear();
+        addSnapshotStrokes(page, screenStrokes, "screen");
+        screenRevision = revision;
+        listeners.forEach(Listener::redraw);
+        return true;
+    }
+
     public synchronized void onEvent(String type, JsonObject b) {
         try {
-            if (b.has("layer") && !"board".equals(b.get("layer").getAsString())) return;
+            String layer = b.has("layer") ? b.get("layer").getAsString() : "board";
+            boolean screenEvent = type.startsWith("SCREEN_ANNOTATION_");
+            if (screenEvent) {
+                if (!"screen".equals(layer) || !b.has("screenRevision")) return;
+                long revision = b.get("screenRevision").getAsLong();
+                if (revision <= screenRevision) return;
+                screenRevision = revision;
+                type = "WB_" + type.substring("SCREEN_ANNOTATION_".length());
+            } else if (!"board".equals(layer)) return;
             if (b.has("boardRevision")) {
                 long revision = b.get("boardRevision").getAsLong();
                 if (revision <= boardRevision) return;
@@ -229,8 +255,8 @@ public final class RoomInteraction {
                         b.has("text") ? b.get("text").getAsString() : "",
                         b.has("layer") ? b.get("layer").getAsString() : "board",
                         parse(b.getAsJsonArray("pts")));
-                case "WB_UNDONE" -> remove(b.get("id").getAsString());
-                case "WB_CLEARED" -> clearBoard();
+                case "WB_UNDONE" -> remove(b.get("id").getAsString(), layer);
+                case "WB_CLEARED" -> clearBoard(layer);
                 case "WB_PERMISSION" -> setPermissions(b);
                 case "WB_TEXT_UPDATED" -> updateText(b);
                 case "DOC_CHANGED" -> updateDocument(b);

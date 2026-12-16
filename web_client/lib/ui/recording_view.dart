@@ -74,6 +74,21 @@ class _RecordingPermissions extends StatelessWidget {
       ),
       initiallyExpanded: requested.isNotEmpty,
       children: [
+        if (others.isNotEmpty)
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final grant in [true, false])
+                TextButton(
+                  onPressed: app.busy || app.recovering || !app.signal.connected
+                      ? null
+                      : () => app.perform(
+                          () => app.setAllRecordingPermissions(grant),
+                        ),
+                  child: Text(grant ? 'Cho phép tất cả' : 'Thu hồi tất cả'),
+                ),
+            ],
+          ),
         if (others.isEmpty)
           const ListTile(title: Text('Chưa có thành viên khác')),
         for (final person in others.where(

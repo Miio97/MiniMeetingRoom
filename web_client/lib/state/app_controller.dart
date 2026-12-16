@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -12,7 +13,23 @@ import '../media/meeting_media.dart';
 import '../platform/platform.dart';
 import '../signaling/signaling_client.dart';
 import 'room_delta.dart';
+import 'screen_ink.dart';
 import 'lobby_cache.dart';
+
+class MeetingReaction {
+  final int id;
+  final String name;
+  final String kind;
+  final String emoji;
+  final double x;
+  const MeetingReaction({
+    required this.id,
+    required this.name,
+    required this.kind,
+    required this.emoji,
+    required this.x,
+  });
+}
 
 class PendingUpload {
   final PickedFile file;
@@ -39,6 +56,27 @@ class AppController extends ChangeNotifier {
       'allowed': allowed,
     });
     if (_current(epoch)) _applyRecording(result);
+  }
+
+  Future<void> setAllRecordingPermissions(bool allowed) async {
+    final epoch = _roomEpoch;
+    final targets = participants
+        .map((p) => p['participantId'] as String)
+        .where((id) => id != self)
+        .toList();
+    for (final id in targets) {
+      if (!_current(epoch) || !host || recovering || !signal.connected) return;
+      if (participants.any((p) => p['participantId'] == id) &&
+          (recordingIds('allowed').contains(id) != allowed ||
+              recordingIds('requested').contains(id))) {
+        try {
+          await setRecordingPermission(id, allowed);
+        } on MeetingException catch (failure) {
+          // A participant can leave while the host is updating the room.
+          if (failure.code != 'PARTICIPANT_NOT_FOUND') rethrow;
+        }
+      }
+    }
   }
 
   void _applyRecording(JsonMap value) {
@@ -128,11 +166,15 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  String meetingLayout = switch (readPreference('meetingLayout')) { 'top' => 'bottom', final value => value ?? 'float' };
+  String meetingLayout = readPreference('meetingLayout') ?? 'right';
   void setMeetingLayout(String value) {
-    if (!['left', 'right', 'bottom', 'float'].contains(value)) return;
-    meetingLayout=value; writePreference('meetingLayout',value); _applyViewport(); _notify();
+    if (!['left', 'right', 'top', 'bottom', 'float'].contains(value)) return;
+    meetingLayout = value;
+    writePreference('meetingLayout', value);
+    _applyViewport();
+    _notify();
   }
+
   String get roomType => room?['roomType'] as String? ?? 'MEETING';
   bool get sharing =>
       meetingStage?['sharing'] == true ||
@@ -240,10 +282,10 @@ class AppController extends ChangeNotifier {
     String title,
     String start, {
     String roomType = 'MEETING',
-    String pin = '',
+    bool requirePin = true,
   }) async {
     final owner = user?['id'];
-    final key = jsonEncode([title, start, roomType, pin]);
+    final key = jsonEncode([title, start, roomType, requirePin]);
     if (_bookingKey != key) {
       _bookingKey = key;
       _bookingId = newId();
@@ -252,7 +294,7 @@ class AppController extends ChangeNotifier {
       'roomType': roomType,
       'title': title,
       'startsAt': start,
-      'pin': pin,
+      'requirePin': requirePin,
     }, id: _bookingId);
     _rememberType(owner, result['meeting']?['joinCode'], roomType);
     _bookingKey = null;
@@ -284,17 +326,25 @@ class AppController extends ChangeNotifier {
     await loadSchedule(day: schedule?['date'] as String?, refresh: true);
   }
 
-  Future<void> openSchedule(String code, String pin) async {
-    final opened = await signal.request('SCHEDULE_OPEN', {
-      'joinCode': code,
-      'pin': pin,
-    });
+  Future<void> resetSchedulePin(String code) async {
+    await signal.request('RESET_SCHEDULE_PIN', {'joinCode': code});
+    await _lobbyCache?.save('schedule', null);
+    await loadSchedule(day: schedule?['date'] as String?, refresh: true);
+  }
+
+  Future<String> viewRoomPin(String code) async {
+    final response = await signal.request('VIEW_ROOM_PIN', {'joinCode': code});
+    return response['pin'] as String;
+  }
+
+  Future<void> openSchedule(String code) async {
+    final opened = await signal.request('SCHEDULE_OPEN', {'joinCode': code});
     await _lobbyCache?.save('schedule', null);
     pendingRoom = (opened['room'] as JsonMap)['roomId'] as String;
     signal.roomId = pendingRoom;
     await _joinRequest('JOIN_ROOM', {
       'joinCode': code,
-      'pin': pin,
+      'pin': '',
       'mic': false,
       'camera': false,
       ..._boardView,
@@ -321,6 +371,10 @@ class AppController extends ChangeNotifier {
     _bookingKey = null;
     _bookingId = null;
   }
+
+  final screenInk = ScreenInk();
+  Future<JsonMap> _requestScreenInk(JsonMap body) =>
+      signal.request('INTERACTION_SYNC', body);
 
   DateTime? joinedAt;
   List<String> raisedHands = [];
@@ -395,8 +449,22 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  String? reaction;
-  Timer? _reactionTimer;
+  static const reactionEmojis = {
+    'LIKE': '👍',
+    'CLAP': '👏',
+    'HEART': '❤',
+    'LAUGH': '😂',
+    'WOW': '😮',
+    'PARTY': '🎉',
+    'HAND': '✋',
+  };
+  final List<MeetingReaction> reactions = [];
+  final Map<int, Timer> _reactionTimers = {};
+  final _reactionRng = math.Random();
+  int _nextReactionId = 0;
+  String? get reaction => reactions.isEmpty
+      ? null
+      : '${reactions.last.name}  ${reactions.last.emoji}';
   bool boardOpen = false, _loadingBoard = false;
   int _boardEpoch = 0, _boardRevision = -1, _boardNotice = -1;
   int _pendingBoardActions = 0;
@@ -612,18 +680,36 @@ class AppController extends ChangeNotifier {
     await signal.request('HAND_SET', {'raised': !raisedHands.contains(self)});
   }
 
+  void _clearReactions() {
+    for (final timer in _reactionTimers.values) {
+      timer.cancel();
+    }
+    _reactionTimers.clear();
+    reactions.clear();
+  }
+
   void _showReaction(String kind, String? participant) {
+    if (reactions.length >= 30) return;
     final name = participant == self
         ? 'Bạn'
         : participants
                   .where((p) => p['participantId'] == participant)
                   .firstOrNull?['displayName'] ??
               'Thành viên';
-    reaction =
-        '$name  ${const {'LIKE': '👍', 'CLAP': '👏', 'HEART': '❤️', 'LAUGH': '😄', 'WOW': '😮', 'PARTY': '🎉'}[kind] ?? kind}';
-    _reactionTimer?.cancel();
-    _reactionTimer = Timer(const Duration(seconds: 4), () {
-      reaction = null;
+    final id = ++_nextReactionId;
+    final emoji = reactionEmojis[kind] ?? '👍';
+    reactions.add(
+      MeetingReaction(
+        id: id,
+        name: name,
+        kind: kind,
+        emoji: emoji,
+        x: 0.1 + 0.8 * _reactionRng.nextDouble(),
+      ),
+    );
+    _reactionTimers[id] = Timer(const Duration(milliseconds: 2600), () {
+      _reactionTimers.remove(id);
+      reactions.removeWhere((r) => r.id == id);
       _notify();
     });
     _notify();
@@ -753,7 +839,12 @@ class AppController extends ChangeNotifier {
       );
     });
   }
-  int get sideCount => roomType == 'MEETING' ? (meetingLayout == 'bottom' ? 5 : meetingLayout == 'float' ? 1 : 3) : switch (roomType) {
+  int get sideCount => switch (roomType) {
+    'MEETING' => switch (meetingLayout) {
+      'top' || 'bottom' => 5,
+      'float' => 1,
+      _ => 3,
+    },
     'PERSONAL' => 2,
     'SOCIAL' =>
       sharing
@@ -828,8 +919,12 @@ class AppController extends ChangeNotifier {
 
   bool get host => room != null && room!['hostParticipantId'] == self;
   void _updateEffects() => effectPermission(
-    signal.connected && participants.any((p) =>
-        p['participantId'] == self && (host || p['stickersAllowed'] == true)),
+    signal.connected &&
+        participants.any(
+          (p) =>
+              p['participantId'] == self &&
+              (host || p['stickersAllowed'] == true),
+        ),
     false,
   );
   List<JsonMap> get participants =>
@@ -1283,6 +1378,7 @@ class AppController extends ChangeNotifier {
         _watchStage(),
         _watchMedia(),
         syncInteractions(),
+        screenInk.sync(_requestScreenInk),
         if (boardOpen) _loadBoard(),
         loadDocument(),
       ].map(
@@ -1305,6 +1401,7 @@ class AppController extends ChangeNotifier {
   }
 
   void _resetRoomSync() {
+    screenInk.reset();
     gamePending = false;
     _fileVersion = -1;
     _fileChanges++;
@@ -1746,8 +1843,7 @@ class AppController extends ChangeNotifier {
     discardNotes();
     savingNotes = false;
     boardPermission = {'open': true, 'editors': <String>[]};
-    reaction = null;
-    _reactionTimer?.cancel();
+    _clearReactions();
     room = null;
     self = null;
     pendingRoom = null;
@@ -1847,6 +1943,12 @@ class AppController extends ChangeNotifier {
       _permissionUpdates++;
       boardPermission = body;
       _notify();
+      return;
+    }
+    if (type.startsWith('SCREEN_ANNOTATION_')) {
+      if (message['roomId'] == signal.roomId) {
+        screenInk.event(type, body, _requestScreenInk);
+      }
       return;
     }
     if (type.startsWith('WB_')) {
@@ -2003,6 +2105,9 @@ class AppController extends ChangeNotifier {
             'INVALID_AVATAR': 'Chọn ảnh JPEG hoặc PNG hợp lệ, tối đa 5 MB và 32 triệu điểm ảnh.',
             'INVITATION_EXPIRED':
                 'Lời mời đã hết hạn. Hãy nhờ chủ phòng mời lại.',
+            'PIN_ALREADY_SET': 'PIN đã được cập nhật. Hãy bấm Xem PIN.',
+            'PIN_KEY_UNAVAILABLE': 'Máy chủ không đọc được PIN đã mã hóa.',
+            'PIN_UNAVAILABLE': 'Không thể xem lại PIN của phòng này.',
             'WRONG_PIN': 'Phòng yêu cầu PIN. Hãy kiểm tra lại mã PIN.',
             'INVALID_PIN': 'Mã phòng hoặc PIN không đúng.',
             'SESSION_INVALID':
@@ -2039,8 +2144,9 @@ class AppController extends ChangeNotifier {
   void dispose() {
     _notesTimer?.cancel();
     disposed = true;
+    screenInk.dispose();
     directFiles.close();
-    _reactionTimer?.cancel();
+    _clearReactions();
     _recoveryEpoch++;
     _admissionTimer?.cancel();
     _mediaRetry?.cancel();

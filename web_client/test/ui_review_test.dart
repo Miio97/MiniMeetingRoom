@@ -4,6 +4,9 @@ import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'workspace_pump.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:minimeeting_web/core/api_client.dart';
 import 'package:minimeeting_web/state/app_controller.dart';
@@ -43,6 +46,9 @@ class _PreviewController extends AppController {
   }
 
   // This offline fixture has no signaling transport.
+  @override
+  Future<void> syncInbox({bool older = false}) async {}
+
   @override
   void boardVisible(bool visible) {
     boardOpen = visible;
@@ -121,7 +127,7 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       Future<void> tap(Finder finder) async {
-        final revealFooter = find.text('Hiện thanh điều khiển');
+        final revealFooter = find.byKey(const ValueKey('meeting-footer-reveal'));
         if (revealFooter.evaluate().isNotEmpty) {
           await tester.tap(revealFooter);
           await tester.pumpAndSettle();
@@ -138,7 +144,7 @@ void main() {
             child: MeetingApp(controller: app),
           ),
         );
-        await tester.pumpAndSettle();
+        await tester.pumpWorkspace();
         expect(tester.takeException(), isNull, reason: name);
         final boundary =
             key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
@@ -248,7 +254,7 @@ void main() {
           matching: find.byTooltip('Tham gia'),
         ),
       );
-      await tester.pumpAndSettle();
+      await tester.pumpWorkspace();
       final joinFields = tester.widgetList<TextField>(find.byType(TextField));
       expect(joinFields.first.controller!.text, 'MMR-ABCD2345EFGH6789');
       expect(joinFields.elementAt(1).focusNode!.hasFocus, isTrue);
@@ -277,30 +283,30 @@ void main() {
         tester.getTopLeft(fields.at(0)).dy,
         tester.getTopLeft(fields.at(1)).dy,
       );
-      await tester.pumpAndSettle();
+      await tester.pumpWorkspace();
       await tap(find.text('Tạo phòng mới').first);
-      await tester.pumpAndSettle();
+      await tester.pumpWorkspace();
       await render('create-room-desktop', const Size(1100, 700));
       expect(find.text('PIN gồm 4–6 chữ số'), findsNothing);
       await tap(find.text('Yêu cầu PIN'));
-      await tester.pumpAndSettle();
+      await tester.pumpWorkspace();
       expect(find.text('PIN gồm 4–6 chữ số'), findsOneWidget);
       await tap(find.text('Hủy'));
-      await tester.pumpAndSettle();
+      await tester.pumpWorkspace();
       await tester.enterText(
         find.byType(TextField).at(0),
         'MMR-ABCD2345EFGH6789',
       );
       await tester.enterText(find.byType(TextField).at(1), '12');
       await tap(find.widgetWithText(FilledButton, 'Tham gia').first);
-      await tester.pumpAndSettle();
+      await tester.pumpWorkspace();
       expect(find.text('PIN gồm 4–6 chữ số.'), findsOneWidget);
       expect(find.byType(SnackBar), findsNothing);
       await tester.enterText(find.byType(TextField).at(1), '1234');
-      await tester.pumpAndSettle();
+      await tester.pumpWorkspace();
       expect(find.text('PIN gồm 4–6 chữ số.'), findsNothing);
       await tester.enterText(find.byType(TextField).at(1), '');
-      await tester.pumpAndSettle();
+      await tester.pumpWorkspace();
       final beforeNotice = tester.getRect(fields.first);
       await app.perform(() async => app.success('Đã lưu thay đổi.'));
       await tester.pump();
@@ -309,19 +315,17 @@ void main() {
       await tester.pump(const Duration(seconds: 3));
       expect(find.text('Đã lưu thay đổi.'), findsNothing);
       await tap(find.widgetWithText(FilledButton, 'Tham gia').first);
-      await tester.pumpAndSettle();
+      await tester.pumpWorkspace();
       expect(find.text('Bạn đã sẵn sàng?'), findsOneWidget);
       await render('prejoin-desktop', const Size(1280, 800));
       await render('prejoin-mobile', const Size(390, 844));
       await tap(find.text('Quay lại sảnh'));
-      await tester.pumpAndSettle();
+      await tester.pumpWorkspace();
       await render('lobby-after-join', const Size(1440, 900));
-      await tap(find.byTooltip('Tài khoản'));
+      await tap(find.byTooltip('Cài đặt'));
       await tester.pumpAndSettle();
-      await tap(find.text('Lịch sử'));
-      await tester.pumpAndSettle();
-      expect(find.text('Lịch sử cuộc họp'), findsOneWidget);
-      await render('history-desktop', const Size(1440, 900));
+      expect(find.text('Lịch sử cuộc họp'), findsNothing);
+      expect(find.text('Đăng xuất'), findsNothing);
       await tap(find.byTooltip('Lịch'));
       await tester.pumpAndSettle();
       await render('calendar-laptop', const Size(1366, 640));
@@ -329,7 +333,10 @@ void main() {
       await render('calendar-desktop', const Size(1440, 900));
       await render('calendar-mobile', const Size(390, 844));
       await render('calendar-wide', const Size(1920, 1080));
-      await tap(find.byKey(const ValueKey('room-type-IDEA')));
+      await tap(find.byTooltip('Tháng sau'));
+      await tester.pumpAndSettle();
+      await tap(find.byKey(const ValueKey('room-type-CLASSROOM')));
+      await tester.pumpAndSettle();
       await tester.enterText(
         find.byKey(const ValueKey('quick-title')),
         'Lên ý tưởng tính năng',
@@ -340,9 +347,7 @@ void main() {
       app.darkMode = false;
       await render('calendar-tablet', const Size(768, 1024));
       await render('calendar-return', const Size(1440, 900));
-      await tap(find.byTooltip('Bản ghi'));
-      await tester.pumpAndSettle();
-      await render('recordings-desktop', const Size(1440, 900));
+      expect(find.byTooltip('Bản ghi'), findsNothing);
       await tap(find.byTooltip('Khám phá'));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('effects-studio')), findsOneWidget);
@@ -350,16 +355,85 @@ void main() {
       await tap(find.byTooltip('Cài đặt'));
       await tester.pumpAndSettle();
       expect(find.text('Camera trên máy của bạn'), findsOneWidget);
-      await render('settings-desktop', const Size(1440, 900));
+      for (final dark in [false, true]) {
+        app.darkMode = dark;
+        await render(
+          dark ? 'settings-dark' : 'settings-desktop',
+          const Size(1440, 900),
+        );
+        for (final title in ['Giao diện', 'Thông báo', 'Thiết lập thiết bị']) {
+          final card = find.ancestor(
+            of: find.text(title),
+            matching: find.byType(Card),
+          );
+          expect(tester.widget<Card>(card).color!.a, inExclusiveRange(0, 1));
+        }
+      }
+      app.darkMode = false;
+      await render('settings-mobile', const Size(390, 844));
+      app.inboxItems = [
+        for (var i = 0; i < 4; i++)
+          {
+            'id': i,
+            'kind': i.isEven ? 'SECURITY' : 'SCHEDULE',
+            'detail': [
+              'Ảnh đại diện vừa được cập nhật.',
+              'Đã đặt lịch “Họp nhóm” · 09:00 17/12/2026',
+              'Thông tin tài khoản vừa được cập nhật.',
+              'Đã đặt lịch “Họp demo đồ án chuyên ngành” · 14:00 17/12/2026',
+            ][i],
+            'created': DateTime(2026, 12, 16, 20 - i).millisecondsSinceEpoch,
+            'read': i != 0,
+          },
+      ];
+      app.unread = 1;
+      await tap(find.text('Quản lý thông báo'));
+      await tester.pumpAndSettle();
+      await render('inbox-desktop', const Size(1440, 900));
+      final read = find.widgetWithText(TextButton, 'Đánh dấu đã đọc tất cả');
+      expect(
+        tester.getRect(read).right,
+        closeTo(tester.getRect(find.byType(ListView).last).right, 1),
+      );
+      await render('inbox-mobile', const Size(320, 568));
+      await tester.drag(find.byType(ListView).last, const Offset(0, -350));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Họp demo đồ án').hitTestable(),
+        findsOneWidget,
+      );
+      await tap(find.text('Đóng'));
+      await tester.pumpAndSettle();
+      final menu = find.byKey(const ValueKey('header-menu'));
+      for (final size in [const Size(320, 568), const Size(1440, 900)]) {
+        tester.view.physicalSize = size;
+        await tester.pumpAndSettle();
+        final bell = find.byIcon(Icons.notifications_outlined).first;
+        await tap(bell);
+        await tester.pumpAndSettle();
+        await render('bell-menu-${size.width.toInt()}', size);
+        expect(
+          tester.getRect(menu).top,
+          greaterThan(tester.getRect(bell).bottom),
+        );
+        expect(tester.widget<Material>(menu).color!.a, lessThan(1));
+        await tester.tapAt(const Offset(4, 8));
+        await tester.pumpAndSettle();
+        expect(menu, findsNothing);
+      }
+      app.inboxItems = [];
+      app.unread = 0;
+      await render('settings-return', const Size(1440, 900));
       await tap(find.byTooltip('Tài khoản'));
       await tester.pumpAndSettle();
       await render('account-menu', const Size(1440, 900));
+      expect(tester.widget<Material>(menu).color!.a, lessThan(1));
       await tap(find.text('Thiết lập tài khoản'));
       await tester.pumpAndSettle();
       expect(find.text('Lưu thay đổi'), findsOneWidget);
       await render('account-desktop', const Size(1100, 700));
       await tap(find.byTooltip('Sảnh chính'));
-      await tester.pumpAndSettle();
+      await tester.pumpWorkspace();
       await render('lobby-mobile', const Size(390, 844));
       await render('lobby-small-mobile', const Size(375, 812));
       app.darkMode = true;
@@ -465,10 +539,13 @@ void main() {
             kind: ui.PointerDeviceKind.mouse,
           );
           await tester.pumpAndSettle();
+          final currentView = tester
+              .widget<InteractiveViewer>(board)
+              .transformationController!;
           expect(
             app.penStrokes.last.first,
             closeTo(
-              view.toScene(start - rect.topLeft).dx / (2 * rect.width),
+              currentView.toScene(start - rect.topLeft).dx / (2 * rect.width),
               .002,
             ),
           );
@@ -513,7 +590,7 @@ void main() {
       app.strokes.add(saved);
       await tap(find.byTooltip('Phóng to'));
       await tester.pumpAndSettle();
-      await tester.tap(board);
+      await tester.tapAt(tester.getCenter(board) - const Offset(0, 8));
       await tester.pumpAndSettle();
       expect(tester.widget<TextField>(editor).controller!.text, 'Lưu');
       await tester.enterText(editor, 'Đã sửa');
@@ -555,7 +632,7 @@ void main() {
       app.strokes.remove(imageStroke);
       await tap(find.byTooltip('Tài liệu'));
       await tester.pumpAndSettle();
-      expect(find.text('Lưu cho mọi người'), findsOneWidget);
+      expect(find.text('✓ Đã lưu'), findsOneWidget);
       await tester.enterText(
         find.byType(TextField).last,
         'Thống nhất giao diện mới và các bước tiếp theo.',
@@ -573,11 +650,8 @@ void main() {
         find.byType(TextField).last,
         '# Biên bản\n- [ ] Phân công **thiết kế**',
       );
-      await tap(find.byTooltip('Xem trước'));
       await tester.pumpAndSettle();
-      await tap(find.byType(Checkbox));
-      await tester.pumpAndSettle();
-      expect(app.documentDraft?['text'], contains('- [x] Phân công'));
+      expect(app.documentDraft?['text'], contains('- [ ] Phân công'));
       await render('notes-preview', const Size(390, 844));
       await tap(find.byTooltip('Bảng trắng'));
       await tester.pumpAndSettle();
@@ -620,7 +694,11 @@ void main() {
       app.darkMode = false;
       app.game = {'revision': 1, 'session': 1, 'players': <JsonMap>[]};
       await render('game-invite', const Size(1280, 800));
-      await tap(find.text('Mini game'));
+      if (find.text('Hiện thanh điều khiển').evaluate().isNotEmpty) {
+        await tap(find.text('Hiện thanh điều khiển'));
+        await tester.pumpAndSettle();
+      }
+      await tap(find.byTooltip('Mini game'));
       await tester.pumpAndSettle();
       await render('game-setup', const Size(1280, 800));
       await render('game-compact', const Size(375, 812));

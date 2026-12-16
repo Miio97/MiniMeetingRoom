@@ -61,13 +61,8 @@ public abstract class Workspace extends StackPane {
     protected final void header() {
         var logo = new StackPane(Ui.brandIcon(Icons.icon("video", 22)));
         logo.getStyleClass().add("wordmark");
-        var explore = new Button("Khám phá");
-        explore.getStyleClass().add("tab-link");
-        explore.setMinWidth(USE_PREF_SIZE);
-
-        explore.setOnAction(e -> explore(explore));
         var tabs = Ui.row(4, tab("Sảnh chính", "home", manager::lobby),
-                tab("Bản ghi", "video", manager::recordings), explore,
+                tab("Bản ghi", "video", manager::recordings), tab("Khám phá", "explore", manager::explore),
                 tab("Lịch", "calendar", this::calendar),
                 tab("Cài đặt", "settings", manager::settings));
         String[] parts = manager.user().strip().split("\\s+");
@@ -76,12 +71,22 @@ public abstract class Workspace extends StackPane {
         account.setMinWidth(70);
         account.setAccessibleText("Tài khoản");
         account.setTooltip(new Tooltip("Tài khoản"));
+        var theme = new MenuItem();
+        Runnable syncTheme = () -> theme.setText(
+                client.UI.ThemeManager.isLight() ? "Giao diện tối" : "Giao diện sáng");
+        syncTheme.run();
+        theme.setOnAction(e -> {
+            client.UI.ThemeManager.setLight(!client.UI.ThemeManager.isLight());
+            remember("light", Boolean.toString(client.UI.ThemeManager.isLight()));
+            syncTheme.run();
+        });
+        account.setOnShowing(e -> syncTheme.run());
         var profile = new MenuItem("Hồ sơ");
         profile.setOnAction(e -> manager.settingsAccount());
         var exit = new MenuItem("Đăng xuất");
         exit.disableProperty().bind(manager.logoutPendingProperty());
         exit.setOnAction(e -> Sidebar.confirmLogout(manager));
-        account.getItems().addAll(profile, exit);
+        account.getItems().addAll(theme, profile, exit);
         var right = Ui.row(10, account);
         if (manager.usesSignalingRooms() && manager.sessionToken() != null)
             right.getChildren().addFirst(InboxView.dropdown(manager, this));
@@ -121,20 +126,6 @@ public abstract class Workspace extends StackPane {
         path.getStyleClass().add("sidebar-icon");
         path.getTransforms().add(new javafx.scene.transform.Scale(size / 21., size / 21.));
         return new javafx.scene.Group(path);
-    }
-
-    private void explore(Button source) {
-        var editor = new ExploreScreen(manager, null);
-        editor.setLeft(null);
-        var close = new IconButton("close", "Đóng");
-        var panel = Ui.column(12, Ui.row(0, Ui.spacer(), close), editor);
-        VBox.setVgrow(editor, Priority.ALWAYS);
-        panel.setPrefSize(1000, 620);
-        panel.setMaxSize(1000, 620);
-        panel.getStyleClass().add("sheet");
-        var dismiss = overlay(panel, source, false, editor::dispose);
-        close.setOnAction(e -> dismiss.run());
-        close.requestFocus();
     }
 
     /** Keep focus and keyboard traversal within the active surface. */

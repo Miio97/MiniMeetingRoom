@@ -1,6 +1,7 @@
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'workspace_pump.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:minimeeting_web/core/api_client.dart';
@@ -50,19 +51,19 @@ void main() {
     if (app.recovering) {
       await t.pump();
     } else {
-      await t.pumpAndSettle();
+      await t.pumpWorkspace();
     }
     // The test binding reports layout exceptions with the offending widget.
     expect(find.byType(MeetingApp), findsOneWidget, reason: size.toString());
   }
 
   Future<void> tap(WidgetTester t, Finder finder) async {
-    await t.pumpAndSettle();
+    await t.pumpWorkspace();
     await t.ensureVisible(finder);
-    await t.pumpAndSettle();
+    await t.pumpWorkspace();
     expect(finder.hitTestable(), findsWidgets);
     await t.tap(finder);
-    await t.pumpAndSettle();
+    await t.pumpWorkspace();
   }
 
   Finder field(String key) => find.byKey(ValueKey(key));
@@ -182,13 +183,32 @@ void main() {
     },
   );
   for (final w in [320, 599, 600, 1024]) {
-    testWidgets('UI-07 · logout from shared account at $w', (t) async {
+    testWidgets('UI-07 · avatar menu logs out below profile at $w', (t) async {
       signedIn();
       await render(t, Size(w.toDouble(), 640));
       await tap(t, find.byTooltip('Tài khoản'));
-      await tap(t, find.text('Đăng xuất').last);
-      expect(api.calls.single['action'], 'LOGOUT');
-      expect(find.text('Chào mừng bạn'), findsOneWidget);
+      expect(
+        find.descendant(of: field('header-menu'), matching: find.byType(ListTile)),
+        findsNWidgets(3),
+      );
+      expect(find.text('Xóa lịch sử'), findsNothing);
+      expect(find.text('Cài đặt'), w >= 980 ? findsOneWidget : findsNothing);
+      expect(find.text('Thiết lập tài khoản'), findsOneWidget);
+      final wasDark = app.darkMode;
+      await tap(t, find.text(wasDark ? 'Giao diện sáng' : 'Giao diện tối'));
+      expect(app.darkMode, !wasDark);
+      await tap(t, find.byTooltip('Tài khoản'));
+      await tap(t, find.text(wasDark ? 'Giao diện tối' : 'Giao diện sáng'));
+      expect(app.darkMode, wasDark);
+      await tap(t, find.byTooltip('Tài khoản'));
+      expect(
+        t.getTopLeft(find.text('Đăng xuất')).dy,
+        greaterThan(t.getBottomLeft(find.text('Thiết lập tài khoản')).dy),
+      );
+      await tap(t, find.text('Đăng xuất'));
+      expect(api.calls.last['action'], 'LOGOUT');
+      expect(app.user, isNull);
+      await t.pumpWidget(const SizedBox());
     });
   }
 
@@ -226,7 +246,7 @@ void main() {
     await render(t, const Size(1440, 1000));
     final strip = field('recent-rooms');
     await t.ensureVisible(strip);
-    await t.pumpAndSettle();
+    await t.pumpWorkspace();
     final first = t.getRect(field('recent-MMR-CODE0'));
     for (var i = 1; i < 5; i++) {
       final next = t.getRect(field('recent-MMR-CODE$i'));
@@ -268,14 +288,14 @@ void main() {
     for (final width in [1024.0, 1280.0, 1366.0, 1536.0]) {
       await render(t, Size(width, 768));
       await t.ensureVisible(strip);
-      await t.pumpAndSettle();
+      await t.pumpWorkspace();
       final first = t.getRect(field('recent-MMR-CODE0'));
       final last = t.getRect(field('recent-MMR-CODE4'));
       expect(last.top, first.top);
       expect(last.right, lessThanOrEqualTo(width));
       for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.touch]) {
         await t.dragFrom(t.getCenter(strip), const Offset(-480, 0), kind: kind);
-        await t.pumpAndSettle();
+        await t.pumpWorkspace();
         expect(t.getRect(field('recent-MMR-CODE0')), first);
         expect(field('recent-MMR-CODE5'), findsNothing);
       }
@@ -283,7 +303,7 @@ void main() {
     expect(find.text('Bạn đã sẵn sàng?'), findsNothing);
     await tap(t, field('view-all-recent'));
     await t.enterText(field('recent-dialog-search'), 'code7');
-    await t.pumpAndSettle();
+    await t.pumpWorkspace();
     expect(find.textContaining('MMR-CODE'), findsNothing);
     expect(
       find.descendant(
@@ -293,7 +313,7 @@ void main() {
       findsOneWidget,
     );
     await t.enterText(field('recent-dialog-search'), 'khong-ton-tai');
-    await t.pumpAndSettle();
+    await t.pumpWorkspace();
     expect(find.text('Không tìm thấy phòng phù hợp'), findsOneWidget);
     await tap(t, find.byTooltip('Đóng danh sách phòng'));
     expect(find.byTooltip('Làm mới danh sách phòng'), findsNothing);
@@ -316,7 +336,7 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets('Room history keeps options off the recent cards', (t) async {
+  testWidgets('Settings keeps local history intact without the history and logout card', (t) async {
     signedIn();
     app.meetingHistory = [
       {
@@ -329,15 +349,14 @@ void main() {
     ];
     await render(t, const Size(1440, 900));
     expect(find.byTooltip('Tùy chọn phòng'), findsNothing);
-    await tap(t, find.byTooltip('Tài khoản'));
-    await tap(t, find.text('Lịch sử'));
-    expect(find.text('Mở lại'), findsOneWidget);
-    await render(t, const Size(320, 568));
-    await tap(t, find.byTooltip('Tùy chọn phòng'));
-    expect(find.text('Sao chép mã phòng'), findsOneWidget);
-    await tap(t, find.text('Xóa khỏi lịch sử'));
-    await tap(t, find.text('Hủy'));
-    expect(app.meetingHistory, hasLength(1));
+    await tap(t, find.byTooltip('Cài đặt'));
+    for (final size in [const Size(1440, 900), const Size(320, 568)]) {
+      await render(t, size);
+      expect(find.text('Quản lý thông báo'), findsOneWidget);
+      expect(find.text('Lịch sử cuộc họp'), findsNothing);
+      expect(find.text('Đăng xuất'), findsNothing);
+      expect(app.meetingHistory, hasLength(1));
+    }
     await t.pumpWidget(const SizedBox());
   });
 
@@ -373,20 +392,16 @@ void main() {
     );
     expect(photo, findsOneWidget);
     final lobbyPhotoRect = t.getRect(photo);
-    for (final label in ['Lịch', 'Cài đặt', 'Bản ghi']) {
+    expect(lobbyPhotoRect.top, 0);
+    expect(lobbyPhotoRect.contains(t.getCenter(field('brand-wordmark'))), isTrue);
+    for (final label in ['Lịch', 'Cài đặt', 'Khám phá']) {
       await tap(t, find.byTooltip(label));
       expect(photo, findsOneWidget, reason: label);
       expect(t.getRect(photo), lobbyPhotoRect, reason: label);
     }
-    await tap(t, find.byTooltip('Tài khoản'));
-    await tap(t, find.text('Lịch sử'));
-    expect(photo, findsNothing);
-    await tap(t, find.byTooltip('Khám phá'));
     expect(find.byKey(const ValueKey('effects-studio')), findsOneWidget);
-    expect(photo, findsOneWidget);
     await tap(t, find.byTooltip('Tài khoản'));
-    await tap(t, find.text('Lịch sử'));
-    expect(find.text('Lịch sử cuộc họp'), findsOneWidget);
+    await tap(t, find.text('Thiết lập tài khoản').last);
     expect(photo, findsNothing);
     await t.pumpWidget(const SizedBox());
   });
@@ -395,6 +410,19 @@ void main() {
     signedIn();
     await render(t, const Size(1440, 900));
     expect(find.byKey(const ValueKey('workspace-pill-sidebar')), findsNothing);
+    expect(find.text('Bản ghi'), findsNothing);
+    await tap(t, find.byIcon(Icons.notifications_outlined).first);
+    expect(find.text('Đánh dấu đã đọc tất cả'), findsOneWidget);
+    expect(t.getTopLeft(find.text('Thông báo')).dy, lessThan(128));
+    await t.tapAt(const Offset(20, 380));
+    await t.pumpAndSettle();
+    expect(find.text('Đánh dấu đã đọc tất cả'), findsNothing);
+    await tap(t, find.byTooltip('Tài khoản'));
+    expect(find.text('Đăng xuất'), findsOneWidget);
+    expect(find.text('Xóa lịch sử'), findsNothing);
+    expect(find.text('Cài đặt'), findsOneWidget);
+    await t.tapAt(const Offset(20, 380));
+    await t.pumpAndSettle();
     await tap(t, find.byTooltip('Cài đặt'));
     for (final label in [
       'Giao diện',
@@ -418,16 +446,16 @@ void main() {
     await tap(t, find.byTooltip('Khám phá'));
     expect(find.byKey(const ValueKey('effects-studio')), findsOneWidget);
     await tap(t, find.byTooltip('Tài khoản'));
-    await tap(t, find.text('Lịch sử'));
-    expect(find.text('Lịch sử cuộc họp'), findsOneWidget);
-    await tap(t, find.byTooltip('Tài khoản'));
     await tap(t, find.text('Thiết lập tài khoản').last);
     expect(find.text('Lưu thay đổi'), findsOneWidget);
+    expect(find.text('Đăng xuất'), findsNothing);
     await render(t, const Size(600, 352));
     await tap(t, find.byTooltip('Tài khoản'));
-    await tap(t, find.text('Đăng xuất').last);
-
-    expect(api.calls.last['action'], 'LOGOUT');
+    expect(
+        find.descendant(of: field('header-menu'), matching: find.byType(ListTile)),
+        findsNWidgets(3),
+      );
+    expect(find.text('Xóa lịch sử'), findsNothing);
     await t.pumpWidget(const SizedBox());
   });
 
@@ -604,7 +632,15 @@ void main() {
           await render(t, size);
         }
         await render(t, const Size(320, 568));
+        Future<void> showFooter() async {
+          final reveal = find.byKey(const ValueKey('meeting-footer-reveal'));
+          if (reveal.evaluate().isNotEmpty) {
+            await t.tap(reveal);
+            await t.pumpAndSettle();
+          }
+        }
         for (final camera in [true, false]) {
+          await showFooter();
           await tap(
             t,
             find.byTooltip(camera ? 'Chọn camera' : 'Chọn micro và loa'),
@@ -617,6 +653,7 @@ void main() {
           await tap(t, find.byTooltip('Đóng').last);
           expect(app.media.publishing, isEmpty);
         }
+        await showFooter();
         await tap(t, find.byTooltip('Cài đặt'));
         expect(find.text('Chia sẻ màn hình'), findsOneWidget);
         expect(find.text('Giơ tay'), findsOneWidget);

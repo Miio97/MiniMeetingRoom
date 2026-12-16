@@ -235,6 +235,7 @@ public final class MeetingScreen extends BorderPane {
     private ScreenSourceDialog screenPicker;
     private FloatingShareControls floatingShare;
     private javafx.scene.image.ImageView screenImage;
+    private ScreenAnnotationOverlay screenOverlay;
     private CheckBox systemAudioToggle;
     private final javafx.beans.value.ChangeListener<Boolean> systemAudioListener =
             (o, b, a) -> {
@@ -410,13 +411,18 @@ public final class MeetingScreen extends BorderPane {
             });
             participantPanel.pictures(manager.pictures());
             admissions.pictures(manager.pictures());
+            var isHost = javafx.beans.binding.Bindings.createBooleanBinding(
+                    mediaSession::isHost, mediaSession.roomProperty());
             var invite = Ui.button("Mời qua email", "secondary", () -> InboxView.compose(manager));
-            invite.visibleProperty().bind(javafx.beans.binding.Bindings.createBooleanBinding(
-                    mediaSession::isHost, mediaSession.roomProperty()));
-            invite.managedProperty().bind(invite.visibleProperty());
+            invite.setMaxWidth(Double.MAX_VALUE);
+            HBox.setHgrow(invite, Priority.ALWAYS);
+            var actions = Ui.row(8, invite);
+            actions.getStyleClass().add("meeting-host-actions");
+            actions.visibleProperty().bind(isHost);
+            actions.managedProperty().bind(isHost);
             var queue = participantPanel.getTop();
             participantPanel.setTop(null);
-            participantPanel.setTop(Ui.column(6, invite, queue));
+            participantPanel.setTop(Ui.column(8, actions, queue));
         }
         Tab participants = new Tab("Thành viên", participantPanel);
         filePanel = new FilePanel(manager, this::fileArrived);
@@ -467,9 +473,10 @@ public final class MeetingScreen extends BorderPane {
                         this::deviceSettings,
                         this::leave);
         controls.compact();
+        var effects = new IconButton("effects", "Hiệu ứng camera");
+        effects.setId("meeting-effects");
+        effects.setOnAction(e -> ExploreScreen.open(manager, mediaController));
         if (videoRoom) {
-            controls.addExtra("effects", "Hiệu ứng camera",
-                    () -> ExploreScreen.open(manager, mediaController)).setId("meeting-effects");
             reactionButton = controls.addExtra("smile", "Cảm xúc", this::showReactions);
             reactionButton.setId("meeting-reaction");
             handButton = controls.addExtra("hand", "Giơ tay", this::toggleHand);
@@ -509,7 +516,7 @@ public final class MeetingScreen extends BorderPane {
             StackPane.setAlignment(persistentRecording, Pos.TOP_LEFT);
             StackPane.setMargin(persistentRecording, new Insets(8, 12, 0, 12));
         }
-        bottom = videoRoom ? new MeetingToolbar(controls, null, layoutMenu(), boardButton, documentButton, gameButton, recordingControls)
+        bottom = videoRoom ? new MeetingToolbar(controls, null, layoutMenu(), boardButton, documentButton, gameButton, recordingControls, effects)
                 : new MeetingToolbar(controls, null);
         setBottom(bottom);
         addEventFilter(javafx.scene.input.MouseEvent.MOUSE_MOVED, event -> {
@@ -845,6 +852,10 @@ public final class MeetingScreen extends BorderPane {
         activeLayoutKey = nextKey;
         if (recordingControls != null) recordingControls.setRecordingShare(null);
         activeVideoTiles.clear();
+        if (screenOverlay != null) {
+            screenOverlay.close();
+            screenOverlay = null;
+        }
         if (screenImage != null) {
             screenImage.imageProperty().unbind();
             screenImage = null;
@@ -942,6 +953,8 @@ public final class MeetingScreen extends BorderPane {
                         .imageProperty()
                         .bind(mediaController.screen().frames(screenOwner).imageProperty());
                 shared.getChildren().add(screenImage);
+                screenOverlay = new ScreenAnnotationOverlay(mediaSession, screenImage);
+                shared.getChildren().add(screenOverlay);
             }
             HBox badge =
                     Ui.row(
@@ -1499,6 +1512,7 @@ public final class MeetingScreen extends BorderPane {
         manager.authClient().stopNetworkMonitoring(network);
         if (videoRoom) mediaSession.networkMonitor(null);
         if (screenPicker != null) screenPicker.close();
+        if (screenOverlay != null) { screenOverlay.close(); screenOverlay = null; }
         if (screenImage != null) screenImage.imageProperty().unbind();
         if (cameraSettings != null) {
             cameraSettings.close();

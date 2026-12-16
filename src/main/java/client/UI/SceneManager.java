@@ -777,6 +777,9 @@ public final class SceneManager {
                 case "ADMISSION_REJECTED" -> "Chủ phòng đã từ chối yêu cầu tham gia.";
                 case "QUEUE_FULL" -> "Danh sách chờ đã đầy.";
                 case "INVITATION_EXPIRED" -> "Lời mời đã hết hạn. Hãy nhờ chủ phòng mời lại.";
+                case "PIN_ALREADY_SET" -> "PIN đã được cập nhật. Hãy bấm Xem PIN.";
+                case "PIN_KEY_UNAVAILABLE" -> "Máy chủ không đọc được PIN đã mã hóa.";
+                case "PIN_UNAVAILABLE" -> "Không thể xem lại PIN của phòng này.";
                 case "WRONG_PIN" -> "PIN phòng không đúng.";
                 case "P2P_FILE_UNAVAILABLE" ->
                         "Tệp không còn được chia sẻ. Hãy liên hệ người gửi.";
@@ -948,7 +951,7 @@ public final class SceneManager {
         if (current instanceof MeetingScreen && roomJoined) meeting();
         else if (current instanceof PreJoinScreen && roomJoined) preJoin(roomInfo);
         else if (current instanceof LobbyScreen) lobby();
-        else if (current instanceof ExploreScreen) explore();
+        else if (current instanceof ExploreWorkspace) explore();
         else if (current instanceof SettingsScreen) settingsAccount();
     }
 
@@ -1118,17 +1121,8 @@ public final class SceneManager {
             logout();
             return;
         }
-        boolean restoreWindow = stage.isShowing() && (stage.isMaximized() || stage.isFullScreen());
-        // Windows có thể áp lại kích thước Lobby sau sự kiện unmaximize.
-        // Ẩn cửa sổ khi thoát trạng thái mở rộng để dựng lại ở kích thước Auth.
-        if (restoreWindow) stage.hide();
-        stage.setMinWidth(0);
-        stage.setMinHeight(0);
-        stage.setFullScreen(false);
-        stage.setMaximized(false);
         AuthScreen view = new AuthScreen(this);
         show(view, 1280, 790, true, view::dispose);
-        if (restoreWindow) stage.show();
         if (!initialSessionChecked) {
             initialSessionChecked = true;
             try {
@@ -1247,11 +1241,11 @@ public final class SceneManager {
     }
 
     public void requestOpenSchedule(
-            String code, String pin, Consumer<RoomInfo> success, Consumer<Throwable> failure) {
+            String code, Consumer<RoomInfo> success, Consumer<Throwable> failure) {
         var session = sfuSession();
         invalidateSchedule();
         deliverMeetingRoom(
-                session.openSchedule(code, pin).thenCompose(preview -> session.join(false, false)),
+                session.openSchedule(code).thenCompose(preview -> session.join(false, false)),
                 success, failure);
     }
 
@@ -1412,9 +1406,7 @@ public final class SceneManager {
     }
 
     private void workspace(Workspace view) {
-        boolean keepSize = stage.getScene() != null && stage.getScene().getRoot() instanceof Workspace;
-        show(view, keepSize ? (int) stage.getWidth() : 1280,
-                keepSize ? (int) stage.getHeight() : 790, true, view::dispose);
+        show(view, 1280, 790, true, view::dispose);
     }
 
     public void history() {
@@ -1430,10 +1422,7 @@ public final class SceneManager {
     }
 
     public void explore() {
-        if (hasSession()) {
-            var view = new ExploreScreen(this, null);
-            show(view, 1280, 800, true, view::dispose);
-        }
+        if (hasSession()) workspace(new ExploreWorkspace(this));
     }
 
     public void settings() {
@@ -1579,6 +1568,8 @@ public final class SceneManager {
     private void show(Parent root, int width, int height, boolean resize, Runnable onDispose) {
         dispose();
         cleanup = onDispose;
+        boolean keepWindow = stage.isShowing() && !roomWindowExpanded
+                && (root instanceof Workspace || root instanceof AuthScreen);
         var area = WindowPlacement.visualArea(stage);
         var bounds = WindowPlacement.centered(area, width, height);
         boolean roomView =
@@ -1598,8 +1589,6 @@ public final class SceneManager {
             stage.setFullScreen(false);
             stage.setMaximized(false);
         }
-        stage.setMinWidth(0);
-        stage.setMinHeight(0);
         stage.setResizable(resize || roomView);
         Scene scene = stage.getScene();
         // Screen roots follow the preference even before they belong to a Scene.
@@ -1610,6 +1599,12 @@ public final class SceneManager {
             ThemeManager.attachScene(scene);
             scene.getStylesheets()
                     .add(SceneManager.class.getResource("/styles/app.css").toExternalForm());
+            scene.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, event -> {
+                if (event.getCode() == javafx.scene.input.KeyCode.F11) {
+                    stage.setFullScreen(!stage.isFullScreen());
+                    event.consume();
+                }
+            });
             stage.setScene(scene);
         } else {
             ThemeManager.attachScene(scene);
@@ -1619,10 +1614,15 @@ public final class SceneManager {
         double minHeight = roomView && root instanceof PreJoinScreen ? 480 : resize ? 650 : 0;
         stage.setMinWidth(Math.min(minWidth, bounds.getWidth()));
         stage.setMinHeight(Math.min(minHeight, bounds.getHeight()));
+        // Changing tabs must not resize, recenter or fade the whole window.
+        if (keepWindow) {
+            placeWindow = () -> {};
+            return;
+        }
         placeWindow =
                 () -> {
                     if (closing || stage.getScene().getRoot() != root) return;
-                    if (roomView) {
+                    if (roomView && !stage.isFullScreen()) {
                         stage.setMaximized(true);
                         return;
                     }

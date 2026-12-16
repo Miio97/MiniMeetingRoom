@@ -90,7 +90,7 @@ class _DashboardPreview extends AppController {
     String title,
     String start, {
     String roomType = 'MEETING',
-    String pin = '',
+    bool requirePin = true,
   }) async {
     extra.add({
       'title': title,

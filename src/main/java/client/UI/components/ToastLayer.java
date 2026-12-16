@@ -1,7 +1,11 @@
 package client.UI.components;
 
 import common.meeting.Participant;
+import javafx.animation.FadeTransition;
+import javafx.animation.Interpolator;
+import javafx.animation.ParallelTransition;
 import javafx.animation.PauseTransition;
+import javafx.animation.TranslateTransition;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.*;
@@ -18,6 +22,7 @@ public final class ToastLayer extends VBox {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm");
     private final Set<Long> dismissed = new HashSet<>();
     private final Map<Node, PauseTransition> timers = new HashMap<>();
+    private final Map<Node, ParallelTransition> animations = new HashMap<>();
     private List<Participant> waiting = List.of();
     private BiConsumer<String, Long> command;
     private boolean locked, busy;
@@ -110,6 +115,7 @@ public final class ToastLayer extends VBox {
         request.getChildren().add(actions);
         pending(busy);
         getChildren().addFirst(request);
+        animateIn(request);
         trim();
     }
 
@@ -157,6 +163,7 @@ public final class ToastLayer extends VBox {
         VBox card = card(kind, IconButton.icon(icon), title, body, onClick);
         card.getProperties().put("notice-key", key);
         getChildren().add(card);
+        animateIn(card);
         trim();
         var timer = new PauseTransition(Duration.seconds(switch (kind) {
             case "copied", "success" -> 3;
@@ -214,6 +221,27 @@ public final class ToastLayer extends VBox {
         return card;
     }
 
+    private void animateIn(Node card) {
+        card.setOpacity(0);
+        card.setTranslateX(24);
+        var fade = new FadeTransition(Duration.millis(200), card);
+        fade.setFromValue(0);
+        fade.setToValue(1);
+        fade.setInterpolator(Interpolator.EASE_OUT);
+        var slide = new TranslateTransition(Duration.millis(220), card);
+        slide.setFromX(24);
+        slide.setToX(0);
+        slide.setInterpolator(Interpolator.EASE_OUT);
+        var enter = new ParallelTransition(fade, slide);
+        animations.put(card, enter);
+        enter.setOnFinished(e -> {
+            animations.remove(card);
+            card.setOpacity(1);
+            card.setTranslateX(0);
+        });
+        enter.play();
+    }
+
     private void trim() {
         while (getChildren().size() > 3) remove(getChildren().get(request == null ? 0 : 1));
     }
@@ -221,6 +249,8 @@ public final class ToastLayer extends VBox {
     private void remove(Node card) {
         var timer = timers.remove(card);
         if (timer != null) timer.stop();
+        var anim = animations.remove(card);
+        if (anim != null) anim.stop();
         if (card == error) error = null;
         getChildren().remove(card);
     }
@@ -228,6 +258,8 @@ public final class ToastLayer extends VBox {
     public void dispose() {
         timers.values().forEach(PauseTransition::stop);
         timers.clear();
+        animations.values().forEach(ParallelTransition::stop);
+        animations.clear();
         error = request = null;
         current = null;
         getChildren().clear();

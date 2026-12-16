@@ -103,7 +103,7 @@ public final class HistoryScreen extends BorderPane {
                                                         meeting.name(),
                                                         meeting.code(),
                                                         meeting.people(),
-                                                        meeting.minutes()));
+                                                        meeting.minutes(), meeting.host()));
                         detail.setMinWidth(85);
                         HBox row = Ui.row(14, Ui.avatar(meeting.name(), 40), text, role, detail);
                         row.getStyleClass().add("room-row");
@@ -130,7 +130,7 @@ public final class HistoryScreen extends BorderPane {
     }
 
     public static void showDetails(
-            SceneManager manager, String name, String code, int people, int minutes) {
+            SceneManager manager, String name, String code, int people, int minutes, boolean host) {
         Dialog<Void> dialog = new Dialog<>();
         dialog.initOwner(manager.stage());
         dialog.setTitle("Chi tiết cuộc họp");
@@ -145,6 +145,7 @@ public final class HistoryScreen extends BorderPane {
                         Ui.label("09:30 · Hoàng Nam: Chào mọi người, cùng bắt đầu nhé!", "muted"),
                         Ui.label("09:31 · Thảo Linh: Mình đã gửi bản thiết kế mới.", "muted"),
                         Ui.label("09:32 · Bạn: Cảm ơn, chúng ta cùng xem qua nhé.", "muted"));
+        if (host) content.getChildren().add(1, RoomPinView.button(manager, code));
         content.setPrefWidth(480);
         dialog.getDialogPane().setContent(content);
         dialog.getDialogPane()

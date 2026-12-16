@@ -21,7 +21,7 @@ final class ScheduledRoomReminders implements AutoCloseable {
     private final JakartaOtpMailSender mail = new JakartaOtpMailSender();
 
     ScheduledRoomReminders(RoomRepository repository, String instance, Clock clock,
-            server.auth.Inbox inbox, Function<RoomRepository.Reminder, String> legacyPin) {
+            server.auth.Inbox inbox, Function<RoomRepository.Reminder, String> pinForEmail) {
         worker.scheduleWithFixedDelay(() -> {
             try {
                 while (!Thread.currentThread().isInterrupted()) {
@@ -39,7 +39,7 @@ final class ScheduledRoomReminders implements AutoCloseable {
                                         + "\nGiờ bắt đầu: " + VIETNAM_TIME.format(reminder.start())
                                         + " (giờ Việt Nam)"
                                         + "\nMã phòng: " + reminder.code()
-                                        + legacyPin.apply(reminder)
+                                        + pinForEmail.apply(reminder)
                                         + "\n\nĐăng nhập Mini Meeting Room và chọn Lịch hẹn để mở phòng.");
                         repository.completeReminder(reminder.appointment(), clock.instant());
                     } catch (MailDeliveryException | RoomException failure) {

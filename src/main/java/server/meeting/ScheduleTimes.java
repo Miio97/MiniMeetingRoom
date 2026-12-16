@@ -9,7 +9,7 @@ import java.util.List;
 
 final class ScheduleTimes {
     static final Duration REMINDER_LEAD = Duration.ofMinutes(10);
-    static final Duration OPEN_WINDOW = Duration.ofMinutes(10);
+    static final Duration OPEN_WINDOW = common.meeting.ScheduledMeeting.OPEN_WINDOW;
     private static final Duration MINIMUM_LEAD = Duration.ofMinutes(15);
     private static final ZoneId VIETNAM = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final long SLOT_SECONDS = Duration.ofMinutes(15).toSeconds();

@@ -34,10 +34,9 @@ final class LobbyBookingDialog extends LobbyDialog<LocalDate> {
         var header = Ui.row(10, Ui.label(getTitle(), "subtitle"), Ui.spacer(), date, refresh);
         form = new BookingForm(this::book, header, cancelButton("Đóng"));
         getDialogPane().setContent(form);
-        resizeOnVisibility(form.pin);
         date.setOnAction(e -> load());
         setOnShown(e -> load());
-        setOnHidden(e -> { revision++; form.pin.clear(); });
+        setOnHidden(e -> { revision++; });
     }
 
     private static LocalDate day(String instant) {
@@ -75,7 +74,7 @@ final class LobbyBookingDialog extends LobbyDialog<LocalDate> {
         if (slot == null || !day(slot).equals(selected)) return;
         pending = true;
         form.setDisable(true);
-        manager.sfuSession().bookSchedule(form.title.getText().strip(), slot, form.secret(), form.types.code())
+        manager.sfuSession().bookSchedule(form.title.getText().strip(), slot, form.protect.isSelected(), form.types.code())
                 .whenComplete((meeting, failure) -> Platform.runLater(() -> {
                     pending = false;
                     if (!isShowing()) return;

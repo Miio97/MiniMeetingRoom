@@ -7,6 +7,8 @@ import 'package:minimeeting_web/core/api_client.dart';
 import 'package:minimeeting_web/state/app_controller.dart';
 import 'package:minimeeting_web/ui/meeting_app.dart';
 
+import 'workspace_pump.dart';
+
 DateTime vietnamDay(DateTime instant) {
   final day = instant.toUtc().add(const Duration(hours: 7));
   return DateTime.utc(day.year, day.month, day.day);
@@ -22,8 +24,23 @@ class CalendarController extends AppController {
   }
   final days = <String?>[];
   final items = <JsonMap>[];
-  String? bookedPin;
-  String? openedCode, openedPin;
+  bool? bookedPin;
+  String? openedCode;
+  String? requestedPinCode;
+  String? savedPin = '012345';
+  @override
+  Future<void> resetSchedulePin(String code) async {
+    expect(code, 'MMR-DETAILS');
+    savedPin = '045678';
+  }
+
+  @override
+  Future<String> viewRoomPin(String code) async {
+    requestedPinCode = code;
+    if (savedPin == null) throw const MeetingException('PIN_UNAVAILABLE');
+    return savedPin!;
+  }
+
   bool fail = false;
   Completer<JsonMap>? pending;
   JsonMap data(String? day) => {
@@ -50,9 +67,9 @@ class CalendarController extends AppController {
     String title,
     String start, {
     String roomType = 'MEETING',
-    String pin = '',
+    bool requirePin = true,
   }) async {
-    bookedPin = pin;
+    bookedPin = requirePin;
     items.add({
       'title': title,
       'roomType': roomType,
@@ -83,9 +100,8 @@ class CalendarController extends AppController {
   }
 
   @override
-  Future<void> openSchedule(String code, String pin) async {
+  Future<void> openSchedule(String code) async {
     openedCode = code;
-    openedPin = pin;
   }
 }
 
@@ -101,14 +117,14 @@ void main() {
   Future<void> render(WidgetTester t, Size size) async {
     await t.binding.setSurfaceSize(size);
     await t.pumpWidget(MeetingApp(controller: app));
-    await t.pumpAndSettle();
+    await t.pumpWorkspace();
   }
 
   Future<void> tap(WidgetTester t, Finder f) async {
     await t.ensureVisible(f);
-    await t.pumpAndSettle();
+    await t.pumpWorkspace();
     await t.tap(f);
-    await t.pumpAndSettle();
+    await t.pumpWorkspace();
   }
 
   Finder calendar() => find.byKey(const ValueKey('lobby-week-schedule'));
@@ -136,7 +152,7 @@ void main() {
       expect(find.text('Meeting 2').hitTestable(), findsNothing);
     }
     await t.drag(find.text('Meeting 1'), const Offset(0, -100));
-    await t.pumpAndSettle();
+    await t.pumpWorkspace();
     expect(find.text('Meeting 2').hitTestable(), findsOneWidget);
     expect(find.byTooltip('Tuần sau').hitTestable(), findsOneWidget);
     await t.pumpWidget(const SizedBox());
@@ -148,16 +164,11 @@ void main() {
       await tap(t, find.byTooltip('Lịch'));
       await tap(t, find.byTooltip('Tháng sau'));
       const names = {
-        'EDUCATION': 'Học tập',
-        'TEAM': 'Làm việc nhóm',
-        'PRESENTATION': 'Thuyết trình',
-        'IDEA': 'Thảo luận ý tưởng',
-        'INTERVIEW': 'Phỏng vấn',
-        'ENTERTAINMENT': 'Giải trí',
-        'SCHEDULE': 'Lịch hẹn',
-        'PERSONAL': 'Phòng cá nhân',
-        'MEETING': 'Họp thông thường',
-        'DEVELOPMENT': 'Lập trình',
+        'MEETING': 'Họp nhóm',
+        'PERSONAL': 'Cá nhân',
+        'SOCIAL': 'Giải trí',
+        'CLASSROOM': 'Giảng dạy',
+        'WEBINAR': 'Hội thảo',
       };
       for (final e in names.entries) {
         await tap(t, find.byKey(ValueKey('room-type-${e.key}')));
@@ -167,18 +178,20 @@ void main() {
         find.byKey(const ValueKey('quick-title')),
         'Đọc mã nguồn',
       );
-      await t.pumpAndSettle();
+      await t.pumpWorkspace();
       await tap(t, find.byKey(const ValueKey('quick-add')));
-      expect(app.bookedPin, isEmpty);
-      expect(app.items.single['roomType'], 'DEVELOPMENT');
+      expect(app.bookedPin, isTrue);
+      expect(app.items.single['roomType'], 'WEBINAR');
       expect(DateTime.parse(app.items.single['startsAt']).toUtc().hour, 2);
       await tap(t, find.byTooltip('Sảnh chính'));
       await tap(t, find.byTooltip('Lịch'));
-      expect(find.byTooltip('Lập trình'), findsWidgets);
+      expect(find.byTooltip('Hội thảo'), findsWidgets);
       await t.pumpWidget(const SizedBox());
     },
   );
-  testWidgets('Quick schedule validates optional PIN and clears it', (t) async {
+  testWidgets('Quick schedule allows explicitly disabling automatic PIN', (
+    t,
+  ) async {
     await render(t, const Size(1366, 768));
     await tap(t, find.byTooltip('Lịch'));
     await tap(t, find.byTooltip('Tháng sau'));
@@ -188,24 +201,20 @@ void main() {
     await t.enterText(find.byKey(const ValueKey('quick-title')), 'Họp nhóm');
     expect(pin, findsNothing);
     await tap(t, toggle);
-    await t.enterText(pin, '123');
-    await tap(t, add);
-    expect(app.items, isEmpty);
-    expect(find.text('PIN phải gồm 4–6 chữ số.'), findsOneWidget);
-    await tap(t, toggle);
-    await tap(t, toggle);
-    expect(t.widget<TextField>(pin).controller!.text, isEmpty);
-    await t.enterText(pin, '012345');
-    await tap(t, add);
-    expect(app.bookedPin, '012345');
     expect(pin, findsNothing);
+    await tap(t, add);
+    expect(app.bookedPin, isFalse);
     await t.pumpWidget(const SizedBox());
   });
   testWidgets('Instant room creation uses the same type picker', (t) async {
     await render(t, const Size(1440, 900));
     await tap(t, find.text('Tạo phòng mới').first);
-    await tap(t, find.byKey(const ValueKey('room-type-EDUCATION')));
-    expect(find.text('Học tập'), findsOneWidget);
+    expect(find.textContaining('Một ô nổi'), findsNothing);
+    await tap(t, find.byKey(const ValueKey('room-type-PERSONAL')));
+    expect(find.text('2 người').hitTestable(), findsOneWidget);
+    await tap(t, find.byKey(const ValueKey('room-type-CLASSROOM')));
+    expect(find.text('10 người').hitTestable(), findsOneWidget);
+    expect(find.text('Giảng dạy'), findsOneWidget);
     await tap(t, find.text('Hủy'));
     await t.pump(const Duration(milliseconds: 300));
     await t.pumpWidget(const SizedBox());
@@ -357,45 +366,148 @@ void main() {
     await tap(t, find.widgetWithText(FilledButton, 'Đặt lịch'));
     await tap(t, find.byTooltip('Quản lý lịch hẹn'));
     await tap(t, find.text('Chỉnh sửa'));
-    await t.enterText(input, 'Phiên 2');
-    await tap(t, find.byKey(const ValueKey('room-type-IDEA')));
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byKey(const ValueKey('quick-cancel-edit')), findsOneWidget);
+    await t.enterText(find.byKey(const ValueKey('quick-title')), 'Phiên 2');
+    await tap(t, find.byKey(const ValueKey('room-type-SOCIAL')));
     await tap(t, find.text('Lưu thay đổi'));
     expect(app.items.single['title'], 'Phiên 2');
-    expect(app.items.single['roomType'], 'IDEA');
-    await tap(t, find.byTooltip('Quản lý lịch hẹn'));
-    await tap(t, find.text('Hủy lịch hẹn'));
+    expect(app.items.single['roomType'], 'SOCIAL');
+    expect(find.byKey(const ValueKey('quick-cancel-edit')), findsNothing);
+    await tap(t, find.text('Phiên 2').first);
+    await tap(t, find.text('Hủy lịch'));
     expect(app.items, isNotEmpty);
     await tap(t, find.text('Xác nhận hủy'));
     expect(app.items, isEmpty);
     await t.pumpWidget(const SizedBox());
   });
-  testWidgets('Meeting details preserve code and require PIN before opening', (
+  testWidgets('Host can add a PIN to an upcoming unprotected meeting', (
     t,
   ) async {
-    final start = vietnamDay(DateTime.now()).add(const Duration(hours: 3));
     app.items.add({
-      'title': 'Họp nhóm',
-      'joinCode': 'existing',
-      'startsAt': start.toIso8601String(),
+      'title': 'Chưa bảo vệ',
+      'joinCode': 'MMR-DETAILS',
+      'startsAt': DateTime.now()
+          .toUtc()
+          .add(const Duration(days: 1))
+          .toIso8601String(),
+      'reserved': true,
+      'hasPin': false,
     });
-    await render(t, const Size(390, 844));
-    await tap(t, find.byKey(const ValueKey('schedule-meeting-existing')));
-    await tap(t, find.widgetWithText(FilledButton, 'Mở phòng'));
-    expect(app.openedCode, isNull);
-    await t.enterText(
-      find
-          .descendant(
-            of: find.byType(AlertDialog),
-            matching: find.byType(TextField),
-          )
-          .last,
-      '1234',
-    );
-    await tap(t, find.widgetWithText(FilledButton, 'Mở phòng'));
-    expect(app.openedCode, 'existing');
-    expect(app.openedPin, '1234');
+    app.savedPin = '';
+    await render(t, const Size(1440, 900));
+    await tap(t, find.byTooltip('Lịch'));
+    await tap(t, find.text('Chưa bảo vệ').last);
+    await tap(t, find.textContaining('Chưa có PIN'));
+    expect(app.savedPin, isEmpty);
+    await tap(t, find.text('Tạo PIN'));
+    expect(find.textContaining('045678'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
   });
+  testWidgets(
+    'Upcoming details copy the room code and separate cancellation from editing',
+    (t) async {
+      final start = DateTime.now().toUtc().add(const Duration(days: 1));
+      app.items.add({
+        'title': 'Thi CSDLNC',
+        'joinCode': 'MMR-DETAILS',
+        'startsAt': start.toIso8601String(),
+        'roomType': 'CLASSROOM',
+        'reserved': true,
+        'hasPin': true,
+      });
+      final copied = <String>[];
+      final messenger = t.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied.add(call.arguments['text']);
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await render(t, const Size(1440, 900));
+      await tap(t, find.byTooltip('Lịch'));
+      await tap(t, find.text('Thi CSDLNC').last);
+      final dialog = find.byType(AlertDialog);
+      expect(dialog, findsOneWidget);
+      expect(find.text('Đóng'), findsNothing);
+      expect(find.text('Nhấn để sao chép'), findsNothing);
+      expect(find.text('Chưa đến giờ'), findsOneWidget);
+      expect(
+        t.getCenter(find.text('Hủy lịch')).dx,
+        lessThan(t.getCenter(find.text('Chỉnh sửa')).dx),
+      );
+      expect(
+        t.getCenter(find.text('Chỉnh sửa')).dx,
+        lessThan(t.getCenter(find.text('Mở phòng')).dx),
+      );
+      await tap(
+        t,
+        find.descendant(of: dialog, matching: find.text('Thi CSDLNC')),
+      );
+      await tap(
+        t,
+        find.descendant(
+          of: dialog,
+          matching: find.byIcon(Icons.school_outlined),
+        ),
+      );
+      expect(copied, ['MMR-DETAILS', 'MMR-DETAILS']);
+      expect(app.requestedPinCode, isNull);
+      await tap(t, find.text('Xem PIN'));
+      expect(app.requestedPinCode, 'MMR-DETAILS');
+      await tap(t, find.textContaining('012345'));
+      expect(find.textContaining('012345'), findsNothing);
+      await tap(t, find.text('Xem PIN'));
+      await t.pump(const Duration(seconds: 16));
+      expect(find.textContaining('012345'), findsNothing);
+      app.savedPin = null;
+      await tap(t, find.text('Xem PIN'));
+      await tap(t, find.textContaining('Đặt lại PIN'));
+      expect(app.savedPin, isNull);
+      await tap(t, find.text('Tạo PIN'));
+      expect(find.textContaining('045678'), findsOneWidget);
+      await t.tapAt(const Offset(12, 12));
+      await t.pumpWorkspace();
+      expect(dialog, findsNothing);
+      expect(app.items.single['joinCode'], 'MMR-DETAILS');
+      expect(app.openedCode, isNull);
+      await tap(t, find.text('Thi CSDLNC').last);
+      expect(dialog, findsOneWidget);
+      await tap(t, find.text('Hủy lịch'));
+      await tap(t, find.text('Giữ lịch'));
+      expect(app.items, hasLength(1));
+      await tap(t, find.text('Chỉnh sửa'));
+      expect(find.text('Lưu thay đổi'), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+    },
+  );
+  testWidgets(
+    'Host opens a PIN-protected scheduled room without entering the PIN',
+    (t) async {
+      app.items.add({
+        'title': 'Họp nhóm',
+        'joinCode': 'existing',
+        'hasPin': true,
+        'reserved': true,
+        'startsAt': DateTime.now().toUtc().toIso8601String(),
+      });
+      await render(t, const Size(390, 844));
+      await tap(t, find.byKey(const ValueKey('schedule-meeting-existing')));
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(TextField),
+        ),
+        findsNothing,
+      );
+      await tap(t, find.widgetWithText(FilledButton, 'Mở phòng'));
+      expect(app.openedCode, 'existing');
+      await t.pumpWidget(const SizedBox());
+    },
+  );
   testWidgets(
     'Loading, failure, retry and offline cannot look like an empty calendar',
     (t) async {
@@ -407,7 +519,7 @@ void main() {
       app.pending = null;
       app.fail = true;
       response.completeError(const MeetingException('CONNECTION_CLOSED'));
-      await t.pumpAndSettle();
+      await t.pumpWorkspace();
       expect(find.text('Không tải được lịch hẹn.'), findsOneWidget);
       app.fail = false;
       await tap(t, find.text('Thử lại lịch hẹn'));
