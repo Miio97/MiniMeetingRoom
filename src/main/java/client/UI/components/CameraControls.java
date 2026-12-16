@@ -21,6 +21,7 @@ public final class CameraControls extends VBox {
     private final boolean previewOnly;
     private final ComboBox<VideoDevice> cameras = new ComboBox<>();
     private final Button toggle;
+    private String startLabel = "Bật camera";
     private final Label status = Ui.label("", "error-text");
     private final javafx.beans.property.ReadOnlyBooleanWrapper permissionGranted =
             new javafx.beans.property.ReadOnlyBooleanWrapper();
@@ -313,6 +314,12 @@ public final class CameraControls extends VBox {
     }
 
     /** Rehome the existing toggle beside the preview, retaining its action and state. */
+    public Button separatePreviewToggle(String label) {
+        startLabel = label;
+        controls();
+        return separatePreviewToggle();
+    }
+
     public Button separatePreviewToggle() {
         ((javafx.scene.layout.HBox) getChildren().getFirst()).getChildren().remove(toggle);
         getChildren().setAll(Ui.field("Camera", cameras), status);
@@ -391,7 +398,7 @@ public final class CameraControls extends VBox {
         toggle.setText(
                 prompting
                         ? "Đang xin quyền…"
-                        : loading ? "Đang tải…" : active ? "Tắt camera" : "Bật camera");
+                        : loading ? "Đang tải…" : active ? "Tắt camera" : startLabel);
         toggle.setDisable(
                 !initialized || prompting || loading && !active && cameras.getItems().isEmpty());
         cameras.setDisable(

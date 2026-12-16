@@ -439,21 +439,25 @@ public final class MeetingSession implements AutoCloseable {
 
     private final List<ChatListener> chatListeners = new CopyOnWriteArrayList<>();
 
+    public record Visit(java.time.Instant at, Integer participants) {}
+
     public record CatalogUpdate(
             boolean snapshot,
             long revision,
             java.util.List<common.room.RoomInfo> rooms,
             java.util.Set<Long> removed,
             java.util.Set<Long> cleaning,
-            java.util.Set<Long> evicted) {}
+            java.util.Set<Long> evicted, java.util.Map<Long, Visit> visits) {}
 
     public final class CatalogWatch implements AutoCloseable {
         private final java.util.function.Consumer<CatalogUpdate> listener;
         private volatile java.util.Set<Long> focus;
+        private final boolean recent;
 
         private CatalogWatch(
                 java.util.function.Consumer<CatalogUpdate> listener,
-                java.util.Collection<Long> ids) {
+                java.util.Collection<Long> ids, boolean recent) {
+            this.recent = recent;
             this.listener = listener;
             focus = boundedFocus(ids);
         }
@@ -518,7 +522,12 @@ public final class MeetingSession implements AutoCloseable {
 
     public CatalogWatch watchCatalog(
             java.util.function.Consumer<CatalogUpdate> listener, java.util.Collection<Long> focus) {
-        var watch = new CatalogWatch(listener, focus);
+        return watchCatalog(listener, focus, false);
+    }
+
+    public CatalogWatch watchCatalog(
+            java.util.function.Consumer<CatalogUpdate> listener, java.util.Collection<Long> focus, boolean recent) {
+        var watch = new CatalogWatch(listener, focus, recent);
         catalogListeners.add(watch);
         submit(
                         () -> {
@@ -541,6 +550,7 @@ public final class MeetingSession implements AutoCloseable {
         var body = new JsonObject();
         body.addProperty("limit", 200);
         body.addProperty("watchId", catalogWatchId);
+        if (catalogListeners.stream().anyMatch(w -> w.recent)) body.addProperty("recent", true);
         body.add("roomIds", JSON.toJsonTree(catalogFocus()));
         applyCatalog(
                 client.request("ROOM_CATALOG_WATCH", null, body).get(16, TimeUnit.SECONDS).body());
@@ -564,6 +574,13 @@ public final class MeetingSession implements AutoCloseable {
         var evicted = new java.util.HashSet<Long>();
         if (body.has("evicted"))
             for (var id : body.getAsJsonArray("evicted")) evicted.add(id.getAsLong());
+        var visits = new java.util.HashMap<Long, Visit>();
+        for (var item : body.getAsJsonArray("rooms")) {
+            var room = item.getAsJsonObject();
+            if (room.has("recentAt")) visits.put(room.get("id").getAsLong(),
+                    new Visit(java.time.Instant.parse(room.get("recentAt").getAsString()),
+                            room.has("participantCount") ? room.get("participantCount").getAsInt() : null));
+        }
         var update =
                 new CatalogUpdate(
                         snapshot,
@@ -571,7 +588,7 @@ public final class MeetingSession implements AutoCloseable {
                         List.of(JSON.fromJson(body.get("rooms"), common.room.RoomInfo[].class)),
                         java.util.Set.copyOf(removed),
                         java.util.Set.copyOf(cleaning),
-                        java.util.Set.copyOf(evicted));
+                        java.util.Set.copyOf(evicted), java.util.Map.copyOf(visits));
         for (var watch : catalogListeners) watch.listener.accept(update);
     }
 
@@ -931,20 +948,39 @@ public final class MeetingSession implements AutoCloseable {
     }
 
     public CompletableFuture<common.meeting.ScheduledMeeting> bookSchedule(
-            String title, String start, String end, String bookingPin, String roomType) {
+            String title, String start, String bookingPin) {
+        return bookSchedule(title, start, bookingPin, null);
+    }
+
+    public CompletableFuture<common.meeting.ScheduledMeeting> bookSchedule(
+            String title, String start, String bookingPin, String roomType) {
         return submit(() -> {
             JsonObject body = new JsonObject();
             body.addProperty("title", title);
             body.addProperty("startsAt", start);
-            body.addProperty("endsAt", end);
             body.addProperty("pin", bookingPin);
-            body.addProperty("roomType", roomType);
+            if (roomType != null) body.addProperty("roomType", roomType);
             if (scheduleIntent == null || !scheduleIntent.body().equals(body))
                 scheduleIntent = new Intent(UUID.randomUUID().toString(), body.deepCopy());
             var meeting = decode(command("SCHEDULE_BOOK", null, body, scheduleIntent.id()),
                     "meeting", common.meeting.ScheduledMeeting.class);
             scheduleIntent = null;
             return meeting;
+        });
+    }
+
+    public CompletableFuture<Void> changeSchedule(
+            String code, String title, String start, String roomType, boolean cancel) {
+        return submit(() -> {
+            var body = new JsonObject();
+            body.addProperty("joinCode", code);
+            if (!cancel) {
+                body.addProperty("title", title);
+                body.addProperty("startsAt", start);
+                body.addProperty("roomType", roomType);
+            }
+            command(cancel ? "SCHEDULE_CANCEL" : "SCHEDULE_EDIT", null, body, UUID.randomUUID().toString());
+            return null;
         });
     }
 

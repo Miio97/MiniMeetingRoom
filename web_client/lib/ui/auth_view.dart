@@ -294,6 +294,7 @@ class _AuthViewState extends State<_AuthView> {
         child: Semantics(
           label: label,
           child: TextField(
+            onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
             controller: fields[key],
             key: ValueKey(key),
             focusNode: nodes[key],
@@ -432,7 +433,7 @@ class _AuthViewState extends State<_AuthView> {
                   aspectRatio: 1.22,
                   child: _Panda(
                     gaze: gaze,
-                    lookingDown: focused != null,
+                    lookingDown: false,
                     cover: !secret
                         ? 0
                         : visible.contains(focused)
@@ -591,9 +592,7 @@ class _AuthViewState extends State<_AuthView> {
         ),
       );
       return MouseRegion(
-        onHover: MediaQuery.disableAnimationsOf(context) || focused != null
-            ? null
-            : (event) => _lookAt(event.position),
+        onHover: (event) => _lookAt(event.position),
         onExit: (_) {
           if (mounted) gaze.value = Offset.zero;
         },

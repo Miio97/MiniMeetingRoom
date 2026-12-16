@@ -24,7 +24,7 @@ public final class AutoHideMeetingHeader extends VBox implements AutoCloseable {
         if (active) showHeader();
         else schedule();
     };
-    private boolean closed;
+    private boolean closed, menuOpen;
 
     public AutoHideMeetingHeader(Node content) {
         super(content);
@@ -71,7 +71,7 @@ public final class AutoHideMeetingHeader extends VBox implements AutoCloseable {
         hoverProperty().addListener((o, before, after) -> schedule());
         focusWithinProperty().addListener((o, before, after) -> schedule());
         idle.setOnFinished(e -> {
-            if (!isHover() && !isFocusWithin() && !Platform.isAccessibilityActive())
+            if (!menuOpen && !isHover() && !isFocusWithin() && !Platform.isAccessibilityActive())
                 expanded.set(false);
         });
         sceneProperty().addListener((o, before, after) -> {
@@ -88,9 +88,14 @@ public final class AutoHideMeetingHeader extends VBox implements AutoCloseable {
         schedule();
     }
 
+    public void menuOpen(boolean value) {
+        menuOpen = value;
+        schedule();
+    }
+
     private void schedule() {
         idle.stop();
-        if (!closed && getScene() != null && expanded.get() && !isHover()
+        if (!closed && !menuOpen && getScene() != null && expanded.get() && !isHover()
                 && !isFocusWithin() && !Platform.isAccessibilityActive()) idle.playFromStart();
     }
 

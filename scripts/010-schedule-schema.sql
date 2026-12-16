@@ -10,7 +10,6 @@ CREATE TABLE IF NOT EXISTS Lich_Hen (
     Tieu_De VARCHAR(100) NOT NULL,
     Mo_Ta VARCHAR(1000) NULL,
     Bat_Dau_Luc DATETIME NOT NULL,
-    Ket_Thuc_Luc DATETIME NOT NULL,
     Lap_Lai ENUM('KHONG', 'HANG_NGAY', 'HANG_TUAN', 'HANG_THANG') NOT NULL DEFAULT 'KHONG',
     Ma_Phong BIGINT NULL,
     Ngay_Tao TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -23,7 +22,7 @@ CREATE TABLE IF NOT EXISTS Lich_Hen (
 ) ENGINE=InnoDB;
 
 -- Chuyển cột TIMESTAMP cũ trong UTC để giữ đúng thời điểm các lịch hiện có.
-SELECT Bat_Dau_Luc, Ket_Thuc_Luc FROM Lich_Hen WHERE 1=0;
+SELECT Bat_Dau_Luc FROM Lich_Hen WHERE 1=0;
 SET @mmr_previous_time_zone = @@SESSION.time_zone;
 SET SESSION time_zone = '+00:00';
 
@@ -34,7 +33,7 @@ SELECT GROUP_CONCAT(
 ) INTO @mmr_schedule_alter_columns
 FROM INFORMATION_SCHEMA.COLUMNS
 WHERE TABLE_SCHEMA = DATABASE() AND LOWER(TABLE_NAME) = 'lich_hen'
-  AND COLUMN_NAME IN ('Bat_Dau_Luc', 'Ket_Thuc_Luc') AND DATA_TYPE = 'timestamp';
+  AND COLUMN_NAME = 'Bat_Dau_Luc' AND DATA_TYPE = 'timestamp';
 
 SET @mmr_schedule_alter_sql = IF(
     @mmr_schedule_alter_columns IS NULL,
@@ -60,11 +59,11 @@ CREATE TABLE IF NOT EXISTS MMR_Lich_Dat_Phong (
     KEY MMR_LichDatPhong_HanGui (Instance_ID, Da_Gui_Luc, Gui_Luc)
 ) ENGINE=InnoDB;
 
--- Kiểm tra kiểu dữ liệu của hai cột lịch.
+-- Kiểm tra kiểu dữ liệu của cột giờ bắt đầu.
 SELECT COLUMN_NAME, COLUMN_TYPE
 FROM INFORMATION_SCHEMA.COLUMNS
 WHERE TABLE_SCHEMA = DATABASE() AND LOWER(TABLE_NAME) = 'lich_hen'
-  AND COLUMN_NAME IN ('Bat_Dau_Luc', 'Ket_Thuc_Luc')
+  AND COLUMN_NAME = 'Bat_Dau_Luc'
 ORDER BY ORDINAL_POSITION;
 
 -- Nếu SELECT này trả dòng, kiểm tra các cột bắt buộc còn sót lại từ schema cũ.
@@ -72,7 +71,7 @@ SELECT COLUMN_NAME AS cot_bat_buoc_cua_schema_cu
 FROM INFORMATION_SCHEMA.COLUMNS
 WHERE TABLE_SCHEMA = DATABASE() AND LOWER(TABLE_NAME) = 'lich_hen'
   AND IS_NULLABLE = 'NO' AND COLUMN_DEFAULT IS NULL AND EXTRA = ''
-  AND COLUMN_NAME NOT IN ('Ma_Nguoi_Tao', 'Tieu_De', 'Bat_Dau_Luc', 'Ket_Thuc_Luc', 'Lap_Lai', 'Ma_Phong');
+  AND COLUMN_NAME NOT IN ('Ma_Nguoi_Tao', 'Tieu_De', 'Bat_Dau_Luc', 'Lap_Lai', 'Ma_Phong');
 
 -- Kiểm tra khóa duy nhất chống trùng và chỉ mục quét hàng chờ.
 SELECT INDEX_NAME, NON_UNIQUE, GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) AS cot_chi_muc

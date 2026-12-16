@@ -45,7 +45,13 @@ class AutoHideMeetingHeaderTest {
             fx(() -> {
                 assertTrue(header[0].isVisible(), "Keyboard focus must retain the header");
                 assertEquals(600, body.getHeight(), 1);
+                header[0].menuOpen(true);
                 body.requestFocus();
+            });
+            Thread.sleep(3200);
+            fx(() -> {
+                assertTrue(header[0].expandedProperty().get(), "An open inbox keeps its anchor visible");
+                header[0].menuOpen(false);
             });
             hidden.get(5, TimeUnit.SECONDS);
             Thread.sleep(300);

@@ -12,6 +12,38 @@ import 'package:minimeeting_web/media/meeting_media.dart';
 import 'package:minimeeting_web/signaling/signaling_client.dart';
 import 'package:minimeeting_web/state/app_controller.dart';
 import 'package:minimeeting_web/ui/meeting_app.dart';
+import 'package:minimeeting_web/platform/platform.dart';
+
+class _SessionApi extends _Api {
+  bool expired = false;
+  String? resumedToken;
+  @override
+  Future<JsonMap> request(
+    String path, {
+    JsonMap? body,
+    String? requestId,
+  }) async {
+    if (path == 'config') return {'signalingUrl': 'wss://meeting.test'};
+    if (path == 'auth') {
+      if (body?['action'] == 'LOGIN') {
+        return {
+          'user': {'id': 1},
+          'token': 'saved-token',
+        };
+      }
+      if (body?['action'] == 'RESUME_SESSION') {
+        resumedToken = token;
+        if (expired) throw const MeetingException('SESSION_EXPIRED');
+        return {
+          'user': {'id': 1},
+          'token': token,
+        };
+      }
+      return {};
+    }
+    return super.request(path, body: body, requestId: requestId);
+  }
+}
 
 JsonMap person(String id, {bool audio = false}) => {
   'participantId': id,
@@ -182,6 +214,49 @@ void main() {
           ..user = {'id': 1, 'displayName': 'self'};
   });
 
+  test('Reload restores the saved session and logout clears it', () async {
+    const key = 'session-https://meeting.test';
+    writePreference(key, '');
+    final first = AppController(
+      _SessionApi(),
+      signaling: _Signal(),
+      meetingMedia: _Media(),
+    );
+    await first.login('user', 'password');
+    expect(readPreference(key), 'saved-token');
+    first.dispose();
+    final api = _SessionApi();
+    final reloaded = AppController(
+      api,
+      signaling: _Signal(),
+      meetingMedia: _Media(),
+    );
+    await reloaded.initialize();
+    expect(api.resumedToken, 'saved-token');
+    expect(reloaded.user?['id'], 1);
+    expect(reloaded.signal.connected, isTrue);
+    await reloaded.logout();
+    expect(readPreference(key), '');
+    expect(api.token, isNull);
+    reloaded.dispose();
+  });
+
+  test('Expired sessions are removed on reload', () async {
+    const key = 'session-https://meeting.test';
+    writePreference(key, 'expired-token');
+    final api = _SessionApi()..expired = true;
+    final reloaded = AppController(
+      api,
+      signaling: _Signal(),
+      meetingMedia: _Media(),
+    );
+    await reloaded.initialize();
+    expect(readPreference(key), '');
+    expect(reloaded.user, isNull);
+    expect(api.token, isNull);
+    reloaded.dispose();
+  });
+
   testWidgets('Only the host can reopen a closed room after prejoin', (
     tester,
   ) async {
@@ -203,7 +278,7 @@ void main() {
     signal.replies['REOPEN_ROOM'] = (_) => {'room': snapshot(1)};
     await tester.pumpWidget(MeetingApp(controller: app));
     await tester.pumpAndSettle();
-    final reopen = find.text('Mở lại');
+    final reopen = find.byTooltip('Mở lại');
     expect(reopen, findsOneWidget);
     await tester.ensureVisible(reopen);
     await tester.pumpAndSettle();
@@ -825,6 +900,23 @@ void main() {
   });
 
   test(
+    'Chat counts only other users and ignores duplicate live delivery',
+    () async {
+      await app.joinRoom('code', 'pin');
+      signal.push('CHAT_MESSAGE', {...chat(1001), 'userId': 1});
+      expect(app.unreadChat, 0);
+      for (var i = 0; i < 2; i++) {
+        signal.push('CHAT_MESSAGE', {...chat(1002), 'userId': 2});
+      }
+      await Future<void>.delayed(Duration.zero);
+      expect(app.unreadChat, 1);
+      expect(app.incomingChat?['id'], 1002);
+      app.readChat();
+      expect(app.unreadChat, 0);
+      expect(app.incomingChat, isNull);
+    },
+  );
+  test(
     'Chat merges live arrivals with pages, send echoes and timeout receipts',
     () async {
       final firstPage = Completer<JsonMap>();
@@ -1162,7 +1254,7 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(find.byKey(const ValueKey('meeting-recording')), findsNothing);
         final selector = find.byKey(const ValueKey('meeting-layout'));
-        expect(selector, findsNothing);
+        expect(selector, layout == 'MEETING' ? findsOneWidget : findsNothing);
         final thumbnail = find.byKey(const ValueKey('thumbnail-guest'));
         if (layout == 'MEETING') {
           expect(media.focus, 'self');

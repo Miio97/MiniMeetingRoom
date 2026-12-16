@@ -15,6 +15,18 @@ import java.util.List;
 public final class Ui {
     private Ui() {}
 
+    public static Node brandIcon(Node fallback) {
+        if (java.time.LocalDate.now().getMonthValue() != 12) return fallback;
+        var url = Ui.class.getResource("/holiday.png");
+        if (url == null) return fallback;
+        var mark = new javafx.scene.image.ImageView(url.toExternalForm());
+        mark.setFitWidth(36);
+        mark.setFitHeight(36);
+        mark.setPreserveRatio(true);
+        mark.setAccessibleText("MiniMeeting");
+        return mark;
+    }
+
     public static Label label(String text, String style) {
         Label l = new Label(text);
         l.getStyleClass().add(style);
@@ -82,9 +94,25 @@ public final class Ui {
     }
 
     public static void style(Dialog<?> dialog) {
+        // Keep native title bars on resizable dialogs without an in-content heading.
+        style(dialog, ThemeManager.usesRoomTheme(dialog.getOwner())
+                && (dialog instanceof Alert || dialog.getHeaderText() != null));
+    }
+
+    public static void styleRoomDialog(Dialog<?> dialog) {
+        style(dialog, true);
+    }
+
+    private static void style(Dialog<?> dialog, boolean room) {
         DialogPane pane = dialog.getDialogPane();
         String css = Ui.class.getResource("/styles/app.css").toExternalForm();
         if (!pane.getStylesheets().contains(css)) pane.getStylesheets().add(css);
+        if (room && !pane.getStyleClass().contains("room-dialog")) {
+            dialog.initStyle(javafx.stage.StageStyle.TRANSPARENT);
+            pane.getStyleClass().addAll("room-theme", "room-dialog");
+            pane.getStylesheets().add(Ui.class.getResource("/styles/room.css").toExternalForm());
+            if (dialog instanceof Alert) dialog.setGraphic(null);
+        }
         ThemeManager.attach(pane);
         if (pane.getScene() != null) ThemeManager.attachScene(pane.getScene());
         if (!pane.getProperties().containsKey("dialog-theme-scene-listener")) {

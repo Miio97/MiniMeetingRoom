@@ -151,10 +151,11 @@ class MeetingLayoutTest {
                 ((Button) f.root.lookup("#meeting-hand")).fire();
                 assertArrayEquals(new int[] {1, 1, 2, 1, 1}, f.calls,
                         "Reaction and hand controls must invoke their meeting actions");
-                ((Button) f.root.lookup("#toggle-meeting-toolbar")).fire();
-                assertFalse(f.footer.isManaged()); assertTrue(f.footer.revealControl().isVisible());
-                f.footer.revealControl().fire();
-                assertTrue(f.footer.isManaged()); assertFalse(f.footer.revealControl().isVisible());
+                assertNull(f.root.lookup("#toggle-meeting-toolbar"));
+                f.footer.expanded(false);
+                assertFalse(f.footer.isManaged());
+                f.footer.expanded(true);
+                assertTrue(f.footer.isManaged());
                 for (int w : new int[] {1440, 1000, 720}) {
                     f.layout(w, 800);
                     for (var button : f.footer.lookupAll(".icon-button")) {

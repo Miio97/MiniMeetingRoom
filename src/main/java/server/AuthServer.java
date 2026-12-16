@@ -404,7 +404,7 @@ public final class AuthServer implements AutoCloseable {
                 statement
                         .executeQuery(
                                 "SELECT Ma_Lich_Hen, Ma_Nguoi_Tao, Tieu_De, Mo_Ta, Bat_Dau_Luc,"
-                                    + " Ket_Thuc_Luc, Lap_Lai, Ma_Phong, Ngay_Tao, Ngay_Xoa FROM"
+                                    + " Lap_Lai, Ma_Phong, Ngay_Tao, Ngay_Xoa FROM"
                                     + " Lich_Hen WHERE 1=0")
                         .close();
                 statement

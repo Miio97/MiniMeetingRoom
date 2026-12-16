@@ -13,43 +13,48 @@ import javafx.scene.control.*;
 import javafx.scene.layout.VBox;
 
 /** Chỉ đóng thành công sau khi server tạo phòng và thêm chủ phòng. */
-public final class CreateRoomDialog extends Dialog<RoomInfo> {
-    private boolean pending;
+public final class CreateRoomDialog extends LobbyDialog<RoomInfo> {
 
     public CreateRoomDialog(SceneManager manager) {
-        initOwner(manager.stage());
-        setTitle("Tạo phòng mới");
-        setHeaderText("Một không gian cho những ý tưởng mới");
-        Ui.style(this);
+        super(manager, "Tạo phòng mới", 520);
         TextField name = new TextField();
         name.setPromptText("Ví dụ: Họp nhóm sản phẩm");
         name.setId("room-name");
         PasswordField pin = new PasswordField();
         pin.setPromptText("PIN gồm 4–6 chữ số");
         pin.setId("room-pin");
-        CheckBox protect = new CheckBox("Yêu cầu PIN");
+        ToggleButton protect = new ToggleButton("Yêu cầu PIN", client.UI.components.IconButton.icon("padlock"));
+        protect.setMaxWidth(Double.MAX_VALUE);
         protect.setSelected(!manager.usesSignalingRooms());
         protect.setDisable(!manager.usesSignalingRooms());
         var pinField = Ui.field("PIN", pin);
         pinField.visibleProperty().bind(protect.selectedProperty());
         pinField.managedProperty().bind(pinField.visibleProperty());
-        var emails = client.UI.components.InboxView.emailField();
-        emails.setVisible(manager.usesSignalingRooms());
-        emails.setManaged(emails.isVisible());
-        Spinner<Integer> capacity =
-                new Spinner<>(
-                        RoomValidation.MIN_CAPACITY,
-                        manager.maxRoomCapacity(),
-                        RoomValidation.DEFAULT_CAPACITY);
-        var types = new RoomTypePicker();
+        resizeOnVisibility(pinField);
+        var emails = new TextArea();
+        emails.setPromptText("Mời qua email (tùy chọn)");
+        emails.setPrefRowCount(1);
+        emails.setPrefHeight(42);
+        var invitation = Ui.column(5, emails, Ui.label("Tối đa 100 email, cách nhau bằng dấu phẩy hoặc xuống dòng.", "caption"));
+        invitation.setVisible(manager.usesSignalingRooms());
+        invitation.setManaged(invitation.isVisible());
+        var capacity = new ComboBox<Integer>();
+        int maximum = manager.maxRoomCapacity();
+        for (int i = RoomValidation.MIN_CAPACITY; i <= maximum; i++) capacity.getItems().add(i);
+        capacity.setValue(Math.min(maximum, RoomValidation.DEFAULT_CAPACITY));
+        capacity.setConverter(new javafx.util.StringConverter<>() {
+            public String toString(Integer value) { return value == null ? "" : value + " người"; }
+            public Integer fromString(String value) { return capacity.getValue(); }
+        });
+        var types = new RoomTypePicker(false);
         types.setVisible(manager.usesSignalingRooms());
         types.setManaged(types.isVisible());
-        types.choice.valueProperty().addListener((obs, old, type) -> {
+        types.valueProperty().addListener((obs, old, type) -> {
             boolean pair = type == common.meeting.RoomType.PERSONAL;
             capacity.setDisable(pair);
-            if (pair) capacity.getValueFactory().setValue(2);
+            if (pair) capacity.setValue(2);
             else if (old == common.meeting.RoomType.PERSONAL)
-                capacity.getValueFactory().setValue(Math.min(manager.maxRoomCapacity(), RoomValidation.DEFAULT_CAPACITY));
+                capacity.setValue(Math.min(manager.maxRoomCapacity(), RoomValidation.DEFAULT_CAPACITY));
         });
         capacity.setId("room-capacity");
         capacity.setEditable(false);
@@ -58,28 +63,22 @@ public final class CreateRoomDialog extends Dialog<RoomInfo> {
         Label error = Ui.label("", "error-text");
         error.setWrapText(true);
         error.setId("create-room-error");
-        VBox content =
-                Ui.column(
-                        16,
-                        Ui.field("Tên phòng", name),
-                        types, protect, pinField, emails,
-                        Ui.field("Số người tối đa (bao gồm chủ phòng)", capacity),
-                        Ui.label("Mã phòng được máy chủ tạo tự động.", "caption"),
-                        error);
-        content.setPrefWidth(400);
-        getDialogPane().setContent(content);
-        ButtonType create = new ButtonType("Tạo phòng", ButtonBar.ButtonData.OK_DONE);
-        getDialogPane().getButtonTypes().addAll(ButtonType.CANCEL, create);
-        Button cancel = (Button) getDialogPane().lookupButton(ButtonType.CANCEL);
-        cancel.setText("Hủy");
-        Button submit = (Button) getDialogPane().lookupButton(create);
-        submit.getStyleClass().add("primary");
+        var limitField = Ui.field("Số người tối đa (bao gồm chủ phòng)", capacity);
+        javafx.scene.layout.HBox.setHgrow(limitField, javafx.scene.layout.Priority.ALWAYS);
+        var security = Ui.field("Bảo mật", protect);
+        security.setMinWidth(150);
+        Button cancel = cancelButton("Hủy");
+        Button submit = Ui.button("Tạo phòng", "primary", () -> {});
+        submit.setDefaultButton(true);
+        submit.setMinWidth(Button.USE_PREF_SIZE);
         submit.setId("create-room-submit");
-        setResultConverter(type -> null);
-        setOnCloseRequest(
-                event -> {
-                    if (pending) event.consume();
-                });
+        var actions = Ui.row(10, Ui.label("Mã phòng được máy chủ tạo tự động.", "caption"),
+                Ui.spacer(), cancel, submit);
+        VBox content = Ui.column(15, Ui.label(getTitle(), "subtitle"), Ui.field("Tên phòng", name),
+                invitation, Ui.row(12, limitField, security), pinField, types, error, actions);
+        error.managedProperty().bind(error.textProperty().isNotEmpty());
+        resizeOnVisibility(error);
+        getDialogPane().setContent(content);
         submit.addEventFilter(
                 ActionEvent.ACTION,
                 event -> {

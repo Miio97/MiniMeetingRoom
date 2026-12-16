@@ -21,10 +21,50 @@ class _DeviceSettingsState extends State<_DeviceSettings> {
   List<MediaDevice> devices = [];
   bool loading = true;
   String? error;
+  MediaPreview? preview;
+  bool testing = false;
+
   @override
   void initState() {
     super.initState();
+    if (widget.workspace) preview = createPreview();
     _load();
+  }
+
+  @override
+  void dispose() {
+    final p = preview;
+    if (p != null) {
+      unawaited(p.close());
+      p.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _togglePreview(bool camera) async {
+    final p = preview;
+    if (p == null || testing) return;
+    setState(() {
+      testing = true;
+      error = null;
+    });
+    try {
+      if (camera) {
+        await p.toggleCamera();
+      } else {
+        await p.toggleMicrophone();
+      }
+      await _load();
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => error =
+              'Không mở được thiết bị. Kiểm tra quyền camera/micro trong trình duyệt.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => testing = false);
+    }
   }
 
   Future<void> _load() async {
@@ -48,122 +88,292 @@ class _DeviceSettingsState extends State<_DeviceSettings> {
   }
 
   @override
-  Widget build(BuildContext context) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (widget.workspace) ...[
-            _fieldLabel('Giao diện', _themeSelector(widget.app)),
-            const SizedBox(height: 20),
-          ],
-          if (widget.prejoin)
-            Text(
-              'Thiết bị',
-              style: TextStyle(
-                fontSize: widget.prejoin ? 13 : 20,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          if (widget.prejoin) const SizedBox(height: 8),
-          Text(
-            'Cho phép truy cập camera/micro để hiển thị đầy đủ tên thiết bị.',
-            style: TextStyle(color: _muted(context)),
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    Widget deviceField(
+      (String, String, String, IconData) item, {
+      bool withLabel = true,
+    }) {
+      final dropdown = DropdownButtonFormField<String>(
+        autofocus: widget.group != _DeviceGroup.all && item.$1 != 'OUTPUT',
+        style: Theme.of(context).textTheme.bodyMedium,
+        key: ValueKey(
+          '${item.$1}-${widget.app.media.deviceId(item.$1)}-${devices.length}',
+        ),
+        isExpanded: true,
+        initialValue:
+            devices.any(
+              (d) =>
+                  d.kind == item.$2 && d.id == widget.app.media.deviceId(item.$1),
+            )
+            ? widget.app.media.deviceId(item.$1)
+            : '',
+        decoration: InputDecoration(
+          fillColor: widget.workspace ? null : _elevated(context),
+          prefixIcon: widget.workspace
+              ? Icon(item.$4, size: 18, color: _muted(context))
+              : null,
+        ),
+        items: [
+          const DropdownMenuItem(
+            value: '',
+            child: Text('Mặc định của hệ thống'),
           ),
-          const SizedBox(height: 20),
-          if (loading) const LinearProgressIndicator(),
-          if (error != null)
-            Text(
-              error!,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
+          for (final device in {
+            for (final d in devices.where(
+              (d) => d.kind == item.$2 && d.id.isNotEmpty,
+            ))
+              d.id: d,
+          }.values)
+            DropdownMenuItem(
+              value: device.id,
+              child: Text(device.label, overflow: TextOverflow.ellipsis),
             ),
-          for (final item in [
-            if (widget.group != _DeviceGroup.audio)
-              (
-                'VIDEO',
-                'videoinput',
-                'Camera trên máy của bạn',
-                Icons.videocam_outlined,
-              ),
-            if (widget.group != _DeviceGroup.camera) ...[
-              ('AUDIO', 'audioinput', 'Micro', Icons.mic_outlined),
-              ('OUTPUT', 'audiooutput', 'Loa', Icons.volume_up_outlined),
-            ],
-          ]) ...[
-            _fieldLabel(
-              item.$3,
-              DropdownButtonFormField<String>(
-                autofocus:
-                    widget.group != _DeviceGroup.all && item.$1 != 'OUTPUT',
-                style: Theme.of(context).textTheme.bodyMedium,
-                key: ValueKey(
-                  '${item.$1}-${widget.app.media.deviceId(item.$1)}-${devices.length}',
-                ),
-                isExpanded: true,
-                initialValue:
-                    devices.any(
-                      (d) =>
-                          d.kind == item.$2 &&
-                          d.id == widget.app.media.deviceId(item.$1),
-                    )
-                    ? widget.app.media.deviceId(item.$1)
-                    : '',
-                decoration: InputDecoration(fillColor: _elevated(context)),
-                items: [
-                  const DropdownMenuItem(
-                    value: '',
-                    child: Text('Mặc định của hệ thống'),
-                  ),
-                  for (final device in {
-                    for (final d in devices.where(
-                      (d) => d.kind == item.$2 && d.id.isNotEmpty,
-                    ))
-                      d.id: d,
-                  }.values)
-                    DropdownMenuItem(
-                      value: device.id,
-                      child: Text(
-                        device.label,
-                        overflow: TextOverflow.ellipsis,
+        ],
+        onChanged: loading || widget.app.busy
+            ? null
+            : (v) async {
+                await widget.app.perform(
+                  () => widget.app.media.selectDevice(item.$1, v ?? ''),
+                );
+                if (mounted) setState(() {});
+              },
+      );
+      return withLabel ? _fieldLabel(item.$3, dropdown) : dropdown;
+    }
+
+    Widget actionPill(String label, VoidCallback? onPressed, {bool active = false}) =>
+        OutlinedButton(
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(112, 44),
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+            shape: const StadiumBorder(),
+            backgroundColor: active
+                ? scheme.primary.withValues(alpha: dark ? 0.24 : 0.14)
+                : (dark ? _elevated(context) : const Color(0xfff1f7f3)),
+            foregroundColor: scheme.primary,
+            side: BorderSide(
+              color: active
+                  ? scheme.primary
+                  : scheme.outlineVariant.withValues(alpha: 0.8),
+            ),
+          ),
+          onPressed: onPressed,
+          child: Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
+        );
+
+    final camItem = (
+      'VIDEO',
+      'videoinput',
+      'Camera trên máy của bạn',
+      Icons.videocam_outlined,
+    );
+    final micItem = ('AUDIO', 'audioinput', 'Micro', Icons.mic_outlined);
+    final outItem = ('OUTPUT', 'audiooutput', 'Loa', Icons.volume_up_outlined);
+
+    if (widget.workspace) {
+      final p = preview;
+      final wideCam = MediaQuery.sizeOf(context).width >= 640;
+      final previewBox = AspectRatio(
+        aspectRatio: 16 / 10,
+        child: Container(
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            color: dark ? const Color(0xff0b241b) : const Color(0xff10382a),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: p?.feed != null
+              ? mediaView(p!.feed!)
+              : Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      CircleAvatar(
+                        radius: 22,
+                        backgroundColor: Colors.white.withValues(alpha: 0.14),
+                        child: const Icon(
+                          Icons.videocam_outlined,
+                          color: Colors.white,
+                          size: 20,
+                        ),
                       ),
-                    ),
-                ],
-                onChanged: loading || widget.app.busy
-                    ? null
-                    : (v) async {
-                        await widget.app.perform(
-                          () => widget.app.media.selectDevice(item.$1, v ?? ''),
-                        );
-                        if (mounted) setState(() {});
-                      },
-              ),
-            ),
-            const SizedBox(height: 16),
-          ],
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              OutlinedButton.icon(
-                onPressed: _load,
-                icon: const Icon(Icons.refresh),
-                label: const Text('Làm mới thiết bị'),
-              ),
-              if (widget.group != _DeviceGroup.camera)
-                OutlinedButton.icon(
-                  onPressed: () =>
-                      widget.app.perform(widget.app.media.enablePlayback),
-                  icon: const Icon(Icons.volume_up),
-                  label: const Text('Bật âm thanh'),
+                      const SizedBox(height: 10),
+                      const Text(
+                        'Camera đang tắt',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-            ],
+        ),
+      );
+      final camControls = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          deviceField(camItem),
+          const SizedBox(height: 12),
+          actionPill(
+            p?.feed != null ? 'Tắt camera' : 'Thử camera',
+            testing || widget.app.busy ? null : () => _togglePreview(true),
+            active: p?.feed != null,
           ),
         ],
+      );
+      return Card(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(22),
+          side: BorderSide(color: scheme.outlineVariant),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(22),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Thiết bị',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Chọn camera, micro và loa mặc định.',
+                style: TextStyle(color: _muted(context), fontSize: 13),
+              ),
+              const SizedBox(height: 16),
+              if (loading) const LinearProgressIndicator(),
+              if (error != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Text(
+                    error!,
+                    style: TextStyle(color: scheme.error),
+                  ),
+                ),
+              if (wideCam)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(width: 230, child: previewBox),
+                    const SizedBox(width: 18),
+                    Expanded(child: camControls),
+                  ],
+                )
+              else ...[
+                previewBox,
+                const SizedBox(height: 14),
+                camControls,
+              ],
+              const SizedBox(height: 18),
+              _fieldLabel(
+                micItem.$3,
+                Row(
+                  children: [
+                    Expanded(child: deviceField(micItem, withLabel: false)),
+                    const SizedBox(width: 10),
+                    actionPill(
+                      p?.microphone == true ? 'Dừng mic' : 'Test mic',
+                      testing || widget.app.busy
+                          ? null
+                          : () => _togglePreview(false),
+                      active: p?.microphone == true,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+              _fieldLabel(
+                outItem.$3,
+                Row(
+                  children: [
+                    Expanded(child: deviceField(outItem, withLabel: false)),
+                    const SizedBox(width: 10),
+                    actionPill(
+                      'Test loa',
+                      widget.app.busy
+                          ? null
+                          : () => widget.app.perform(
+                              widget.app.media.enablePlayback,
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (widget.prejoin) ...[
+              Text(
+                'Thiết bị',
+                style: TextStyle(
+                  fontSize: widget.prejoin ? 13 : 20,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 8),
+            ],
+            Text(
+              'Cho phép truy cập camera/micro để hiển thị đầy đủ tên thiết bị.',
+              style: TextStyle(color: _muted(context), fontSize: 13),
+            ),
+            const SizedBox(height: 16),
+            if (loading) const LinearProgressIndicator(),
+            if (error != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text(
+                  error!,
+                  style: TextStyle(color: scheme.error),
+                ),
+              ),
+            if (widget.group != _DeviceGroup.audio) ...[
+              deviceField(camItem),
+              if (widget.group != _DeviceGroup.camera)
+                const SizedBox(height: 14),
+            ],
+            if (widget.group != _DeviceGroup.camera) ...[
+              deviceField(micItem),
+              const SizedBox(height: 14),
+              deviceField(outItem),
+            ],
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: _load,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Làm mới thiết bị'),
+                ),
+                if (widget.group != _DeviceGroup.camera)
+                  OutlinedButton.icon(
+                    onPressed: () =>
+                        widget.app.perform(widget.app.media.enablePlayback),
+                    icon: const Icon(Icons.volume_up),
+                    label: const Text('Bật âm thanh'),
+                  ),
+              ],
+            ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _DocumentEditor extends StatefulWidget {
@@ -183,124 +393,407 @@ class _DocumentEditorState extends State<_DocumentEditor> {
     text: initial['text'] as String? ?? '',
   );
   late int revision = initial['revision'] as int? ?? 0;
-  late bool dirty = widget.app.documentDraft != null;
-  void _changed() {
-    widget.app.documentDraft = {
-      'title': title.text,
-      'text': text.text,
-      'revision': revision,
-    };
-    setState(() => dirty = true);
+  AppController get app => widget.app;
+  final history = UndoHistoryController();
+  final focus = FocusNode();
+  bool preview = false, uploading = false;
+  String? uploadError;
+  late final VoidCallback stopPaste, stopDrop;
+  final images = <String, Future<Uint8List>>{};
+  static final picture = RegExp(r'^!\[(25|50|75|100)\]\(mm:([0-9]{1,19})\)$');
+  static final emphasis = RegExp(r'\*\*([^*]+)\*\*|\*([^*]+)\*');
+
+  @override
+  void initState() {
+    super.initState();
+    void receive(PickedFile file) {
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) _insert(file);
+    }
+
+    stopPaste = listenBoardPaste(receive);
+    stopDrop = listenNoteDrop(receive);
   }
 
   @override
   void dispose() {
+    stopPaste();
+    stopDrop();
+    history.dispose();
+    focus.dispose();
     title.dispose();
     text.dispose();
     super.dispose();
   }
 
+  void _changed() {
+    app.editNotes(title.text, text.text, revision);
+    setState(() {});
+  }
+
   void _reload() {
-    widget.app.documentDraft = null;
-    setState(() {
-      title.text = widget.app.document['title'] as String? ?? '';
-      text.text = widget.app.document['text'] as String? ?? '';
-      revision = widget.app.document['revision'] as int? ?? 0;
-      dirty = false;
-    });
+    app.discardNotes();
+    _sync();
+    setState(() {});
+  }
+
+  void _sync() {
+    revision = initial['revision'] as int? ?? 0;
+    if (app.documentDraft != null) return;
+    if (title.text != initial['title']) {
+      title.text = initial['title'] as String? ?? '';
+    }
+    if (text.text != initial['text']) {
+      text.text = initial['text'] as String? ?? '';
+    }
   }
 
   @override
   void didUpdateWidget(_DocumentEditor oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!dirty && revision != widget.app.document['revision']) {
-      title.text = widget.app.document['title'] as String? ?? '';
-      text.text = widget.app.document['text'] as String? ?? '';
-      revision = widget.app.document['revision'] as int? ?? 0;
+    _sync();
+  }
+
+  void _replace(int start, int end, String value, {int? caret}) {
+    final next = text.text.replaceRange(start, end, value);
+    if (next.length > 16000) {
+      setState(() => uploadError = 'Ghi chú vượt 16.000 ký tự.');
+      return;
+    }
+    text.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: caret ?? start + value.length),
+    );
+    _changed();
+  }
+
+  void _wrap(String prefix, [String suffix = '']) {
+    final selection = text.selection;
+    var start = selection.isValid ? selection.start : text.text.length;
+    final end = selection.isValid ? selection.end : start;
+    if (suffix.isEmpty && start > 0) {
+      start = text.text.lastIndexOf('\n', start - 1) + 1;
+    }
+    _replace(
+      start,
+      end,
+      prefix + text.text.substring(start, end) + suffix,
+      caret: end + prefix.length,
+    );
+    focus.requestFocus();
+  }
+
+  Future<void> _insert(PickedFile image) async {
+    final room = app.signal.roomId;
+    if (uploading || room == null || app.databaseRoom == null) return;
+    setState(() {
+      uploading = true;
+      uploadError = null;
+    });
+    try {
+      if (!['image/png', 'image/jpeg'].contains(image.mimeType) ||
+          image.size > 524288) {
+        throw const FormatException('Chọn ảnh PNG hoặc JPEG tối đa 512 KB.');
+      }
+      final data = await image.read(0, image.size);
+      final buffer = await ui.ImmutableBuffer.fromUint8List(data);
+      try {
+        final descriptor = await ui.ImageDescriptor.encoded(buffer);
+        try {
+          if (descriptor.width > 1280 || descriptor.height > 1280) {
+            throw const FormatException('Cạnh ảnh tối đa 1280 px.');
+          }
+        } finally {
+          descriptor.dispose();
+        }
+      } finally {
+        buffer.dispose();
+      }
+      if (!mounted || room != app.signal.roomId) return;
+      final file = await app.files.upload(
+        app.databaseRoom!,
+        room,
+        image,
+        transferId: newId(),
+      );
+      if (!mounted || room != app.signal.roomId) return;
+      await app.refreshFiles();
+      if (!mounted || room != app.signal.roomId) return;
+      final id = file['id'].toString();
+      images[id] = Future.value(data);
+      final offset = text.selection.isValid
+          ? text.selection.end
+          : text.text.length;
+      _replace(offset, offset, '\n![75](mm:$id)\n');
+      setState(() => preview = true);
+    } catch (e) {
+      if (mounted) {
+        setState(
+          () => uploadError = e is FormatException
+              ? e.message
+              : 'Không thể chèn ảnh. Hãy thử lại.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => uploading = false);
     }
   }
 
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.all(16),
-    child: Column(
-      children: [
-        if (widget.onClose != null) ...[
+  Widget _formatted(String line) {
+    final heading = line.startsWith('# ');
+    if (heading) {
+      line = line.substring(2);
+    } else if (line.startsWith('- ')) {
+      line = '• ${line.substring(2)}';
+    }
+    final spans = <InlineSpan>[];
+    var start = 0;
+    for (final m in emphasis.allMatches(line)) {
+      spans.add(TextSpan(text: line.substring(start, m.start)));
+      spans.add(
+        TextSpan(
+          text: m[1] ?? m[2],
+          style: m[1] == null
+              ? const TextStyle(fontStyle: FontStyle.italic)
+              : const TextStyle(fontWeight: FontWeight.bold),
+        ),
+      );
+      start = m.end;
+    }
+    spans.add(TextSpan(text: line.substring(start)));
+    return Text.rich(
+      TextSpan(children: spans),
+      style: heading
+          ? const TextStyle(fontSize: 21, fontWeight: FontWeight.bold)
+          : null,
+    );
+  }
+
+  Widget _line(String line, int start) {
+    final match = picture.firstMatch(line);
+    if (match != null) {
+      final id = match[2]!;
+      final file = app.roomFiles
+          .where(
+            (f) =>
+                f['id'].toString() == id &&
+                (f['sizeBytes'] as num) <= 524288 &&
+                f['mimeType'].toString().startsWith('image/'),
+          )
+          .firstOrNull;
+      final size = int.parse(match[1]!);
+      if (file == null && !images.containsKey(id)) {
+        return const Text('Ảnh chưa khả dụng');
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          FractionallySizedBox(
+            widthFactor: size / 100,
+            child: FutureBuilder<Uint8List>(
+              future: images.putIfAbsent(id, () => app.files.download(file!)),
+              builder: (_, snapshot) => snapshot.hasData
+                  ? Image.memory(
+                      snapshot.data!,
+                      cacheWidth: 1024,
+                      errorBuilder: (_, _, _) => const Text('Ảnh không hợp lệ'),
+                    )
+                  : Text(
+                      snapshot.hasError
+                          ? 'Không tải được ảnh'
+                          : 'Đang tải ảnh…',
+                    ),
+            ),
+          ),
           Row(
             children: [
-              const Expanded(
-                child: Text(
-                  'Tài liệu trong phòng họp',
-                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
-                ),
+              DropdownButton<int>(
+                value: size,
+                items: [
+                  for (final n in [25, 50, 75, 100])
+                    DropdownMenuItem(value: n, child: Text('$n%')),
+                ],
+                onChanged: (v) {
+                  if (v != null) {
+                    _replace(start, start + line.length, '![$v](mm:$id)');
+                  }
+                },
               ),
               IconButton(
-                tooltip: 'Đóng tài liệu',
-                onPressed: widget.onClose,
-                icon: const Icon(Icons.close),
+                tooltip: 'Gỡ ảnh',
+                onPressed: () => _replace(start, start + line.length, ''),
+                icon: const Icon(Icons.delete_outline),
               ),
             ],
           ),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Text(
-              'Lưu cho cả phòng để chia sẻ ghi chú và biên bản cuộc họp.',
-              style: TextStyle(fontSize: 12, color: _muted(context)),
+        ],
+      );
+    }
+    if (line.startsWith('- [ ] ') || line.startsWith('- [x] ')) {
+      return Row(
+        children: [
+          Checkbox(
+            value: line[3] == 'x',
+            onChanged: (v) =>
+                _replace(start + 3, start + 4, v == true ? 'x' : ' '),
+          ),
+          Expanded(child: _formatted(line.substring(6))),
+        ],
+      );
+    }
+    return _formatted(line);
+  }
+
+  Widget _preview() {
+    final lines = text.text.split('\n');
+    var offset = 0;
+    final starts = [
+      for (final line in lines) (offset += line.length + 1) - line.length - 1,
+    ];
+    return ListView.builder(
+      itemCount: lines.length,
+      itemBuilder: (_, i) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: _line(lines[i], starts[i]),
+      ),
+    );
+  }
+
+  Widget _tool(String name, IconData icon, VoidCallback? action) => IconButton(
+    visualDensity: VisualDensity.compact,
+    tooltip: name,
+    onPressed: action,
+    icon: Icon(icon, size: 19),
+  );
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.all(12),
+    child: Column(
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: title,
+                maxLength: 120,
+                decoration: const InputDecoration(
+                  labelText: 'Tiêu đề',
+                  counterText: '',
+                ),
+                onChanged: (_) => _changed(),
+              ),
             ),
-          ),
-          const SizedBox(height: 12),
-        ],
-        if (revision != widget.app.document['revision']) ...[
-          const Text('Có bản cập nhật mới. Bản nháp của bạn đang được giữ.'),
-          TextButton(
-            onPressed: _reload,
-            child: const Text('Bỏ bản nháp và tải bản mới'),
-          ),
-        ],
-        TextField(
-          controller: title,
-          maxLength: 120,
-          decoration: const InputDecoration(
-            labelText: 'Tiêu đề',
-            counterText: '',
-          ),
-          onChanged: (_) => _changed(),
+            if (widget.onClose != null)
+              _tool('Đóng tài liệu', Icons.close, widget.onClose),
+          ],
         ),
-        const SizedBox(height: 12),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              _tool(
+                preview ? 'Soạn thảo' : 'Xem trước',
+                preview ? Icons.edit_outlined : Icons.visibility_outlined,
+                () => setState(() => preview = !preview),
+              ),
+              if (!preview) ...[
+                _tool('Tiêu đề đoạn', Icons.title, () => _wrap('# ')),
+                _tool('In đậm', Icons.format_bold, () => _wrap('**', '**')),
+                _tool('In nghiêng', Icons.format_italic, () => _wrap('*', '*')),
+                _tool(
+                  'Danh sách',
+                  Icons.format_list_bulleted,
+                  () => _wrap('- '),
+                ),
+                _tool(
+                  'Việc cần làm',
+                  Icons.check_box_outlined,
+                  () => _wrap('- [ ] '),
+                ),
+                _tool(
+                  'Thêm ảnh',
+                  Icons.add_photo_alternate_outlined,
+                  uploading
+                      ? null
+                      : () async {
+                          final file = await pickFile(
+                            524288,
+                            accept: 'image/png,image/jpeg',
+                          );
+                          if (file != null && mounted) await _insert(file);
+                        },
+                ),
+                _tool('Hoàn tác', Icons.undo, history.undo),
+                _tool('Làm lại', Icons.redo, history.redo),
+              ],
+            ],
+          ),
+        ),
+        if (app.noteConflict)
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              const Text(
+                'Có bản mới. Hãy sao chép bản nháp trước khi tải lại.',
+              ),
+              TextButton(
+                onPressed: app.savingNotes ? null : _reload,
+                child: const Text('Bỏ bản nháp và tải bản mới'),
+              ),
+            ],
+          ),
+        if (uploadError != null || app.noteError != null)
+          Text(uploadError ?? app.noteError!),
         Expanded(
-          child: TextField(
-            controller: text,
-            expands: true,
-            maxLines: null,
-            minLines: null,
-            maxLength: 16000,
-            textAlignVertical: TextAlignVertical.top,
-            decoration: const InputDecoration(
-              hintText: 'Ghi chú, chương trình họp, các bước tiếp theo…',
-              counterText: '',
-            ),
-            onChanged: (_) => _changed(),
+          child: IndexedStack(
+            index: preview ? 1 : 0,
+            sizing: StackFit.expand,
+            children: [
+              TextField(
+                controller: text,
+                focusNode: focus,
+                undoController: history,
+                expands: true,
+                maxLines: null,
+                minLines: null,
+                maxLength: 16000,
+                textAlignVertical: TextAlignVertical.top,
+                decoration: const InputDecoration(
+                  hintText: 'Ghi chú, thêm việc cần làm hoặc dán ảnh…',
+                  counterText: '',
+                ),
+                onChanged: (_) => _changed(),
+              ),
+              if (preview) _preview() else const SizedBox(),
+            ],
           ),
         ),
-        const SizedBox(height: 12),
-        FilledButton.icon(
-          onPressed:
-              widget.app.busy ||
-                  !dirty ||
-                  revision != widget.app.document['revision']
-              ? null
-              : () async {
-                  await widget.app.perform(
-                    () => widget.app.saveDocument(
-                      title.text.trim(),
-                      text.text,
-                      revision,
-                    ),
-                  );
-                  if (mounted && widget.app.error == null) _reload();
-                },
-          icon: const Icon(Icons.save_outlined),
-          label: const Text('Lưu cho mọi người'),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              uploading
+                  ? 'Đang tải ảnh…'
+                  : app.savingNotes
+                  ? 'Đang lưu…'
+                  : app.documentDraft != null
+                  ? 'Bản nháp'
+                  : 'Đã đồng bộ',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            FilledButton.icon(
+              onPressed:
+                  app.documentDraft == null ||
+                      app.savingNotes ||
+                      app.noteConflict
+                  ? null
+                  : app.saveNotes,
+              icon: const Icon(Icons.save_outlined),
+              label: const Text('Lưu cho mọi người'),
+            ),
+          ],
         ),
       ],
     ),

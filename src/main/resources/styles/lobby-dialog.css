@@ -1,0 +1,34 @@
+.room-theme.dialog-pane.lobby-dialog {
+    -fx-padding: 24; -fx-background-radius: 28; -fx-border-radius: 28;
+    -fx-background-color: linear-gradient(to bottom right, rgba(21,50,41,.86), rgba(18,42,35,.73));
+    -fx-border-color: rgba(237,255,245,.55); -fx-font-size: 14px;
+}
+.room-theme.dialog-pane.lobby-dialog.light-mode {
+    -fx-background-color: linear-gradient(to bottom right, rgba(244,253,248,.78), rgba(235,245,240,.65));
+    -fx-border-color: rgba(255,255,255,.92);
+}
+.lobby-dialog > .content { -fx-padding: 0; }
+.lobby-dialog .subtitle { -fx-font-size: 22px; }
+.lobby-dialog .button { -fx-background-radius: 24; -fx-border-radius: 24; -fx-padding: 9 18; }
+.lobby-dialog .button.secondary { -fx-background-color: transparent; -fx-border-color: -text-muted; }
+.lobby-dialog .button.secondary:hover { -fx-background-color: -bg-hover; }
+.lobby-dialog .button.icon-button { -fx-background-color: transparent; -fx-border-color: transparent; -fx-padding: 7; }
+.lobby-dialog .text-field, .lobby-dialog .combo-box, .lobby-dialog .toggle-button, .lobby-dialog .text-area {
+    -fx-background-color: -bg-surface; -fx-border-color: -border; -fx-background-radius: 12;
+    -fx-border-radius: 12; -fx-min-height: 40; -fx-padding: 6 12;
+}
+.lobby-dialog .text-area .content { -fx-background-color: transparent; -fx-padding: 2 0; }
+.lobby-dialog .text-area { -fx-text-fill: -text-main; -fx-prompt-text-fill: -text-muted; }
+.lobby-dialog .toggle-button:selected { -fx-background-color: -bg-selected; -fx-text-fill: -text-selected; -fx-border-color: -accent; }
+.lobby-dialog .agenda-summary {
+    -fx-background-color: -glass; -fx-background-radius: 11; -fx-padding: 10 12;
+    -fx-min-height: 46; -fx-pref-height: 46; -fx-max-height: 46; -fx-text-fill: -text-main;
+}
+.lobby-dialog .date-picker { -fx-background-color: -bg-surface; -fx-background-radius: 22; -fx-padding: 0 6; }
+.lobby-dialog .date-picker .text-field, .lobby-dialog .date-picker .arrow-button {
+    -fx-background-color: transparent; -fx-border-color: transparent;
+}
+
+.lobby-dialog > .button-bar { -fx-padding: 0; }
+.lobby-dialog .combo-box { -fx-padding: 3 10; }
+.lobby-dialog .date-picker .arrow-button .arrow { -fx-background-color: -accent; }

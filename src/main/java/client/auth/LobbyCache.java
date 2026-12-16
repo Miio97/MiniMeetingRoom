@@ -52,7 +52,6 @@ public final class LobbyCache {
                     Objects.requireNonNull(meeting.joinCode());
                     Objects.requireNonNull(meeting.title());
                     Instant.parse(meeting.startsAt());
-                    Instant.parse(meeting.endsAt());
                 }
             }
             data = saved;

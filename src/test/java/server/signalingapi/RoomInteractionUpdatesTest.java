@@ -100,6 +100,22 @@ class RoomInteractionUpdatesTest {
         }
     }
 
+    @Test void mergesIndependentNotesAndPreservesConflictingDrafts() throws Exception {
+        var store = new RoomInteractionStore();
+        store.saveDocument("r", save(0, "A\nB"));
+        store.saveDocument("r", save(1, "A1\nB"));
+        var other = save(1, "A\nB2");
+        assertFalse(store.saveDocument("r", other).get("accepted").getAsBoolean());
+        other.addProperty("format", 1);
+        assertEquals("A1\nB2", store.saveDocument("r", other).get("text").getAsString());
+        other.addProperty("text", "A2\nB");
+        assertFalse(store.saveDocument("r", other).get("accepted").getAsBoolean());
+        other.addProperty("text", "A\nB\nC");
+        assertFalse(store.saveDocument("r", other).get("accepted").getAsBoolean());
+        store.removeRoom("r");
+        assertFalse(store.saveDocument("r", other).get("accepted").getAsBoolean());
+    }
+
     @Test void documentsAreIsolatedBoundedAndCleanedUpWithRoom() throws Exception {
         var store = new RoomInteractionStore();
         store.saveDocument("one", save(0, "Nội dung"));

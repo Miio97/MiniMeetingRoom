@@ -23,7 +23,9 @@ public final class RoomCatalog implements AutoCloseable {
         final int limit;
         String watchId;
         Set<Long> focus = Set.of();
-        Map<Long, RoomInfo> last = Map.of();
+        boolean recent;
+        volatile Set<Long> avatarTargets = Set.of();
+        Map<Long, JsonObject> last = Map.of();
         Set<Long> cleaning = Set.of();
         long revision;
 
@@ -34,6 +36,7 @@ public final class RoomCatalog implements AutoCloseable {
         }
     }
 
+    private final RoomTypes roomTypes = new RoomTypes();
     private final ConnectionProvider connections;
     private final ConcurrentHashMap<String, Watch> watchers = new ConcurrentHashMap<>();
     private final ScheduledThreadPoolExecutor worker =
@@ -72,6 +75,12 @@ public final class RoomCatalog implements AutoCloseable {
     public JsonObject subscribe(
             SignalingServer.Connection connection, int limit, String watchId, Set<Long> focus)
             throws Exception {
+        return subscribe(connection, limit, watchId, focus, false);
+    }
+
+    public JsonObject subscribe(
+            SignalingServer.Connection connection, int limit, String watchId, Set<Long> focus,
+            boolean recent) throws Exception {
         if (focus.size() > 100 || focus.stream().anyMatch(id -> id < 1))
             throw new common.signaling.SignalException("INVALID_REQUEST");
         if (watchers.size() >= 256 && !watchers.containsKey(connection.id()))
@@ -81,6 +90,7 @@ public final class RoomCatalog implements AutoCloseable {
                         connection,
                         connection.principal().userId(),
                         Math.max(focus.size(), Math.max(3, Math.min(200, limit))));
+        watch.recent = recent;
         watch.focus = Set.copyOf(focus);
         watch.watchId = watchId;
         synchronized (watch) {
@@ -141,8 +151,53 @@ public final class RoomCatalog implements AutoCloseable {
         }
     }
 
+    public boolean avatarVisible(long viewer, long target) {
+        return watchers.values().stream().anyMatch(watch -> watch.user == viewer
+                && !watch.connection.isClosed() && watch.avatarTargets.contains(target));
+    }
+
+    // Keep historical participants separate from the live headcount. Only fetch
+    // the first four distinct people for the viewer's five authorized previews.
+    private static Set<Long> addPreviews(Connection connection, Map<Long, JsonObject> rooms)
+            throws SQLException {
+        var ids = rooms.keySet().stream().limit(5).toList();
+        if (ids.isEmpty()) return Set.of();
+        var targets = new HashSet<Long>();
+        var sql = """
+                SELECT ranked.Ma_Phong, n.Ten_Hien_Thi, ranked.total, ranked.Ma_Nguoi_Dung
+                FROM (
+                    SELECT m.Ma_Phong, m.Ma_Nguoi_Dung,
+                        ROW_NUMBER() OVER (PARTITION BY m.Ma_Phong ORDER BY m.activeNow DESC, m.lastVisit DESC) AS rn,
+                        COUNT(*) OVER (PARTITION BY m.Ma_Phong) AS total
+                    FROM (
+                        SELECT Ma_Phong, Ma_Nguoi_Dung, MAX(Ma_Thanh_Vien_Phong) AS lastVisit,
+                            MAX(CASE WHEN Roi_Phong_Luc IS NULL THEN 1 ELSE 0 END) AS activeNow
+                        FROM Thanh_Vien_Phong WHERE Ma_Phong IN (%s)
+                        GROUP BY Ma_Phong, Ma_Nguoi_Dung
+                    ) m
+                ) ranked JOIN Nguoi_Dung n ON n.Ma_Nguoi_Dung = ranked.Ma_Nguoi_Dung
+                WHERE ranked.rn <= 4 ORDER BY ranked.Ma_Phong, ranked.rn
+                """.formatted(String.join(",", Collections.nCopies(ids.size(), "?")));
+        try (var query = connection.prepareStatement(sql)) {
+            int index = 1;
+            for (long id : ids) query.setLong(index++, id);
+            try (var rows = query.executeQuery()) {
+                while (rows.next()) {
+                    var room = rooms.get(rows.getLong(1));
+                    var person = new JsonObject();
+                    targets.add(rows.getLong(4));
+                    person.addProperty("userId", rows.getLong(4));
+                    person.addProperty("displayName", rows.getString(2));
+                    room.getAsJsonArray("participants").add(person);
+                    room.addProperty("participantCount", rows.getInt(3));
+                }
+            }
+        }
+        return Set.copyOf(targets);
+    }
+
     private JsonObject read(Watch watch, boolean snapshot) throws Exception {
-        var next = new LinkedHashMap<Long, RoomInfo>();
+        var next = new LinkedHashMap<Long, JsonObject>();
         var cleaning = new HashSet<Long>();
         String priority =
                 watch.focus.isEmpty()
@@ -159,17 +214,27 @@ public final class RoomCatalog implements AutoCloseable {
                                     + " WHERE t.Ma_Phong=p.Ma_Phong AND t.Roi_Phong_Luc IS"
                                     + " NULL),EXISTS(SELECT 1 FROM Tin_Nhan m WHERE"
                                     + " m.Ma_Phong=p.Ma_Phong),EXISTS(SELECT 1 FROM"
-                                    + " MMR_Phong_Van_Hanh x WHERE x.Ma_Phong=p.Ma_Phong) FROM"
+                                    + " MMR_Phong_Van_Hanh x WHERE x.Ma_Phong=p.Ma_Phong),"
+                                    + (roomTypes.available(connection)
+                                            ? "(SELECT x.Loai_Phong FROM MMR_Phong_Van_Hanh x WHERE x.Ma_Phong=p.Ma_Phong)"
+                                            : "NULL")
+                                    + (watch.recent
+                                        ? ",COALESCE((SELECT MAX(v.Tham_Gia_Luc) FROM Thanh_Vien_Phong v"
+                                            + " WHERE v.Ma_Phong=p.Ma_Phong AND v.Ma_Nguoi_Dung=?),p.Ngay_Tao) AS recentAt"
+                                        : "")
+                                    + " FROM"
                                     + " Phong_Hop p WHERE (p.Ma_Chu_Phong=? OR EXISTS(SELECT 1 FROM"
                                     + " Thanh_Vien_Phong h WHERE h.Ma_Phong=p.Ma_Phong AND"
                                     + " h.Ma_Nguoi_Dung=?)) AND NOT EXISTS (SELECT 1 FROM"
                                     + " MMR_Phong_Van_Hanh y WHERE y.Ma_Phong=p.Ma_Phong AND"
                                     + " y.Server_Epoch='reserved') ORDER BY "
                                         + priority
+                                        + (watch.recent ? "recentAt DESC," : "")
                                         + "p.Ngay_Tao DESC,p.Ma_Phong DESC LIMIT ?")) {
-            query.setLong(1, watch.user);
-            query.setLong(2, watch.user);
-            int index = 3;
+            int index = 1;
+            if (watch.recent) query.setLong(index++, watch.user);
+            query.setLong(index++, watch.user);
+            query.setLong(index++, watch.user);
             for (long id : watch.focus) query.setLong(index++, id);
             query.setInt(index, watch.limit);
             try (var rows = query.executeQuery()) {
@@ -188,13 +253,19 @@ public final class RoomCatalog implements AutoCloseable {
                                     rows.getBoolean(7),
                                     rows.getInt(8),
                                     rows.getInt(9),
-                                    List.of());
-                    next.put(id, room);
+                                    List.of(), rows.getString(12));
+                    var payload = JSON.toJsonTree(room).getAsJsonObject();
+                    if (watch.recent) {
+                        var visit = rows.getTimestamp(13, Calendar.getInstance(TimeZone.getTimeZone("UTC")));
+                        payload.addProperty("recentAt", visit.toInstant().toString());
+                    }
+                    next.put(id, payload);
                     if ("DA_DONG".equals(room.status())
                             && (rows.getBoolean(11) && rows.getBoolean(10) || cleanup.test(id)))
                         cleaning.add(id);
                 }
             }
+            if (watch.recent) watch.avatarTargets = addPreviews(connection, next);
         }
         var missing = new HashSet<>(watch.last.keySet());
         missing.addAll(watch.focus);
@@ -229,7 +300,7 @@ public final class RoomCatalog implements AutoCloseable {
             if (snapshot
                     || !entry.getValue().equals(watch.last.get(entry.getKey()))
                     || cleaning.contains(entry.getKey()) != watch.cleaning.contains(entry.getKey()))
-                changed.add(JSON.toJsonTree(entry.getValue()));
+                changed.add(entry.getValue());
         for (long id : missing) {
             if (stillAllowed.contains(id)) evicted.add(id);
             else removed.add(id);

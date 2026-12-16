@@ -2,7 +2,8 @@ part of 'meeting_app.dart';
 
 /// A short, occasional motion lets the illustration rest between gusts.
 class _IdleMotion extends StatefulWidget {
-  const _IdleMotion({required this.builder});
+  const _IdleMotion({required this.builder, this.bamboo = false});
+  final bool bamboo;
   final Widget Function(Animation<double> motion) builder;
 
   @override
@@ -13,21 +14,24 @@ class _IdleMotionState extends State<_IdleMotion>
     with SingleTickerProviderStateMixin {
   late final motion = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1800),
+    animationBehavior: AnimationBehavior.preserve,
+    duration: Duration(milliseconds: widget.bamboo ? 3000 : 1800),
   );
   Timer? timer;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    timer?.cancel();
-    if (!MediaQuery.disableAnimationsOf(context) &&
-        TickerMode.valuesOf(context).enabled) {
+    if (TickerMode.valuesOf(context).enabled) {
+      if (timer != null) return;
+      motion.forward(from: 0);
       timer = Timer.periodic(
         const Duration(seconds: 4),
         (_) => motion.forward(from: 0),
       );
     } else {
+      timer?.cancel();
+      timer = null;
       motion.reset();
     }
   }
@@ -70,6 +74,7 @@ class _Panda extends StatelessWidget {
           duration: still ? Duration.zero : const Duration(milliseconds: 420),
           tween: Tween(begin: failures == 0 ? 1 : 0, end: 1),
           builder: (context, response, _) => CustomPaint(
+            key: const ValueKey('login-panda'),
             painter: _PandaPainter(
               motion,
               gaze,
@@ -77,7 +82,6 @@ class _Panda extends StatelessWidget {
               hands,
               response,
               smiling,
-              still,
             ),
           ),
         ),
@@ -94,23 +98,18 @@ class _PandaPainter extends CustomPainter {
     this.hands,
     this.response,
     this.smiling,
-    this.still,
   ) : super(repaint: Listenable.merge([motion, gaze]));
   final Animation<double> motion;
   final ValueNotifier<Offset> gaze;
   final double hands, response;
-  final bool down, smiling, still;
+  final bool down, smiling;
 
   @override
   void paint(Canvas canvas, Size size) {
     canvas.scale(size.width / 144, size.height / 118);
     final breath = math.pow(math.sin(math.pi * motion.value), 2).toDouble();
     final blink = (1 - (motion.value - .41).abs() * 17).clamp(0.0, 1.0);
-    final direction = down
-        ? const Offset(0, 1)
-        : still
-        ? Offset.zero
-        : gaze.value;
+    final direction = down ? const Offset(0, 1) : gaze.value;
     canvas.translate(72 + 5 * math.sin(4 * math.pi * response), 0);
     const ink = Color(0xff202c2b);
     const pad = Color(0xff475453);
@@ -209,7 +208,6 @@ class _PandaPainter extends CustomPainter {
       old.down != down ||
       old.response != response ||
       old.smiling != smiling ||
-      old.still != still ||
       old.gaze != gaze ||
       old.motion != motion;
 }
@@ -221,7 +219,11 @@ class _BambooForest extends StatelessWidget {
   Widget build(BuildContext context) => ColoredBox(
     color: dark ? const Color(0xff101f1a) : Colors.white,
     child: _IdleMotion(
-      builder: (motion) => CustomPaint(painter: _ForestPainter(dark, motion)),
+      bamboo: true,
+      builder: (motion) => CustomPaint(
+        key: const ValueKey('login-bamboo'),
+        painter: _ForestPainter(dark, motion),
+      ),
     ),
   );
 }
@@ -236,7 +238,7 @@ class _ForestPainter extends CustomPainter {
     final w = size.width, h = size.height;
     final compact = w < _Layout.split;
     final scale = math.min(w / (compact ? 950 : 1420), h / 820);
-    final wind = .045 * math.sin(2 * math.pi * motion.value);
+    final wind = .085 * math.sin(2 * math.pi * motion.value);
     final mint = dark ? const Color(0xff1b382c) : const Color(0xffedf9ec);
     final mid = dark ? const Color(0xff27543d) : const Color(0xffb9eab2);
     final deep = dark ? const Color(0xff143f30) : const Color(0xff15803d);

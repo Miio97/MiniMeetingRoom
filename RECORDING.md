@@ -88,6 +88,10 @@ Web hiển thị tên người đang ghi và người tạm dừng. Chủ phòng
 hoặc thu hồi quyền. Số trên nút **Trong cuộc họp** báo số yêu cầu đang chờ.
 Việc tạo tệp MP4 vẫn chỉ có trên ứng dụng desktop.
 
+Trong phòng, web hiển thị trạng thái ghi hình. Để xem lại video đã quay trên desktop, mở **Bản ghi** ở sảnh và chọn tệp trên máy. Trình duyệt phát video cục bộ nếu hỗ trợ định dạng và codec của tệp.
+
+Thư viện lưu tên tệp, dung lượng và ngày thêm theo tài khoản trên trình duyệt, tối đa 100 mục. Video vẫn nằm trên máy của bạn. Sau khi tải lại trang hoặc rời sảnh để vào phòng, hãy chọn lại tệp để phát. Xóa một mục trong thư viện vẫn giữ nguyên tệp gốc.
+
 ## Signaling và tài nguyên
 
 Các lệnh gồm `RECORDING_SYNC`, `RECORDING_REQUEST`, `RECORDING_PERMISSION`

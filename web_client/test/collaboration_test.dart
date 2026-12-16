@@ -95,6 +95,28 @@ void main() {
       expect(app.document['revision'], 3);
     },
   );
+  testWidgets(
+    'Autosave batches notes, keeps conflicting draft and stops on discard',
+    (tester) async {
+      app.editNotes('A', 'one', 1);
+      await tester.pump(const Duration(milliseconds: 500));
+      app.editNotes('A', '- [x] two', 1);
+      await tester.pump(const Duration(milliseconds: 800));
+      expect(signal.calls, isEmpty);
+      await tester.pump(const Duration(milliseconds: 101));
+      expect(signal.calls, ['DOC_SAVE']);
+      expect(app.documentDraft, isNull);
+      expect(app.document['text'], '- [x] two');
+      signal.conflict = true;
+      app.editNotes('A', 'draft', 2);
+      await tester.pump(const Duration(seconds: 1));
+      expect(app.noteConflict, isTrue);
+      expect(app.documentDraft?['text'], 'draft');
+      app.discardNotes();
+      expect(app.noteConflict, isFalse);
+      expect(app.documentDraft, isNull);
+    },
+  );
   test(
     'Reactions go through signaling and provide immediate feedback',
     () async {

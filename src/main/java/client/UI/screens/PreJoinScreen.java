@@ -41,27 +41,29 @@ public final class PreJoinScreen extends BorderPane {
     }
 
     public PreJoinScreen(SceneManager manager, common.meeting.RoomPreview invitation) {
-        getStyleClass().add("prejoin-screen");
+        getStyleClass().addAll("prejoin-screen", "room-theme");
+        getStylesheets().add(getClass().getResource("/styles/room.css").toExternalForm());
         VBox heading =
                 Ui.column(
                         4,
-                        Ui.label("TRƯỚC KHI VÀO PHÒNG", "eyebrow"),
                         Ui.label("Bạn đã sẵn sàng?", "title"),
                         Ui.label(invitation == null ? manager.room().name() + "  ·  " + manager.room().code()
                                 : invitation.name() + "  ·  " + invitation.joinCode(), "muted"));
         heading.getStyleClass().add("prejoin-heading");
-        setTop(heading);
+        var brand = Ui.row(8, new StackPane(Ui.brandIcon(IconButton.icon("camera"))), Ui.label("MiniMeeting", "subtitle"));
+        brand.getStyleClass().add("room-wordmark");
+        var header = Ui.row(12, heading, Ui.spacer(), brand);
         PreviewPane preview = new PreviewPane();
         preview.setId("prejoin-preview");
         placeholder = Ui.label("Camera đang tắt", "prejoin-placeholder");
         placeholder.setMaxWidth(360);
         placeholder.setAlignment(Pos.CENTER);
         HBox toggles;
-        VBox settings = Ui.column(14, Ui.label("THIẾT LẬP THIẾT BỊ", "field-label"));
+        VBox settings = Ui.column(14, Ui.label("Thiết lập thiết bị", "subtitle"));
         settings.setId("prejoin-settings");
         settings.getStyleClass().add("prejoin-settings");
         settings.setMinWidth(0);
-        settings.setMaxWidth(460);
+        settings.setMaxWidth(520);
         settings.setMaxHeight(USE_PREF_SIZE);
         if (manager.hasVideoRoom() || invitation != null) {
             var session = manager.sfuSession();
@@ -174,6 +176,9 @@ public final class PreJoinScreen extends BorderPane {
         }
         preview.getChildren().add(placeholder);
         toggles.setAlignment(Pos.CENTER);
+        toggles.getStyleClass().add("preview-controls");
+        ((Button) toggles.getChildren().get(0)).setGraphic(IconButton.icon("camera"));
+        ((Button) toggles.getChildren().get(1)).setGraphic(IconButton.icon("mic"));
         VBox left =
                 Ui.column(
                         12,
@@ -183,10 +188,16 @@ public final class PreJoinScreen extends BorderPane {
         left.setAlignment(Pos.TOP_CENTER);
         left.setMinWidth(0);
         ResponsiveBody body = new ResponsiveBody(left, settings);
-        StackPane content = new StackPane(body);
-        content.setAlignment(Pos.TOP_CENTER);
+        VBox panel = Ui.column(22, header, body);
+        panel.getStyleClass().add("prejoin-panel");
+        panel.setMaxWidth(1280);
+        panel.setMaxHeight(USE_PREF_SIZE);
+        panel.setMinHeight(USE_PREF_SIZE);
+        StackPane content = new StackPane(panel);
+        content.setMinHeight(USE_PREF_SIZE);
         content.getStyleClass().add("prejoin-content");
         ScrollPane scroll = Ui.scroll(content);
+        scroll.setFitToHeight(true);
         scroll.setId("prejoin-scroll");
         scroll.setMinSize(0, 0);
         scroll.getStyleClass().add("prejoin-scroll");
@@ -255,12 +266,12 @@ public final class PreJoinScreen extends BorderPane {
             button.getStyleClass().add("prejoin-action");
             button.setMinWidth(Region.USE_PREF_SIZE);
         }
-        FlowPane actions = new FlowPane(12, 8, back, enter);
-        actions.setAlignment(Pos.CENTER_RIGHT);
-        VBox footer = Ui.column(8, entryError, actions);
+        enter.setMaxWidth(Double.MAX_VALUE);
+        back.setMaxWidth(Double.MAX_VALUE);
+        VBox footer = Ui.column(8, entryError, enter, back);
         footer.setId("prejoin-footer");
         footer.getStyleClass().add("prejoin-footer");
-        setBottom(footer);
+        settings.getChildren().add(footer);
     }
 
     private void updateViewport(PreviewPane preview) {
@@ -293,8 +304,8 @@ public final class PreJoinScreen extends BorderPane {
         PreviewPane() {
             getStyleClass().add("prejoin-preview");
             Rectangle clip = new Rectangle();
-            clip.setArcWidth(24);
-            clip.setArcHeight(24);
+            clip.setArcWidth(40);
+            clip.setArcHeight(40);
             clip.widthProperty().bind(widthProperty());
             clip.heightProperty().bind(heightProperty());
             setClip(clip);

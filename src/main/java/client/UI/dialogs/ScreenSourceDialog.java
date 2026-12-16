@@ -17,8 +17,7 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class ScreenSourceDialog extends Dialog<ScreenVideoInput.Choice> {
     public ScreenSourceDialog(Window owner, ScreenCallController screen, String self) {
         if (owner != null) initOwner(owner);
-        initStyle(StageStyle.TRANSPARENT);
-        setTitle("Chia sẻ màn hình"); Ui.style(this);
+        setTitle("Chia sẻ màn hình"); Ui.styleRoomDialog(this);
         var pane = getDialogPane(); pane.getStyleClass().add("share-source-dialog");
         pane.getStylesheets().add(ShareUi.class.getResource("/styles/share.css").toExternalForm());
         pane.setPrefWidth(568);
@@ -96,7 +95,6 @@ public final class ScreenSourceDialog extends Dialog<ScreenVideoInput.Choice> {
         setOnShown(e -> {
             var window = pane.getScene().getWindow();
             if (window instanceof Stage stage) { stage.setAlwaysOnTop(true); ShareUi.draggable(header, stage); }
-            pane.getScene().setFill(javafx.scene.paint.Color.TRANSPARENT);
         });
         setOnHidden(e -> {
             disposed[0] = true; selection.incrementAndGet();

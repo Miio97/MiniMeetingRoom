@@ -85,6 +85,26 @@ final class RoomInteractionStore implements AutoCloseable {
     private final Map<String, Set<String>> editors = new HashMap<>();
     private final Map<String, JsonObject> documents = new HashMap<>();
 
+    // A block is one Markdown line. Never infer block identity across a structural change.
+    private record Snapshot(int revision, String title, String text, int structure) {}
+    private final Map<String, Deque<Snapshot>> history = new HashMap<>();
+
+    private static String mergeField(String base, String local, String remote) {
+        if (base.equals(local)) return remote;
+        if (base.equals(remote) || remote.equals(local)) return local;
+        return null;
+    }
+
+    private static String mergeLines(String base, String local, String remote) {
+        String[] a = base.split("\n", -1), b = local.split("\n", -1), c = remote.split("\n", -1);
+        if (a.length != b.length || a.length != c.length) return null;
+        for (int i = 0; i < a.length; i++) {
+            b[i] = mergeField(a[i], b[i], c[i]);
+            if (b[i] == null) return null;
+        }
+        return String.join("\n", b);
+    }
+
     synchronized JsonObject document(String room) {
         return documents.computeIfAbsent(room, r -> {
             var doc = new JsonObject();
@@ -101,8 +121,26 @@ final class RoomInteractionStore implements AutoCloseable {
         if (!in.has("revision") || !in.get("revision").isJsonPrimitive()
                 || !in.getAsJsonPrimitive("revision").isNumber()) throw invalid();
         JsonObject current = document(room);
-        boolean accepted = in.get("revision").getAsBigDecimal().intValueExact() == current.get("revision").getAsInt();
+        int expected = in.get("revision").getAsBigDecimal().intValueExact();
+        int actual = current.get("revision").getAsInt();
+        var versions = history.computeIfAbsent(room, k -> new ArrayDeque<>());
+        int structure = versions.isEmpty() ? 0 : versions.getLast().structure;
+        String oldTitle = current.get("title").getAsString(), oldText = current.get("text").getAsString();
+        if (!versions.isEmpty() && versions.getLast().text.chars().filter(c -> c == '\n').count()
+                != oldText.chars().filter(c -> c == '\n').count()) structure = actual;
+        boolean accepted = expected == actual;
+        if (!accepted && new JsonPrimitive(1).equals(in.get("format"))) {
+            Snapshot base = versions.stream().filter(v -> v.revision == expected).findFirst().orElse(null);
+            if (base != null && base.structure == structure) {
+                title = mergeField(base.title, title, oldTitle);
+                text = mergeLines(base.text, text, oldText);
+                accepted = title != null && text != null && text.length() <= 16000;
+            }
+        }
         if (accepted) {
+            versions.addLast(new Snapshot(actual, oldTitle, oldText, structure));
+            if (versions.size() > 8) versions.removeFirst();
+            current.addProperty("format", 1);
             current.addProperty("title", title);
             current.addProperty("text", text);
             current.addProperty("revision", current.get("revision").getAsInt() + 1);
@@ -286,6 +324,7 @@ final class RoomInteractionStore implements AutoCloseable {
         open.remove(room);
         editors.remove(room);
         documents.remove(room);
+        history.remove(room);
     }
 
     @Override public synchronized void close() {

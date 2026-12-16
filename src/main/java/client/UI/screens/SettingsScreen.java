@@ -13,7 +13,7 @@ import dev.onvoid.webrtc.media.audio.AudioDevice;
 
 import javafx.animation.PauseTransition;
 import javafx.application.Platform;
-import javafx.geometry.Insets;
+
 import javafx.scene.control.*;
 import javafx.scene.layout.*;
 import javafx.util.Duration;
@@ -23,7 +23,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
-public final class SettingsScreen extends BorderPane {
+public final class SettingsScreen extends Workspace {
     private final AccountSettingsPane accountPane;
     private final client.media.VideoCallController cameraOwner =
             new client.media.VideoCallController(
@@ -32,7 +32,7 @@ public final class SettingsScreen extends BorderPane {
                                     new IllegalStateException("NO_ROOM")),
                     () -> null,
                     () -> null);
-    private final CameraControls cameras = new CameraControls(cameraOwner, true, null, true);
+    private final CameraControls cameras = new CameraControls(cameraOwner, true);
     private final AudioCallController audio = cameraOwner.audio();
     private final ComboBox<AudioDevice> microphones = audioDevice("audio-settings-microphone");
     private final ComboBox<AudioDevice> speakers = audioDevice("audio-settings-speaker");
@@ -51,85 +51,85 @@ public final class SettingsScreen extends BorderPane {
     private boolean microphoneTesting, speakerTesting;
     private volatile boolean disposed;
     private PauseTransition microphoneHealthCheck;
+    private Alert microphonePermission;
     private long microphoneTestToken, speakerTestToken;
     private boolean loadingAudioDevices;
 
     public SettingsScreen(SceneManager manager, boolean account) {
-        setLeft(new Sidebar(manager, "settings"));
-        VBox main = new VBox(22);
-        main.setPadding(new Insets(32));
-        TabPane tabs = new TabPane();
-        tabs.getStyleClass().add("settings-tabs");
-        tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
-
-        VBox devices = card();
+        super(manager, account ? "account" : "settings");
+        if (account) {
+            accountPane = new AccountSettingsPane(manager, this::header);
+            main.getChildren().addAll(Ui.row(10, Ui.label("Hồ sơ", "title"), Ui.spacer(),
+                    Ui.button("Cài đặt", "secondary", manager::settings)), accountPane);
+            return;
+        }
+        accountPane = null;
         audioStatus.setWrapText(true);
         microphoneLevel.setMaxWidth(Double.MAX_VALUE);
         microphoneLevel.setId("audio-settings-microphone-level");
         microphoneTest.setId("audio-settings-test-microphone");
         speakerTest.setId("audio-settings-test-speaker");
 
-        CheckBox notifySound = new CheckBox("Phát âm thanh thông báo (tin nhắn, tệp, cảm xúc, giơ tay)");
-        notifySound.setSelected(Boolean.parseBoolean(manager.preference("notifySound", "true")));
-        notifySound.selectedProperty().addListener((o, old, v) -> {
-            manager.preferenceSet("notifySound", Boolean.toString(v));
-            Sounds.enabled(v);
+        var theme = ThemeManager.selector();
+        theme.addEventFilter(javafx.event.ActionEvent.ACTION, e -> {
+            if (e.getTarget() instanceof Button b) remember("light", Boolean.toString("theme-light".equals(b.getId())));
         });
-
-        devices.getChildren()
-                .addAll(
-                        Ui.field("Giao diện", ThemeManager.selector()),
-                        Ui.field("Thông báo", notifySound),
-                        Ui.label("Chỉnh âm lượng từng người trong phòng: Thành viên → biểu tượng loa cạnh tên.", "caption"),
-                        Ui.field("Camera trên máy của bạn", cameras),
-                        Ui.field(
-                                "Chất lượng video tối đa",
-                                device(manager, "quality", List.of("360p", "720p", "Tự động"))),
-                        Ui.field("Microphone", microphones),
-                        Ui.field("Loa", speakers),
-                        Ui.label(
-                                "Kiểm tra thiết bị ngay trên máy này; âm thử không được gửi vào"
-                                        + " cuộc họp.",
-                                "caption"),
-                        Ui.row(12, microphoneTest, microphoneTestStatus),
-                        microphoneLevel,
-                        Ui.row(12, speakerTest, speakerTestStatus),
-                        audioStatus);
-        loadAudioDevices();
-
-        accountPane =
-                new AccountSettingsPane(manager, () -> setLeft(new Sidebar(manager, "settings")));
-        VBox.setMargin(accountPane, new Insets(18, 0, 0, 0));
-
-        tabs.getTabs()
-                .addAll(
-                        new Tab("Thiết bị", Ui.scroll(devices)),
-                        new Tab("Tài khoản", Ui.scroll(accountPane)));
-        if (account) {
-            tabs.getSelectionModel().select(1);
+        var appearance = sheet(Ui.label("Giao diện", "section-title"),
+                Ui.label("Chọn chế độ hiển thị cho MiniMeeting.", "muted"), theme);
+        var notifications = sheet(Ui.label("Thông báo", "section-title"),
+                Ui.button("Quản lý thông báo", "secondary", () -> InboxView.open(manager, true)));
+        var left = Ui.column(16, appearance, notifications);
+        var preview = new javafx.scene.image.ImageView();
+        preview.setFitHeight(144);
+        preview.setFitWidth(208);
+        preview.setPreserveRatio(true);
+        preview.imageProperty().bind(cameraOwner.previewFrames().imageProperty());
+        preview.visibleProperty().bind(cameraOwner.cameraRequestedProperty());
+        var off = Ui.column(12, Icons.icon("video", 26), Ui.label("Camera đang tắt", "strong"));
+        off.setAlignment(javafx.geometry.Pos.CENTER);
+        off.visibleProperty().bind(preview.visibleProperty().not());
+        var frame = new StackPane(preview, off);
+        frame.getStyleClass().add("camera-frame");
+        frame.setMinSize(210, 150);
+        frame.setMaxSize(210, 150);
+        var toggle = cameras.separatePreviewToggle("Thử camera");
+        var quality = device(manager, "quality", List.of("360p", "720p", "Tự động"));
+        quality.setMaxWidth(142);
+        var cameraOptions = Ui.column(10, cameras, toggle, Ui.row(10, Ui.label("Chất lượng tối đa", "muted"), quality));
+        cameraOptions.setMinWidth(0);
+        HBox.setHgrow(cameraOptions, Priority.ALWAYS);
+        microphones.setMinWidth(0);
+        speakers.setMinWidth(0);
+        HBox.setHgrow(microphones, Priority.ALWAYS);
+        HBox.setHgrow(speakers, Priority.ALWAYS);
+        microphoneTest.setMinWidth(USE_PREF_SIZE);
+        speakerTest.setMinWidth(USE_PREF_SIZE);
+        microphoneTestStatus.setText("");
+        speakerTestStatus.setText("");
+        for (var status : List.of(audioStatus, speakerTestStatus, microphoneTestStatus)) {
+            status.managedProperty().bind(status.textProperty().isNotEmpty());
+            status.setMinWidth(0);
         }
-        VBox.setVgrow(tabs, Priority.ALWAYS);
-        main.getChildren()
-                .addAll(
-                        Ui.label("Cài đặt", "title"),
-                        Ui.label("Thiết lập trải nghiệm họp theo cách của bạn.", "muted"),
-                        tabs);
-        setCenter(main);
-    }
-
-    private VBox card() {
-        VBox box = new VBox(20);
-        box.getStyleClass().add("card");
-        VBox.setMargin(box, new Insets(18, 0, 0, 0));
-        box.setMaxWidth(Double.MAX_VALUE);
-        return box;
+        microphoneLevel.managedProperty().bind(microphoneTestStatus.managedProperty());
+        var right = sheet(Ui.column(3, Ui.label("Thiết bị", "section-title"),
+                        Ui.label("Chọn camera, micro và loa mặc định.", "muted")),
+                Ui.row(18, frame, cameraOptions),
+                Ui.field("Micro", Ui.row(12, microphones, microphoneTest)), microphoneLevel, microphoneTestStatus,
+                Ui.field("Loa", Ui.row(12, speakers, speakerTest)), speakerTestStatus, audioStatus);
+        right.getStyleClass().add("devices");
+        if (manager.hasVideoRoom()) {
+            right.setDisable(true);
+            audioStatus.setText("Thiết bị đang được sử dụng trong cuộc họp.");
+        } else loadAudioDevices();
+        main.getChildren().addAll(Ui.label("Cài đặt", "title"), columns(left, right, 36));
     }
 
     public void dispose() {
         disposed = true;
-        accountPane.dispose();
+        if (accountPane != null) accountPane.dispose();
         microphoneTestToken++;
         speakerTestToken++;
+        if (microphonePermission != null) microphonePermission.close();
         if (microphoneHealthCheck != null) {
             microphoneHealthCheck.stop();
         }
@@ -186,8 +186,11 @@ public final class SettingsScreen extends BorderPane {
         dialog.setTitle("Quyền sử dụng microphone");
         dialog.setHeaderText("Cho phép kiểm tra microphone?");
         Ui.style(dialog);
+        microphonePermission = dialog;
         dialog.setOnHidden(
                 event -> {
+                    microphonePermission = null;
+                    if (disposed || token != microphoneTestToken) return;
                     boolean accepted = dialog.getResult() == allow;
                     audio.access(accepted)
                             .whenComplete(
@@ -416,6 +419,7 @@ public final class SettingsScreen extends BorderPane {
                             (ignored, failure) ->
                                     Platform.runLater(
                                             () -> {
+                                                if (disposed) return;
                                                 if (failure != null)
                                                     ToastLayer.on(this).error("Không lưu được thiết bị âm thanh. Hãy thử lại.");
                                                 else
@@ -484,11 +488,7 @@ public final class SettingsScreen extends BorderPane {
                                                                 + (speakers.getItems().isEmpty()
                                                                         ? "Không tìm thấy loa/tai"
                                                                                 + " nghe."
-                                                                        : "Thiết bị âm thanh đã sẵn"
-                                                                              + " sàng; voice trong"
-                                                                              + " phòng cần"
-                                                                              + " server/SFU đang"
-                                                                              + " chạy."));
+                                                                        : ""));
                                             } finally {
                                                 loadingAudioDevices = false;
                                             }
@@ -499,7 +499,12 @@ public final class SettingsScreen extends BorderPane {
         ComboBox<String> combo = Ui.devices(choices);
         combo.setId("settings-video-quality");
         combo.setValue(manager.preference(key, choices.getFirst()));
-        combo.valueProperty().addListener((o, old, value) -> manager.preferenceSet(key, value));
+        combo.valueProperty().addListener((o, old, value) -> {
+            if (value != null) {
+                manager.preferenceSet(key, value);
+                remember(key, value);
+            }
+        });
         return combo;
     }
 

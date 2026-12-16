@@ -54,7 +54,7 @@ public final class MeetingDeviceMenus implements AutoCloseable {
         content.setPrefWidth(audio ? 340 : 300);
         content.setMinWidth(VBox.USE_PREF_SIZE); content.setMaxWidth(VBox.USE_PREF_SIZE);
         var surface = new StackPane(content);
-        surface.getStyleClass().addAll("root", "meeting-screen", "device-menu-surface");
+        surface.getStyleClass().addAll("root", "meeting-screen", "room-theme", "device-menu-surface");
         surface.setPadding(new Insets(12));
         surface.getStylesheets().addAll(getClass().getResource("/styles/app.css").toExternalForm(),
                 getClass().getResource("/styles/meeting.css").toExternalForm());

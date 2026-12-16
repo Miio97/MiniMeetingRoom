@@ -14,6 +14,10 @@ import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
 import javafx.css.PseudoClass;
 import javafx.geometry.Insets;
+import javafx.geometry.Pos;
+import javafx.scene.shape.SVGPath;
+import javafx.animation.PauseTransition;
+import javafx.beans.value.ChangeListener;
 import javafx.scene.control.*;
 import javafx.scene.layout.*;
 import javafx.util.Duration;
@@ -24,7 +28,7 @@ import java.util.concurrent.Callable;
 import java.util.function.Consumer;
 
 /** Existing JavaFX authentication form, including email verification and password recovery. */
-public final class AuthScreen extends HBox {
+public final class AuthScreen extends StackPane {
     private enum Step {
         LOGIN,
         REGISTER,
@@ -45,63 +49,97 @@ public final class AuthScreen extends HBox {
             pendingRegistrationChallenge = "";
     private Button submitButton, resendButton;
     private Timeline cooldown;
-    private final Button loginTab, registerTab;
+    private final LoginPanda panda = new LoginPanda();
+    private final BambooForest forest = new BambooForest();
+    private final ScrollPane scroll = Ui.scroll(null);
+    private final PauseTransition welcome = new PauseTransition(Duration.millis(450));
+    private final ChangeListener<Boolean> visibility = (obs, old, value) -> updateMotion();
 
     public AuthScreen(SceneManager manager) {
         getStyleClass().add("auth-screen");
+        getStylesheets().add(getClass().getResource("/styles/auth.css").toExternalForm());
         this.manager = manager;
-        VBox brand = new VBox(24);
-        brand.getStyleClass().add("branding");
-        brand.setPadding(new Insets(48, 40, 40, 40));
-        brand.setPrefWidth(430);
-        brand.setMinWidth(430);
-        brand.getChildren()
-                .addAll(
-                        Ui.row(
-                                12,
-                                IconButton.icon("camera"),
-                                Ui.label("mini meeting", "brand-name")),
-                        Ui.spacer(),
-                        Ui.label("Không gian nhỏ.\nÝ tưởng lớn.", "hero-title"),
-                        Ui.label("Họp nhóm nhỏ, kết nối thật nhanh", "brand-subtitle"),
-                        Ui.row(
-                                12,
-                                IconButton.icon("users"),
-                                Ui.label("Cùng nhau, ở bất cứ đâu", "brand-subtitle")),
-                        Ui.row(
-                                12,
-                                IconButton.icon("share"),
-                                Ui.label("Chia sẻ ý tưởng dễ dàng", "brand-subtitle")),
-                        Ui.spacer(),
-                        Ui.label("MINI MEETING ROOM", "eyebrow"));
-        VBox right = new VBox(18);
-        right.setPadding(new Insets(28, 40, 24, 40));
-        HBox.setHgrow(right, Priority.ALWAYS);
-        right.getChildren()
-                .addAll(
-                        Ui.label("Chào mừng bạn 👋", "title"),
-                        Ui.label("Một cuộc trò chuyện hay bắt đầu từ đây.", "muted"));
-        loginTab = Ui.button("Đăng nhập", "auth-tab", () -> switchForm(false));
-        registerTab = Ui.button("Đăng ký", "auth-tab", () -> switchForm(true));
-        HBox tabs = Ui.row(8, loginTab, registerTab);
-        tabs.getStyleClass().add("tab-strip");
-        loginTab.setMaxWidth(Double.MAX_VALUE);
-        registerTab.setMaxWidth(Double.MAX_VALUE);
-        HBox.setHgrow(loginTab, Priority.ALWAYS);
-        HBox.setHgrow(registerTab, Priority.ALWAYS);
-        ScrollPane formScroll = Ui.scroll(form);
-        VBox.setVgrow(formScroll, Priority.ALWAYS);
-        right.getChildren()
-                .addAll(
-                        tabs,
-                        formScroll,
-                        Ui.row(
-                                8,
-                                Ui.label("Kết nối bằng tài khoản của bạn", "caption"),
-                                Ui.spacer(),
-                                ThemeManager.toggleButton()));
-        getChildren().addAll(brand, right);
+        String savedTheme = Workspace.saved("light", "");
+        if (!savedTheme.isBlank()) ThemeManager.setLight(Boolean.parseBoolean(savedTheme));
+        var logo = new StackPane(Ui.brandIcon(IconButton.icon("camera")));
+        logo.getStyleClass().add("auth-logo");
+        var theme = ThemeManager.toggleButton();
+        theme.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
+        Runnable themeIcon = () -> theme.setGraphic(symbol(ThemeManager.isLight()
+                ? "M21 14A9.5 9.5 0 0 1 10 3A9.5 9.5 0 1 0 21 14Z"
+                : "M17 12A5 5 0 1 1 7 12A5 5 0 1 1 17 12 M12 1v3M12 20v3M1 12h3M20 12h3M4 4l2 2M18 18l2 2M4 20l2-2M18 6l2-2"));
+        themeIcon.run();
+        theme.textProperty().addListener((o, old, value) -> themeIcon.run());
+        theme.setOnAction(e -> {
+            ThemeManager.setLight(!ThemeManager.isLight());
+            Workspace.remember("light", Boolean.toString(ThemeManager.isLight()));
+        });
+        var bar = Ui.row(12, logo, Ui.label("MiniMeeting", "auth-name"), Ui.spacer(), theme);
+        bar.getStyleClass().add("auth-bar");
+        var brand = Ui.column(12, Ui.label("MiniMeeting", "auth-wordmark"),
+                Ui.label("Kết nối dễ dàng. Gặp gỡ mọi nơi.", "auth-tagline"));
+        brand.setAlignment(Pos.CENTER);
+        form.setAlignment(Pos.CENTER);
+        form.setMaxWidth(410);
+        form.setMinHeight(USE_PREF_SIZE);
+        form.getStyleClass().add("auth-form");
+        var center = new StackPane(form);
+        center.setMinHeight(USE_PREF_SIZE);
+        center.setPadding(new Insets(16, 22, 16, 22));
+        scroll.setContent(center);
+        scroll.setFitToHeight(true);
+        scroll.setMinSize(0, 0);
+        var columns = new GridPane();
+        columns.setMaxWidth(1120);
+        columns.setMinWidth(0);
+        for (int i = 0; i < 2; i++) {
+            var column = new ColumnConstraints();
+            column.setPercentWidth(50);
+            columns.getColumnConstraints().add(column);
+        }
+        columns.addRow(0, scroll, brand);
+        GridPane.setVgrow(scroll, Priority.ALWAYS);
+        var content = new StackPane(forest, columns);
+        content.setMinHeight(0);
+        var layout = new BorderPane(content);
+        layout.setTop(bar);
+        getChildren().add(layout);
+        addEventFilter(javafx.scene.input.MouseEvent.MOUSE_MOVED, e -> {
+            var p = panda.sceneToLocal(e.getSceneX(), e.getSceneY());
+            panda.look(p.getX() - panda.getWidth() / 2, p.getY() - panda.getHeight() / 2);
+        });
+        setOnMouseExited(e -> panda.look(0, 0));
+        manager.stage().showingProperty().addListener(visibility);
+        manager.stage().iconifiedProperty().addListener(visibility);
+        sceneProperty().addListener(o -> updateMotion());
         switchForm(false);
+    }
+
+    private void updateMotion() {
+        boolean visible = !disposed && getScene() != null && manager.stage().isShowing()
+                && !manager.stage().isIconified();
+        panda.active(visible && step == Step.LOGIN);
+        forest.active(visible);
+    }
+
+    private static SVGPath symbol(String data) {
+        var path = new SVGPath();
+        path.setContent(data);
+        path.getStyleClass().add("auth-symbol");
+        return path;
+    }
+
+    private void signedIn(AuthResponse response) {
+        clearSecrets();
+        pending = true;
+        form.setDisable(true);
+        manager.acceptSession(response);
+        submitButton.setText("Đã đăng nhập");
+        panda.smile();
+        welcome.setOnFinished(e -> {
+            if (!disposed && getScene() != null) manager.lobby();
+        });
+        welcome.playFromStart();
     }
 
     private java.io.File selectedAvatar;
@@ -113,6 +151,8 @@ public final class AuthScreen extends HBox {
         pendingRegistrationChallenge = "";
         selectedAvatar = null;
         beginStep(registering ? Step.REGISTER : Step.LOGIN);
+        description(registering ? "Tạo tài khoản" : "Chào mừng bạn",
+                registering ? "" : "Đăng nhập để bắt đầu hoặc tham gia cuộc họp.");
         if (!registering) addSavedAccounts();
         addInput(
                 "Tên đăng nhập",
@@ -146,12 +186,20 @@ public final class AuthScreen extends HBox {
             });
             form.getChildren().add(choose);
         }
-        finishStep(registering ? "Tạo tài khoản" : "Đăng nhập  →", this::submitCredentials);
         if (!registering) {
-            Button forgot = Ui.button("Quên mật khẩu?", "small-button", this::showResetEmail);
+            Button forgot = Ui.button("Quên mật khẩu?", "auth-link", this::showResetEmail);
             forgot.setId("auth-forgot-password");
-            form.getChildren().add(forgot);
+            var row = Ui.row(0, forgot);
+            row.setAlignment(Pos.CENTER_RIGHT);
+            form.getChildren().add(row);
         }
+        finishStep(registering ? "Tạo tài khoản" : "Đăng nhập", this::submitCredentials);
+        var change = Ui.button(registering ? "Đăng nhập" : "Đăng ký", "auth-link",
+                () -> switchForm(!registering));
+        change.setId("auth-switch");
+        var footer = Ui.row(4, Ui.label(registering ? "Đã có tài khoản?" : "Chưa có tài khoản?", "muted"), change);
+        footer.setAlignment(Pos.CENTER);
+        form.getChildren().add(footer);
     }
 
     private void addSavedAccounts() {
@@ -214,9 +262,7 @@ public final class AuthScreen extends HBox {
                     if (disposed || current != generation) return;
                     setPending(false);
                     if (response.success()) {
-                        clearSecrets();
-                        manager.acceptSession(response);
-                        manager.lobby();
+                        signedIn(response);
                     } else {
                         if ("SESSION_EXPIRED".equals(response.code())) {
                             manager.removeSavedToken(saved.token());
@@ -237,20 +283,21 @@ public final class AuthScreen extends HBox {
         stopCooldown();
         generation++;
         step = next;
+        updateMotion();
         inputs.clear();
         form.getChildren().clear();
         resendButton = null;
-        form.setSpacing(next == Step.RESET_PASSWORD ? 6 : 10);
-        boolean registration = next == Step.REGISTER || next == Step.REGISTER_OTP;
-        loginTab.pseudoClassStateChanged(PseudoClass.getPseudoClass("selected"), !registration);
-        registerTab.pseudoClassStateChanged(PseudoClass.getPseudoClass("selected"), registration);
+        form.setSpacing(next == Step.LOGIN ? 12 : 8);
+        scroll.setVvalue(0);
+        panda.cover(0);
+        form.pseudoClassStateChanged(PseudoClass.getPseudoClass("compact"), next != Step.LOGIN);
     }
 
     private void finishStep(String text, Runnable action) {
         submitText = text;
         submitButton = Ui.button(text, "primary", action);
         submitButton.setId("auth-submit");
-        submitButton.setMaxWidth(Double.MAX_VALUE);
+        submitButton.setMinWidth(228);
         submitButton.setDefaultButton(true);
         form.getChildren().add(submitButton);
         FadeTransition fade = new FadeTransition(Duration.millis(200), form);
@@ -262,36 +309,64 @@ public final class AuthScreen extends HBox {
     private void addInput(String name, String hint, boolean secret, String id) {
         TextField input = secret ? new PasswordField() : new TextField();
         input.setId(id);
-        input.setPromptText(hint);
+        input.setPromptText(name);
+        input.setAccessibleText(name);
+        input.setTooltip(new Tooltip(hint));
+        input.setMinWidth(0);
         input.setMaxWidth(Double.MAX_VALUE);
         Label error = Ui.label("", "error-text");
-        error.setWrapText(true);
         error.setVisible(false);
         error.setManaged(false);
-        HBox line = Ui.row(8, input);
-        HBox.setHgrow(input, Priority.ALWAYS);
+        var icon = symbol(secret ? "M5 10H19V22H5Z M8 10V7A4 4 0 0 1 16 7V10"
+                : id.equals("auth-email") ? "M2 5H22V19H2Z M2 5L12 13L22 5"
+                : id.equals("auth-otp") ? "M4 8H20M4 16H20M10 3L7 21M17 3L14 21"
+                : "M16 7A4 4 0 1 0 8 7A4 4 0 1 0 16 7 M4 22V20A8 8 0 0 1 20 20V22Z");
+        var stack = new StackPane(input);
+        stack.setMinWidth(0);
+        HBox.setHgrow(stack, Priority.ALWAYS);
+        HBox line = Ui.row(12, icon, stack);
+        line.getStyleClass().add("auth-field");
         if (secret) {
             TextField plain = new TextField();
             plain.setId(id + "-visible");
-            plain.setPromptText(hint);
+            plain.setPromptText(name);
+            plain.setAccessibleText(name);
+            plain.setMinWidth(0);
             plain.textProperty().bindBidirectional(input.textProperty());
-            StackPane stack = new StackPane(input, plain);
-            HBox.setHgrow(stack, Priority.ALWAYS);
+            stack.getChildren().add(plain);
             plain.setVisible(false);
             plain.setManaged(false);
-            Button eye = Ui.button("Hiện", "small-button", () -> {});
-            eye.setMinWidth(48);
-            eye.setOnAction(
-                    e -> {
-                        boolean visible = !plain.isVisible();
-                        plain.setVisible(visible);
-                        plain.setManaged(visible);
-                        input.setVisible(!visible);
-                        input.setManaged(!visible);
-                        eye.setText(visible ? "Ẩn" : "Hiện");
-                    });
-            line.getChildren().setAll(stack, eye);
+            String eyePath = "M1 12Q12 -4 23 12Q12 28 1 12Z M15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12";
+            Button eye = new Button("", symbol(eyePath));
+            eye.getStyleClass().add("auth-eye");
+            eye.setId(id + "-eye");
+            eye.setAccessibleText("Hiện mật khẩu");
+            eye.setTooltip(new Tooltip("Hiện mật khẩu"));
+            eye.setOnAction(e -> {
+                boolean reveal = !plain.isVisible();
+                TextField source = reveal ? input : plain;
+                TextField target = reveal ? plain : input;
+                int caret = source.getCaretPosition();
+                source.setVisible(false);
+                source.setManaged(false);
+                target.setVisible(true);
+                target.setManaged(true);
+                target.requestFocus();
+                target.positionCaret(caret);
+                eye.setGraphic(symbol(eyePath + (reveal ? " M3 3L21 21" : "")));
+                eye.setAccessibleText(reveal ? "Ẩn mật khẩu" : "Hiện mật khẩu");
+                eye.getTooltip().setText(eye.getAccessibleText());
+            });
+            line.getChildren().add(eye);
             input.getProperties().put("plain", plain);
+            if (step == Step.LOGIN) {
+                input.focusedProperty().addListener((o, old, focused) -> {
+                    if (!disposed) panda.cover(focused ? 1 : 0);
+                });
+                plain.focusedProperty().addListener((o, old, focused) -> {
+                    if (!disposed) panda.cover(focused ? .59 : 0);
+                });
+            }
         }
         input.textProperty()
                 .addListener(
@@ -304,7 +379,9 @@ public final class AuthScreen extends HBox {
                             error.setVisible(false);
                             error.setManaged(false);
                         });
-        form.getChildren().add(Ui.column(4, Ui.label(name, "field-label"), line, error));
+        var group = Ui.column(4, line, error);
+        if (step == Step.LOGIN && !secret) VBox.setMargin(group, new Insets(0, 0, 6, 0));
+        form.getChildren().add(group);
         inputs.add(new Input(input, error));
     }
 
@@ -346,7 +423,10 @@ public final class AuthScreen extends HBox {
                 valid = false;
             }
         }
-        if (!valid) return;
+        if (!valid) {
+            panda.reject();
+            return;
+        }
         request(
                 () ->
                         registering
@@ -390,8 +470,7 @@ public final class AuthScreen extends HBox {
                                     false);
                             return;
                         }
-                        manager.acceptSession(response);
-                        manager.lobby();
+                        signedIn(response);
                     }
                 });
     }
@@ -522,13 +601,18 @@ public final class AuthScreen extends HBox {
         Button backToLogin =
                 Ui.button("Quay lại đăng nhập", "small-button", () -> switchForm(false));
         form.getChildren().remove(resendButton);
-        form.getChildren().add(Ui.row(6, resendButton, changeEmail, backToLogin));
+        var recoveryLinks = new FlowPane(6, 4, resendButton, changeEmail, backToLogin);
+        recoveryLinks.setAlignment(Pos.CENTER);
+        form.getChildren().add(recoveryLinks);
     }
 
     private void description(String title, String detail) {
         Label body = Ui.label(detail, "muted");
         body.setWrapText(true);
-        form.getChildren().addAll(Ui.label(title, "field-label"), body);
+        body.setTextAlignment(javafx.scene.text.TextAlignment.CENTER);
+        form.getChildren().add(Ui.label(title, "auth-heading"));
+        if (!detail.isEmpty()) form.getChildren().add(body);
+        if (step == Step.LOGIN) form.getChildren().add(panda);
     }
 
     private void addBack(String text, Runnable action) {
@@ -637,8 +721,11 @@ public final class AuthScreen extends HBox {
     private void setPending(boolean value) {
         pending = value;
         form.setDisable(value);
-        loginTab.setDisable(value);
-        registerTab.setDisable(value);
+        if (value) {
+            var spinner = new ProgressIndicator();
+            spinner.setMaxSize(18, 18);
+            submitButton.setGraphic(spinner);
+        } else submitButton.setGraphic(null);
         submitButton.setText(value ? "Đang xử lý…" : submitText);
     }
 
@@ -646,7 +733,10 @@ public final class AuthScreen extends HBox {
         String detail = message == null || message.isBlank()
                 ? "Không thể thực hiện yêu cầu. Vui lòng thử lại." : message;
         if (success) ToastLayer.on(this).success("Thành công", detail);
-        else ToastLayer.on(this).error(detail);
+        else {
+            if (step == Step.LOGIN) panda.reject();
+            ToastLayer.on(this).error(detail);
+        }
     }
 
     public void clearSecrets() {
@@ -657,8 +747,13 @@ public final class AuthScreen extends HBox {
 
     public void dispose() {
         disposed = true;
+        manager.stage().showingProperty().removeListener(visibility);
+        manager.stage().iconifiedProperty().removeListener(visibility);
+        welcome.stop();
+        forest.stop();
         generation++;
         clearSecrets();
+        panda.stop();
         stopCooldown();
         pendingEmail = "";
         pendingUsername = "";

@@ -39,7 +39,8 @@ public final class ThemeManager {
                                 change -> {
                                     while (change.next())
                                         if (change.wasAdded()) {
-                                            for (Window window : change.getAddedSubList())
+                                            for (Window window : change.getAddedSubList()) {
+                                                client.UI.components.GlassBackdrop.windowOpened(window);
                                                 if (window instanceof PopupWindow) {
                                                     Parent root = window.getScene().getRoot();
                                                     String css =
@@ -53,6 +54,9 @@ public final class ThemeManager {
                                                         root.getStyleClass()
                                                                 .add("theme-popup-root");
                                                     attach(root);
+                                                    Window owner = ((PopupWindow) window).getOwnerWindow();
+                                                    boolean room = usesRoomTheme(owner);
+                                                    if (room) stylePopup(root);
                                                     // PopupControl's CSSBridge uses an owner-based
                                                     // styleable parent, bypassing the
                                                     // popup Scene root. Give that surface an
@@ -60,15 +64,29 @@ public final class ThemeManager {
                                                     for (javafx.scene.Node child :
                                                             root.getChildrenUnmodifiable())
                                                         if (child instanceof Parent surface) {
+                                                            if (room) stylePopup(surface);
                                                             ROOTS.put(surface, Boolean.TRUE);
                                                             apply(surface);
                                                         }
                                                 }
+                                            }
                                         }
                                 });
     }
 
     private ThemeManager() {}
+
+    public static boolean usesRoomTheme(Window window) {
+        while (window instanceof PopupWindow popup) window = popup.getOwnerWindow();
+        return window != null && window.getScene() != null
+                && window.getScene().getRoot().getStyleClass().contains("room-theme");
+    }
+
+    private static void stylePopup(Parent surface) {
+        if (!surface.getStyleClass().contains("room-theme")) surface.getStyleClass().add("room-theme");
+        String css = ThemeManager.class.getResource("/styles/room.css").toExternalForm();
+        if (!surface.getStylesheets().contains(css)) surface.getStylesheets().add(css);
+    }
 
     public static boolean isLight() {
         return LIGHT.get();
@@ -80,6 +98,10 @@ public final class ThemeManager {
 
     /** Scene fill remains visible while a root fades; keep it in the same palette. */
     public static void attachScene(Scene scene) {
+        if (scene.getRoot().getStyleClass().contains("room-dialog")) {
+            scene.setFill(Color.TRANSPARENT);
+            return;
+        }
         scene.setFill(backgroundColor());
         if (scene.getProperties().containsKey(SCENE_THEME_LISTENER)) return;
         ChangeListener<Boolean> update = (obs, old, value) -> scene.setFill(backgroundColor());

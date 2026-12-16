@@ -37,7 +37,6 @@ public final class VideoTile extends StackPane {
         setMinSize(90, 100);
         setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
         clipCorners();
-        setStyle("-fx-background-color: #28243D;");
         realVideo = new javafx.scene.image.ImageView();
         realVideo.setPreserveRatio(true);
         realVideo.setSmooth(true);
@@ -82,13 +81,14 @@ public final class VideoTile extends StackPane {
     }
 
     private StackPane avatar(String displayName) {
-        var size = Bindings.min(76, Bindings.max(32, heightProperty().subtract(68)));
+        var size = Bindings.min(132, Bindings.max(32, Bindings.min(widthProperty(), heightProperty()).multiply(.26)));
         var circle = new Circle();
         circle.radiusProperty().bind(size.divide(2));
         circle.setStyle("-fx-fill: " + DisplayFormat.avatarColor(displayName));
         var letters = Ui.label(DisplayFormat.initials(displayName), "avatar-text");
         letters.styleProperty().bind(Bindings.concat("-fx-font-size: ", size.multiply(.32), "px;"));
         var avatar = new StackPane(circle, letters);
+        avatar.getStyleClass().add("room-portrait");
         avatar.setMouseTransparent(true);
         avatar.minWidthProperty().bind(size); avatar.maxWidthProperty().bind(size);
         avatar.minHeightProperty().bind(size); avatar.maxHeightProperty().bind(size);
@@ -100,10 +100,6 @@ public final class VideoTile extends StackPane {
         setMinSize(90, 100);
         setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
         clipCorners();
-        setStyle(
-                "-fx-background-color: linear-gradient(to bottom right, "
-                        + participant.color()
-                        + ", #181b29);");
         // Avatar thu nhỏ theo chiều cao tile để lưới 10 người không đè lên tên.
         var avatarSize = Bindings.min(76, Bindings.max(24, heightProperty().subtract(64)));
         Circle circle = new Circle();

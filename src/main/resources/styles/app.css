@@ -1,27 +1,4 @@
 /* Một theme chung cho toàn bộ màn hình và dialog. Màu là looked-up colors của JavaFX. */
-/* Pre-join shares the live theme palette; only the middle region scrolls. */
-.prejoin-heading { -fx-padding: 24 28 16 28; }
-.prejoin-content { -fx-padding: 8 28 20 28; }
-.prejoin-scroll, .prejoin-scroll > .viewport { -fx-background-color: -bg-main; }
-.prejoin-scroll { -fx-padding: 0; -fx-background-insets: 0; -fx-border-width: 0; }
-.prejoin-preview {
-    -fx-background-color: -bg-elevated; -fx-background-radius: 16;
-    -fx-border-color: -border; -fx-border-radius: 16;
-}
-.prejoin-screen .prejoin-placeholder { -fx-text-fill: -text-muted; -fx-padding: 16; }
-.prejoin-settings {
-    -fx-background-color: -bg-surface; -fx-background-radius: 16;
-    -fx-border-color: -border; -fx-border-radius: 16; -fx-padding: 20;
-}
-.prejoin-settings .combo-box { -fx-pref-width: 280; }
-.prejoin-footer {
-    -fx-padding: 16 28; -fx-background-color: -bg-surface;
-    -fx-border-color: -border transparent transparent transparent;
-}
-.prejoin-action { -fx-min-height: 44; -fx-pref-height: 44; }
-.prejoin-screen .button:disabled { -fx-opacity: 1; -fx-background-color: -bg-elevated; -fx-text-fill: -text-disabled; -fx-border-color: -border; }
-.prejoin-screen .button:focused { -fx-border-color: -primary-hover; -fx-border-width: 2; -fx-padding: 10 17; }
-.prejoin-screen .button:pressed { -fx-opacity: .85; }
 .root, .theme-dark {
     -bg-main: #0F1117; -bg-surface: #181B23; -bg-elevated: #21252F; -border: #2C313D;
     -primary: #6C5CE7; -primary-hover: #7D6FF0; -accent: #00C2A8;

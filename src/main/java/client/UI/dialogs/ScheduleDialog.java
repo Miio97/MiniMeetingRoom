@@ -19,32 +19,24 @@ import javafx.util.converter.LocalDateStringConverter;
 
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
-import java.time.format.DateTimeParseException;
-import java.time.format.ResolverStyle;
-import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 
 public final class ScheduleDialog extends Dialog<RoomInfo> {
     private static final double DIALOG_WIDTH = 980;
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/uuuu");
-    private static final DateTimeFormatter TIME =
-            DateTimeFormatter.ofPattern("HH:mm").withResolverStyle(ResolverStyle.STRICT);
     private final SceneManager manager;
     private final String ownerToken;
-    private final RoomTypePicker types = new RoomTypePicker();
+    private final RoomTypePicker types = new RoomTypePicker(true);
     private final TextField title = new TextField();
     private final DatePicker startDate = new DatePicker();
     private final ComboBox<String> slots = new ComboBox<>();
-    private final ComboBox<String> endTime = new ComboBox<>();
     private final ListView<ScheduledMeeting> meetings = new ListView<>();
     private final PasswordField pin = new PasswordField(), bookingPin = new PasswordField();
     private final javafx.scene.control.CheckBox protect = new javafx.scene.control.CheckBox("Yêu cầu PIN");
     private final Label status = Ui.label("", "muted");
     private final GridPane content;
     private LocalDate earliestDate;
-    private String suggestedEnd;
     private boolean pending;
 
     public ScheduleDialog(SceneManager manager) {
@@ -91,14 +83,6 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
                 return value;
             }
         });
-        slots.valueProperty().addListener((observable, before, after) -> suggestEnd(after));
-        endTime.setEditable(true);
-        endTime.getEditor().setPromptText("HH:mm");
-        endTime.setMaxWidth(Double.MAX_VALUE);
-        endTime.setVisibleRowCount(8);
-        for (int minute = 0; minute < 24 * 60; minute += 15) {
-            endTime.getItems().add(LocalTime.of(minute / 60, minute % 60).format(TIME));
-        }
         title.setPromptText("Ví dụ: Họp nhóm dự án");
         var empty = Ui.column(4, Ui.label("Chưa có lịch hẹn", "strong"),
                 Ui.label("Lịch bạn đặt sẽ xuất hiện tại đây.", "caption"));
@@ -117,10 +101,11 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
             @Override
             protected void updateItem(ScheduledMeeting meeting, boolean empty) {
                 super.updateItem(meeting, empty);
-                setText(empty || meeting == null ? null
-                        : meeting.roomType().label + " · " + meeting.title() + " · " + meeting.joinCode()
+                var kind = empty || meeting == null ? null : client.UI.screens.MeetingKind.of(meeting.roomType());
+                setGraphic(kind == null ? null : kind.icon(20));
+                setText(kind == null ? null
+                        : kind.type().label + " · " + meeting.title() + " · " + meeting.joinCode()
                                 + "\n" + VietnamTime.formatDateTime(meeting.startsAt())
-                                + " – " + VietnamTime.formatDateTime(meeting.endsAt())
                                 + (meeting.reserved() ? "" : " · Đã mở"));
             }
         });
@@ -140,7 +125,7 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
         status.managedProperty().bind(status.visibleProperty());
         var timeFields = new GridPane();
         timeFields.setHgap(12);
-        for (double width : new double[] {44, 28, 28}) {
+        for (double width : new double[] {58, 42}) {
             var column = new ColumnConstraints();
             column.setPercentWidth(width);
             column.setMinWidth(0);
@@ -148,8 +133,7 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
         }
         timeFields.add(field("Ngày bắt đầu", startDate), 0, 0);
         timeFields.add(field("Giờ bắt đầu", slots), 1, 0);
-        timeFields.add(field("Giờ kết thúc", endTime), 2, 0);
-        var note = Ui.label("Giờ Việt Nam (UTC+7). Kết thúc sớm hơn giờ bắt đầu sẽ tính sang ngày hôm sau.", "caption");
+        var note = Ui.label("Giờ Việt Nam (UTC+7).", "caption");
         note.setMinHeight(Region.USE_PREF_SIZE);
         var booking = Ui.column(12,
                 Ui.label("Đặt lịch mới", "strong"),
@@ -268,7 +252,6 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
                     .toList());
             if (slots.getItems().contains(selectedSlot)) slots.setValue(selectedSlot);
             else slots.setValue(slots.getItems().isEmpty() ? null : slots.getItems().getFirst());
-            suggestEnd(slots.getValue());
             meetings.getItems().setAll(board.meetings());
             if (selected != null) {
                 board.meetings().stream().filter(m -> Objects.equals(m.joinCode(), selected.joinCode()))
@@ -278,13 +261,6 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
             if (confirmation != null) ToastLayer.on(getDialogPane()).success("Thành công", confirmation);
             status.setText(slots.getItems().isEmpty() ? "Ngày này không còn khung giờ bắt đầu." : "");
         }));
-    }
-
-    private void suggestEnd(String slot) {
-        if (slot == null) return;
-        if (suggestedEnd != null && !suggestedEnd.equals(endTime.getEditor().getText())) return;
-        suggestedEnd = VietnamTime.formatTime(Instant.parse(slot).plus(1, ChronoUnit.HOURS));
-        endTime.setValue(suggestedEnd);
     }
 
     private static LocalDate localDate(Instant time) {
@@ -298,22 +274,6 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
             status.setText("Nhập tên tối đa 100 ký tự và chọn giờ bắt đầu.");
             return;
         }
-        LocalTime end;
-        try {
-            end = LocalTime.parse(endTime.getEditor().getText().strip(), TIME);
-        } catch (DateTimeParseException failure) {
-            status.setText("Nhập giờ kết thúc theo định dạng HH:mm.");
-            return;
-        }
-        var start = Instant.parse(slot).atZone(VietnamTime.ZONE);
-        if (end.equals(start.toLocalTime())) {
-            status.setText("Giờ kết thúc phải khác giờ bắt đầu.");
-            return;
-        }
-        LocalDate endDay = end.isBefore(start.toLocalTime())
-                ? start.toLocalDate().plusDays(1) : start.toLocalDate();
-        Instant endsAt = endDay.atTime(end).atZone(VietnamTime.ZONE).toInstant();
-
         String secret = protect.isSelected() ? bookingPin.getText() : "";
         if (protect.isSelected() && !secret.matches("[0-9]{4,6}")) {
             status.setText("PIN phải gồm 4–6 chữ số.");
@@ -321,7 +281,7 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
         }
         busy(true);
         status.setText("Đang đặt phòng…");
-        manager.sfuSession().bookSchedule(name, slot, endsAt.toString(), secret, types.code()).whenComplete((meeting, failure) -> Platform.runLater(() -> {
+        manager.sfuSession().bookSchedule(name, slot, secret, types.code()).whenComplete((meeting, failure) -> Platform.runLater(() -> {
             if (!Objects.equals(ownerToken, manager.sessionToken())) return;
             if (failure != null) {
                 busy(false);
@@ -332,7 +292,6 @@ public final class ScheduleDialog extends Dialog<RoomInfo> {
             title.clear();
             bookingPin.clear();
             protect.setSelected(false);
-            suggestedEnd = null;
             manager.invalidateSchedule();
             load("Đã đặt phòng " + meeting.joinCode()
                     + ". Bạn sẽ được nhắc trước giờ họp 10 phút.", true);

@@ -13,6 +13,9 @@ import java.util.Map;
 public class IconButton extends Button {
     private static final Map<String, String> PATHS =
             Map.ofEntries(
+                    Map.entry("padlock", "M5 10H19V21H5Z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3"),
+                    Map.entry("reload", "M20 10a8 8 0 1 0-1 7 M20 4v6h-6"),
+                    Map.entry("gamepad", "M7 6H17Q20 6 21 11L22 17Q22 21 19 19L16 16H8L5 19Q2 21 2 17L3 11Q4 6 7 6Z M6 11H10 M8 9V13 M15 12h.5 M18 10h.5"),
                     Map.entry("record", "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12 M16 12A4 4 0 1 1 8 12A4 4 0 1 1 16 12"),
                     Map.entry("grid", "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"),
                     Map.entry("pin", "M8 3h8 M9 3v6l-3 4v2h12v-2l-3-4V3 M12 15v7"),

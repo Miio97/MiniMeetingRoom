@@ -76,6 +76,26 @@ VoidCallback listenBoardPaste(void Function(PickedFile) paste) {
   return () => web.document.removeEventListener('paste', listener);
 }
 
+VoidCallback listenNoteDrop(void Function(PickedFile) onDrop) {
+  final over = ((web.DragEvent e) {
+    if (e.dataTransfer?.types.toDart.any((t) => t.toDart == 'Files') == true) {
+      e.preventDefault();
+    }
+  }).toJS;
+  final drop = ((web.DragEvent e) {
+    final file = e.dataTransfer?.files.item(0);
+    if (file == null) return;
+    e.preventDefault();
+    onDrop(PickedFile(file.name, file.type, file));
+  }).toJS;
+  web.document.addEventListener('dragover', over);
+  web.document.addEventListener('drop', drop);
+  return () {
+    web.document.removeEventListener('dragover', over);
+    web.document.removeEventListener('drop', drop);
+  };
+}
+
 MeetingMedia createMedia(SignalingClient signal, ApiClient api) =>
     BrowserMedia(signal, api);
 Widget mediaView(MediaFeed feed, {Key? key, String? label}) =>
@@ -171,9 +191,11 @@ class PickedFile {
           .asUint8List();
 }
 
-Future<PickedFile?> pickFile(int maximum) async {
+Future<PickedFile?> pickFile(int maximum, {String accept = ''}) async {
   final result = Completer<PickedFile?>();
-  final input = web.HTMLInputElement()..type = 'file';
+  final input = web.HTMLInputElement()
+    ..type = 'file'
+    ..accept = accept;
   input.addEventListener(
     'cancel',
     ((web.Event _) {
@@ -1168,4 +1190,64 @@ class _BrowserVideoState extends State<BrowserVideo> {
     element?.srcObject = null;
     super.dispose();
   }
+}
+
+Widget localVideo(PickedFile file) => _LocalVideo(file, key: ObjectKey(file));
+
+class _LocalVideo extends StatefulWidget {
+  final PickedFile file;
+  const _LocalVideo(this.file, {super.key});
+  @override
+  State<_LocalVideo> createState() => _LocalVideoState();
+}
+
+class _LocalVideoState extends State<_LocalVideo> {
+  late final url = web.URL.createObjectURL(widget.file.blob);
+  web.HTMLVideoElement? video;
+  bool failed = false;
+  @override
+  Widget build(BuildContext context) => failed
+      ? const Center(child: Text('Trình duyệt không hỗ trợ video này.'))
+      : HtmlElementView.fromTagName(
+          tagName: 'video',
+          onElementCreated: (element) {
+            final v = video = element as web.HTMLVideoElement;
+            v.controls = true;
+            v.preload = 'metadata';
+            v.style.width = '100%';
+            v.style.height = '100%';
+            v.style.backgroundColor = 'black';
+            v.addEventListener(
+              'error',
+              ((web.Event e) {
+                if (mounted) setState(() => failed = true);
+              }).toJS,
+            );
+            v.src = url;
+          },
+        );
+  @override
+  void dispose() {
+    video?.pause();
+    video?.removeAttribute('src');
+    web.URL.revokeObjectURL(url);
+    super.dispose();
+  }
+}
+
+Future<bool> requestNotices() async {
+  try {
+    return (await web.Notification.requestPermission().toDart).toDart ==
+        'granted';
+  } catch (_) {
+    return false;
+  }
+}
+
+void desktopNotice(String title, String detail) {
+  try {
+    if (web.document.hidden && web.Notification.permission == 'granted') {
+      web.Notification(title, web.NotificationOptions(body: detail));
+    }
+  } catch (_) {}
 }

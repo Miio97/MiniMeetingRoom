@@ -1,0 +1,6 @@
+#room-type .swatch {
+    -fx-padding: 6 1; -fx-background-radius: 12; -fx-border-radius: 12;
+    -fx-background-color: transparent; -fx-border-color: transparent; -fx-cursor: hand;
+}
+#room-type .swatch:selected { -fx-border-color: -accent; -fx-background-color: -bg-hover; }
+#room-type .swatch:hover, #room-type .swatch:focused { -fx-border-color: #43bf90; }

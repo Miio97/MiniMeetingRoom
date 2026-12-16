@@ -43,7 +43,8 @@ public final class ShareUi {
         scene.setFill(javafx.scene.paint.Color.TRANSPARENT);
         scene.getStylesheets().add(ShareUi.class.getResource("/styles/app.css").toExternalForm());
         scene.getStylesheets().add(ShareUi.class.getResource("/styles/share.css").toExternalForm());
-        scene.getRoot().getStyleClass().add("share-root");
+        scene.getRoot().getStyleClass().addAll("share-root", "room-theme");
+        client.UI.ThemeManager.attach(scene.getRoot());
     }
     public static HBox row(Node... children) {
         var row = new HBox(8, children); row.setAlignment(Pos.CENTER_LEFT); return row;

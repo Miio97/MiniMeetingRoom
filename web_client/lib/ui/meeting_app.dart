@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -14,12 +15,14 @@ import '../platform/platform.dart';
 import '../signaling/signaling_client.dart';
 import '../state/app_controller.dart';
 
-import 'room_type_picker.dart';
+
 
 part 'auth_view.dart';
 part 'account_features.dart';
 part 'auth_art.dart';
 part 'workspace_view.dart';
+part 'room_type.dart';
+part 'schedule_quick.dart';
 part 'schedule_view.dart';
 part 'schedule_week.dart';
 part 'meeting_view.dart';
@@ -104,12 +107,15 @@ Widget _fieldLabel(String label, Widget child) => Column(
 );
 Widget _themeSelector(AppController app) => Builder(
   builder: (context) => Container(
-    padding: const EdgeInsets.all(4),
+    padding: const EdgeInsets.all(3),
     decoration: BoxDecoration(
-      color: _elevated(context),
-      borderRadius: BorderRadius.circular(12),
+      color: Theme.of(context).brightness == Brightness.dark
+          ? _elevated(context)
+          : const Color(0xffe7ece8),
+      borderRadius: BorderRadius.circular(999),
     ),
     child: Wrap(
+      spacing: 2,
       children: [
         for (final choice in [(false, 'Sáng'), (true, 'Tối')])
           TextButton.icon(
@@ -117,15 +123,16 @@ Widget _themeSelector(AppController app) => Builder(
               if (app.darkMode != choice.$1) app.toggleTheme();
             },
             style: TextButton.styleFrom(
+              minimumSize: const Size(0, 34),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               backgroundColor: app.darkMode == choice.$1
                   ? _accent
                   : Colors.transparent,
               foregroundColor: app.darkMode == choice.$1
                   ? Colors.white
                   : _muted(context),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(9),
-              ),
+              shape: const StadiumBorder(),
             ),
             icon: Icon(
               choice.$1 ? Icons.dark_mode_outlined : Icons.light_mode_outlined,
@@ -415,20 +422,20 @@ class _Brand extends StatelessWidget {
   Widget build(BuildContext context) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      const DecoratedBox(
-        decoration: BoxDecoration(
-          color: _lime,
-          borderRadius: BorderRadius.all(Radius.circular(12)),
-        ),
-        child: Padding(
-          padding: EdgeInsets.all(8),
-          child: Icon(Icons.videocam_rounded, color: _ink, size: 24),
-        ),
-      ),
+      if (DateTime.now().month == 12)
+        Image.asset(
+          'assets/holiday.png',
+          width: 44,
+          height: 42,
+          fit: BoxFit.cover,
+        )
+      else
+        const Icon(Icons.videocam_rounded, color: _accent, size: 38),
       const SizedBox(width: 10),
       Flexible(
         child: Text(
-          'minimeeting',
+          'MiniMeeting',
+          key: const ValueKey('brand-wordmark'),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(
@@ -442,3 +449,113 @@ class _Brand extends StatelessWidget {
     ],
   );
 }
+
+class _LobbyPhotoBackdrop extends StatelessWidget {
+  final Widget child;
+  final bool showPhoto;
+  const _LobbyPhotoBackdrop({required this.child, required this.showPhoto});
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Stack(
+      children: [
+        if (showPhoto)
+          Positioned.fill(
+            child: Image.asset(
+              'assets/lobby-interior.jpg',
+              fit: BoxFit.cover,
+              alignment: Alignment.center,
+              excludeFromSemantics: true,
+              filterQuality: FilterQuality.medium,
+              errorBuilder: (_, _, _) =>
+                  ColoredBox(color: Theme.of(context).scaffoldBackgroundColor),
+            ),
+          ),
+        if (showPhoto)
+          Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: dark
+                      ? [
+                          const Color(0xff08251d).withValues(alpha: .76),
+                          const Color(0xff102e26).withValues(alpha: .48),
+                        ]
+                      : [
+                          const Color(0xffe9f2e9).withValues(alpha: .58),
+                          const Color(0xffc6ddc4).withValues(alpha: .24),
+                        ],
+                ),
+              ),
+            ),
+          ),
+        child,
+      ],
+    );
+  }
+}
+
+Future<T?> _glass<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  bool barrierDismissible = true,
+}) => showGeneralDialog<T>(
+  context: context,
+  barrierDismissible: barrierDismissible,
+  barrierLabel: 'Đóng',
+  barrierColor: const Color(0xff10261f).withValues(alpha: .16),
+  transitionDuration: MediaQuery.disableAnimationsOf(context)
+      ? Duration.zero
+      : const Duration(milliseconds: 190),
+  pageBuilder: (ctx, _, _) {
+    // Reduced motion affects the entrance animation, not the glass surface.
+    final solid = MediaQuery.highContrastOf(ctx);
+    final theme = Theme.of(ctx);
+    final surface = theme.colorScheme.surface.withValues(
+      alpha: solid ? 1 : (theme.brightness == Brightness.dark ? .50 : .40),
+    );
+    final dialog = Theme(
+      data: theme.copyWith(
+        dialogTheme: theme.dialogTheme.copyWith(
+          backgroundColor: surface,
+          surfaceTintColor: Colors.transparent,
+          elevation: 8,
+          shadowColor: const Color(0xff092e26).withValues(alpha: .22),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(28),
+            side: BorderSide(
+              color: Colors.white.withValues(
+                alpha: theme.brightness == Brightness.dark ? .35 : .85,
+              ),
+              width: 1.2,
+            ),
+          ),
+        ),
+        scaffoldBackgroundColor: surface,
+      ),
+      child: Builder(builder: builder),
+    );
+    if (solid) return dialog;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        IgnorePointer(
+          child: BackdropFilter(
+            filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+            child: const SizedBox.expand(),
+          ),
+        ),
+        dialog,
+      ],
+    );
+  },
+  transitionBuilder: (ctx, a, _, child) => FadeTransition(
+    opacity: a,
+    child: ScaleTransition(
+      scale: Tween<double>(begin: .96, end: 1).animate(a),
+      child: child,
+    ),
+  ),
+);
