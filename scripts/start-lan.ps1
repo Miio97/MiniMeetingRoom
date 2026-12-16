@@ -231,7 +231,7 @@ try {
         $fx = Join-Path $runRoot 'javafx'
         New-Item -ItemType Directory -Path $fx -Force | Out-Null
         Get-ChildItem $libraries -Filter 'javafx-*-win.jar' | Copy-Item -Destination $fx
-        & $java --module-path $fx --add-modules javafx.controls -cp $classpath client.Main
+        & $java --module-path $fx --add-modules javafx.controls,javafx.web -cp $classpath client.Main
     }
     if ($LASTEXITCODE -ne 0) { throw "$Role exited with an error." }
 } finally {

@@ -65,6 +65,7 @@ làm theo phần khởi tạo desktop trong README trước. Chỉ sử dụng m
 Để phát triển Flutter riêng, chạy backend như trên rồi mở terminal khác:
 
 ```powershell
+java scripts/PrepareEffects.java web
 cd web_client
 flutter pub get
 flutter run -d web-server --web-hostname localhost --web-port 8080 --dart-define=API_BASE_URL=https://localhost:9443
@@ -74,6 +75,37 @@ Mở URL do Flutter in ra. `http://localhost:8080` là origin local được cho
 Camera/micro cần secure context; loopback localhost được trình duyệt xử lý đặc biệt.
 Điện thoại qua IP LAN cần HTTPS hợp lệ cho hostname/IP thực tế, không dùng localhost
 của máy tính. Mọi máy kết nối phải truy cập được cả HTTPS, WSS và media UDP.
+
+### Hiệu ứng camera
+
+Chạy lệnh chuẩn bị ở thư mục gốc trước khi build Flutter thủ công. Script khởi động web đã thực hiện bước này. Lần đầu cần mạng để tải ba mô hình MediaPipe (khuôn mặt, bàn tay và tư thế) cùng thư viện chạy trên trình duyệt. Các lần sau dùng bộ nhớ đệm có kiểm tra SHA-256. Maven trên Windows x64 tự chuẩn bị thư viện native khi build desktop.
+
+Trong **Khám phá**, chọn một sticker để chỉnh vị trí, kích thước và cử chỉ. Đánh dấu **Bật theo cử chỉ** để cử chỉ tạm thay sticker đang chọn. Chọn **Tắt** trong thư viện nếu chỉ muốn dùng cử chỉ. Với mẫu cá nhân, chọn ít nhất hai ảnh cùng tư thế thấy rõ đầu, vai và tay. Ứng dụng so khớp các điểm tư thế, không nhận dạng danh tính. Tab **Phông nền** cho phép ghép ảnh và chữ rồi kéo để đặt vị trí. Bấm **Thử với camera** để xem riêng và **Lưu thư viện** để giữ thiết kế.
+
+Desktop lưu thư viện trong SQLite tại `%LOCALAPPDATA%\MiniMeetingRoom\effects.db`. Web dùng IndexedDB của trình duyệt theo tài khoản và origin. Hai thư viện độc lập. Xóa dữ liệu trang sẽ xóa thư viện web. Ảnh mẫu tư thế được xử lý cục bộ, chỉ các điểm đặc trưng được lưu. Ảnh sticker và phông được lưu cùng thư viện.
+
+Trong phòng, chủ phòng mở menu thành viên để cấp hoặc thu quyền sticker. Người dùng mở **Hiệu ứng camera** rồi bấm **Áp dụng**. Filter và phông nền dùng được ngay cả khi chưa có quyền sticker. Client ghép hiệu ứng trước khi mã hóa video. Người xem nhận luồng video đã ghép. Quyền này điều khiển client chính thức, không thể chặn hình đã được chỉnh từ phần mềm camera bên ngoài.
+
+Server nạp danh mục mặc định từ `web_client/web/effects/studio.json` được đóng gói trong JAR, giữ trong RAM và gửi qua trường `effectCatalog` của `SERVER_WELCOME`. Khi kết nối với server cũ, ứng dụng dùng bản đi kèm. Muốn cập nhật danh mục, build lại và khởi động lại server. Thư viện cá nhân được lưu riêng trên máy. Server không lưu mẫu biểu cảm hay thông số filter cá nhân.
+
+#### Kích hoạt bằng khuôn mặt
+
+Trong **Sticker → Cách kích hoạt**, chọn một biểu cảm hoặc chuyển động đầu. Chỉ cần khuôn mặt trong khung hình. Trái và phải tính theo người thực hiện. Ứng dụng kiểm tra hai lần nhận diện liên tiếp. Với nhắm cả hai mắt hoặc há miệng, giữ lâu hơn một lần chớp mắt hoặc phát âm ngắn. Gật đầu xuống rồi trở về hoặc lắc đầu qua hai bên sẽ hiện sticker trong chốc lát. Mỗi sticker dùng một cách kích hoạt. Khi nhiều cử chỉ cùng khớp, ứng dụng ưu tiên biểu cảm và đầu, tiếp theo là mẫu cá nhân rồi đến cử chỉ tay có sẵn.
+
+#### Tạo và chuyển filter
+
+Mở **Khám phá → Filter**, chọn một mẫu để chỉnh hoặc chọn **Tự tạo**. Đặt tên, chỉnh màu, làm đẹp, biến đổi mặt và phụ kiện AR. Sửa một mẫu mặc định sẽ tạo bản riêng. Bấm **Thử với camera**, sau đó **Cập nhật thử** khi đổi thông số. Bấm **Lưu thư viện** để dùng lại. Chọn **Tắt** để bỏ filter.
+
+**Xuất JSON** tạo tệp UTF-8 chứa một filter. Trên máy khác, chọn **Nhập filter** rồi **Lưu thư viện**. Ví dụ một tệp `nang-mai.json` hợp lệ
+
+```json
+{"version":1,"name":"Nắng mai","amount":85,"warmth":30,"smooth":25,"accessory":"cat"}
+```
+
+- Dung lượng tối đa 16 KB. Bắt buộc có `version` bằng 1 và `name` dài 1–45 ký tự.
+- `brightness`, `contrast`, `saturation`, `warmth` nhận số nguyên từ −100 đến 100.
+- `amount`, `smooth`, `glow`, `eyes`, `cheeks`, `mouth`, `head`, `stretch`, `twist` nhận số nguyên từ 0 đến 100. Giá trị mặc định của `amount` là 100, các thông số số học khác là 0.
+- `accessory` nhận chuỗi rỗng, `cat` (tai mèo), `pup` (mũi cún) hoặc `mask` (mặt nạ). Không thêm ảnh, mã thực thi hay trường khác vào tệp.
 
 ## Chạy trong mạng LAN và đổi cổng
 

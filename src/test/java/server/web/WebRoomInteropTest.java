@@ -68,6 +68,10 @@ public class WebRoomInteropTest {
                 String self = joined.getAsJsonObject("join").get("selfParticipantId").getAsString();
                 long stored = joined.getAsJsonObject("join").getAsJsonObject("room").getAsJsonObject("collaborationRoom").get("id").getAsLong();
                 desktop.connect(token(2));
+                var catalog = host.welcome.body().getAsJsonObject("effectCatalog");
+                assertEquals(catalog.toString(), desktop.effectCatalog());
+                assertEquals(16, catalog.getAsJsonArray("filters").size());
+                assertFalse(catalog.toString().contains("samples"));
                 var sent = host.request("INVITE_MEMBERS", roomId, obj("emails", "person2@example.org,wrong"));
                 assertEquals(1, sent.get("sent").getAsInt());
                 assertEquals(1, sent.get("skipped").getAsInt());
@@ -107,6 +111,18 @@ public class WebRoomInteropTest {
                 assertTrue(revoke.getAsJsonArray("active").isEmpty());
                 assertThrows(Exception.class, () -> desktop.request("RECORDING_START", roomId, obj()).get(8, TimeUnit.SECONDS));
                 assertEquals(2, host.request("GET_ROOM", roomId, obj()).getAsJsonObject("room").getAsJsonArray("participants").size());
+                var stickerGrant = obj("targetParticipantId", guestId, "allowed", true);
+                var deniedStickers = assertThrows(ExecutionException.class,
+                        () -> desktop.request("SET_STICKERS", roomId, stickerGrant).get(8, TimeUnit.SECONDS));
+                assertEquals("HOST_REQUIRED", ((SignalException) deniedStickers.getCause()).code());
+                for (boolean allowed : new boolean[]{true, false}) {
+                    host.request("SET_STICKERS", roomId, obj("targetParticipantId", guestId, "allowed", allowed));
+                    var people = desktop.request("GET_ROOM", roomId, obj()).get(8, TimeUnit.SECONDS)
+                            .body().getAsJsonObject("room").getAsJsonArray("participants");
+                    assertEquals(allowed, people.asList().stream().map(JsonElement::getAsJsonObject)
+                            .filter(p -> guestId.equals(p.get("participantId").getAsString())).findFirst()
+                            .orElseThrow().get("stickersAllowed").getAsBoolean());
+                }
                 var stroke = obj("id", "board-pen", "color", "#001122", "width", 3,
                         "pts", List.of(.2, .3), "returnChange", true);
                 var drawn = desktop.request("WB_STROKE", roomId, stroke).get(8, TimeUnit.SECONDS).body();

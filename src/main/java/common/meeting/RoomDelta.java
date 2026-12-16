@@ -34,7 +34,8 @@ public record RoomDelta(long revision, ParticipantView member, Long userId, Stri
             var role = person.participantId().equals(nextHost) ? RoomRole.HOST : RoomRole.MEMBER;
             if (role == RoomRole.HOST) hostUserId = id;
             if (role != person.role())
-                person = new ParticipantView(person.participantId(), person.displayName(), role, person.mediaState());
+                person = new ParticipantView(person.participantId(), person.displayName(), role,
+                        person.mediaState(), person.stickersAllowed());
             if (!person.equals(people.get(i)) || id != identities.get(i).userId()) {
                 people.set(i, person);
                 identities.set(i, identity(person, id));

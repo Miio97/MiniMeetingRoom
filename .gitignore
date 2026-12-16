@@ -22,6 +22,7 @@ node_modules/
 *.out
 
 # Flutter generated state
+/web_client/web/effects/models/
 .dart_tool/
 .flutter-plugins-dependencies
 

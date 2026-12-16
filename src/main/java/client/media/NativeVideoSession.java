@@ -38,6 +38,11 @@ public final class NativeVideoSession implements AutoCloseable {
         anchor = track;
     }
 
+    public VideoInput withEffects(VideoInput input, client.effects.CameraEffects effects,
+                                  java.util.function.BooleanSupplier permission) {
+        return new EffectsInput(factory, input, effects, permission);
+    }
+
     public Peer publisher(VideoInput input, VideoFrameMailbox preview) {
         return publisher(input, preview, 2500000, Math.min(30, input.fps()));
     }

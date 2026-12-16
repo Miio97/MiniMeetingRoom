@@ -41,9 +41,11 @@ class _WorkspaceState extends State<_Workspace> {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, c) {
       final mobile = c.maxWidth < _Layout.mobile;
+      const destinations = [0, 3, 1, 2];
       final content = switch (page) {
         1 => _history(),
         2 => _settings(),
+        3 => effectStudio(app.user!['id'].toString(), app.signal.effectCatalog),
         _ => _lobby(),
       };
       return Column(
@@ -62,14 +64,18 @@ class _WorkspaceState extends State<_Workspace> {
           ),
           if (mobile)
             NavigationBar(
-              selectedIndex: page,
+              selectedIndex: destinations.indexOf(page),
               height: 64,
-              onDestinationSelected: navigate,
+              onDestinationSelected: (i) => navigate(destinations[i]),
               destinations: const [
                 NavigationDestination(
                   icon: Icon(Icons.home_outlined),
                   selectedIcon: Icon(Icons.home),
                   label: 'Sảnh chính',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.explore_outlined),
+                  label: 'Khám phá',
                 ),
                 NavigationDestination(
                   icon: Icon(Icons.history),
@@ -157,7 +163,7 @@ class _WorkspaceState extends State<_Workspace> {
         ),
         if (!mobile) ...[
           Text(
-            ['Sảnh chính', 'Lịch sử', 'Cài đặt'][page],
+            ['Sảnh chính', 'Lịch sử', 'Cài đặt', 'Khám phá'][page],
             style: const TextStyle(fontWeight: FontWeight.w700),
           ),
           const SizedBox(width: 24),
@@ -261,6 +267,8 @@ class _WorkspaceState extends State<_Workspace> {
                         Icons.grid_view_rounded,
                         'Sảnh chính',
                       ),
+                      const SizedBox(height: 8),
+                      _sidebarDestination(3, Icons.explore_outlined, 'Khám phá'),
                       const SizedBox(height: 8),
                       _sidebarDestination(1, Icons.history_rounded, 'Lịch sử'),
                     ],

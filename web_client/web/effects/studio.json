@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "stickers": [
+    {"name":"Kính ngầu","art":"glasses","trigger":"Victory","anchor":"eyes"},
+    {"name":"Vương miện","art":"crown","trigger":"Thumb_Up","anchor":"top"},
+    {"name":"Mắt tim","art":"heart","trigger":"ILoveYou","anchor":"eyes"}
+  ],
+  "filters": [
+    {"id":"mono","name":"Đen trắng","saturation":-100},
+    {"id":"film","name":"Phim cũ","warmth":55,"saturation":-42,"contrast":-12,"brightness":8},
+    {"id":"sun","name":"Nắng ấm","warmth":65,"brightness":8,"saturation":14},
+    {"id":"ice","name":"Xanh lạnh","warmth":-60,"contrast":12},
+    {"id":"studio","name":"Đủ sáng","brightness":27,"contrast":7,"saturation":6},
+    {"id":"soft","name":"Da mịn","smooth":65,"glow":24},
+    {"id":"bright","name":"Sáng da","glow":65,"smooth":30},
+    {"id":"eyes","name":"Mắt to","eyes":85},
+    {"id":"cheeks","name":"Mặt tròn","cheeks":85},
+    {"id":"grin","name":"Miệng rộng","mouth":90},
+    {"id":"bobble","name":"Đầu to","head":80},
+    {"id":"long","name":"Mặt dài","stretch":80},
+    {"id":"twist","name":"Xoáy mặt","twist":78},
+    {"id":"cat","name":"Tai mèo","accessory":"cat"},
+    {"id":"pup","name":"Mũi cún","accessory":"pup"},
+    {"id":"mask","name":"Dạ hội","accessory":"mask"}
+  ]
+}

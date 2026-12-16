@@ -431,6 +431,13 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                     response = JSON.toJsonTree(updated).getAsJsonObject();
                     type = "ROOM_SNAPSHOT";
                 }
+                case "SET_STICKERS" -> {
+                    if (!body.has("allowed")) throw new SignalException("INVALID_REQUEST");
+                    var updated = rooms.allowStickers(connection.id(), request.roomId(),
+                            text(body, "targetParticipantId", 96), bool(body, "allowed", false), since);
+                    response = JSON.toJsonTree(updated).getAsJsonObject();
+                    type = "ROOM_SNAPSHOT";
+                }
                 case "SET_LOCKED" -> {
                     rooms.assertMember(connection.id(), request.roomId());
                     response = JSON.toJsonTree(rooms.setLocked(connection.id(), bool(body, "locked", false), since)).getAsJsonObject();

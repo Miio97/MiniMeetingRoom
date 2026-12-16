@@ -31,6 +31,11 @@ public final class ParticipantPanel extends BorderPane {
     private final ObservableList<Participant> people;
     private final java.util.function.Predicate<Participant> sharing;
     private HostMenuPopup activeMenu;
+    private java.util.function.LongPredicate stickersAllowed;
+
+    public void stickerPermission(java.util.function.LongPredicate allowed) {
+        stickersAllowed = allowed;
+    }
     private long menuTarget;
     private javafx.stage.Popup volumePopup;
     private final javafx.beans.property.BooleanProperty pending =
@@ -168,6 +173,15 @@ public final class ParticipantPanel extends BorderPane {
                                                                         command.accept(
                                                                                 "ROOM_TRANSFER",
                                                                                 person.userId()));
+                                                if (stickersAllowed != null) {
+                                                    boolean allowed = stickersAllowed.test(person.userId());
+                                                    MenuItem item = new MenuItem(allowed
+                                                            ? "Thu quyền sticker" : "Cho phép sticker");
+                                                    item.disableProperty().bind(pending);
+                                                    item.setOnAction(e -> command.accept(allowed
+                                                            ? "REVOKE_STICKERS" : "ALLOW_STICKERS", person.userId()));
+                                                    popup.getItems().add(3, item);
+                                                }
                                                 activeMenu = popup;
                                                 menuTarget = person.userId();
                                                 popup.bindPending(pending);

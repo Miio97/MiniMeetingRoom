@@ -100,6 +100,12 @@ public final class SignalingClient implements AutoCloseable {
 
     public boolean rtcFiles() { return welcome != null && welcome.body().has("rtcFiles") && welcome.body().get("rtcFiles").getAsBoolean(); }
 
+    public String effectCatalog() {
+        var connected = welcome;
+        return connected != null && connected.body().has("effectCatalog")
+                ? connected.body().get("effectCatalog").toString() : null;
+    }
+
     public boolean serverFiles() {
         return welcome != null && welcome.body().has("serverFiles")
                 && welcome.body().get("serverFiles").getAsBoolean();

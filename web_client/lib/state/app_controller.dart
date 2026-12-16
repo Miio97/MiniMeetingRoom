@@ -612,6 +612,7 @@ class AppController extends ChangeNotifier {
     media.addListener(_notify);
 
     signal.onDisconnected = () {
+      effectPermission(false, false);
       if (!disposed && user != null) unawaited(_recover());
     };
     _events = signal.events.listen((message) {
@@ -697,6 +698,11 @@ class AppController extends ChangeNotifier {
   }
 
   bool get host => room != null && room!['hostParticipantId'] == self;
+  void _updateEffects() => effectPermission(
+    signal.connected && participants.any((p) =>
+        p['participantId'] == self && (host || p['stickersAllowed'] == true)),
+    false,
+  );
   List<JsonMap> get participants =>
       (room?['participants'] as List? ?? []).cast<JsonMap>();
   int? get databaseRoom =>
@@ -1069,6 +1075,7 @@ class AppController extends ChangeNotifier {
     if (!resumed) joinedAt = DateTime.now();
     lastMeeting = null;
     self = joined['selfParticipantId'] as String;
+    _updateEffects();
     signal.roomId = room!['roomId'] as String;
     pendingRoom = null;
     waiting = false;
@@ -1216,6 +1223,7 @@ class AppController extends ChangeNotifier {
       }
       return;
     }
+    _updateEffects();
     _applyViewport();
     directFiles.retain(
       participants
@@ -1486,6 +1494,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _clearRoom() async {
+    effectPermission(false, true);
     game = null;
     _gameClockOffset = null;
     recording = {};

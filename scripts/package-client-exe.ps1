@@ -35,7 +35,7 @@ $taskArguments = @(
     '--main-jar', 'MiniMeetingRoom.jar', '--main-class', 'client.Main',
     '--runtime-image', (Join-Path $taskPortable 'runtime'),
     '--java-options', '--module-path=$APPDIR/javafx',
-    '--java-options', '--add-modules=javafx.controls',
+    '--java-options', '--add-modules=javafx.controls,javafx.web',
     '--java-options', '-Duser.dir=$APPDIR/..'
 )
 & $taskJpackage @taskArguments

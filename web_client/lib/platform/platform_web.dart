@@ -14,6 +14,54 @@ import '../signaling/signaling_client.dart';
 
 part 'browser_files.dart';
 
+@JS('mmrEffects.camera')
+external JSPromise<web.MediaStream> _cameraWithEffects(web.MediaStream stream);
+@JS('mmrEffects.stop')
+external void _stopEffects(web.MediaStream stream);
+@JS('mmrEffects.permission')
+external void effectPermission(bool allowed, bool leave);
+@JS('mmrEffects.mount')
+external void _mountStudio(web.HTMLIFrameElement frame, String user, bool meeting, String catalog);
+@JS('mmrEffects.unmount')
+external void _unmountStudio(web.HTMLIFrameElement frame);
+
+Widget effectStudio(String user, String catalog, {bool meeting = false}) =>
+    _EffectStudio(key: ValueKey(user), user: user, meeting: meeting, catalog: catalog);
+
+class _EffectStudio extends StatefulWidget {
+  final String user;
+  final String catalog;
+  final bool meeting;
+  const _EffectStudio({super.key, required this.user, required this.meeting, required this.catalog});
+  @override
+  State<_EffectStudio> createState() => _EffectStudioState();
+}
+
+class _EffectStudioState extends State<_EffectStudio> {
+  web.HTMLIFrameElement? frame;
+
+  @override
+  Widget build(BuildContext context) => HtmlElementView.fromTagName(
+    tagName: 'iframe',
+    onElementCreated: (element) {
+      final view = element as web.HTMLIFrameElement;
+      frame = view;
+      view.style.border = '0';
+      view.title = 'Hiệu ứng camera';
+      view.onload = ((web.Event _) {
+        if (mounted) _mountStudio(view, widget.user, widget.meeting, widget.catalog);
+      }).toJS;
+      view.src = 'effects/studio.html';
+    },
+  );
+
+  @override
+  void dispose() {
+    if (frame != null) _unmountStudio(frame!);
+    super.dispose();
+  }
+}
+
 @JS('mmrInboxSound')
 external void playInboxSound();
 
@@ -232,6 +280,7 @@ class _Peer {
     monitor?.callAsFunction();
     monitor = null;
     connection.close();
+    if (kind == 'VIDEO' && stream != null) _stopEffects(stream!);
     for (final track
         in stream?.getTracks().toDart ?? <web.MediaStreamTrack>[]) {
       track.stop();
@@ -567,6 +616,9 @@ class BrowserMedia extends MeetingMedia {
                       ),
                     )
                     .toDart);
+      if (kind == 'VIDEO' && retained == null) {
+        stream = await _cameraWithEffects(stream).toDart;
+      }
       if (epoch != _epoch) throw const MeetingException('MEDIA_CLOSED');
       peer = await _createPeer();
       for (final track
@@ -672,6 +724,7 @@ class BrowserMedia extends MeetingMedia {
       notifyListeners();
     } catch (error) {
       peer?.close();
+      if (kind == 'VIDEO' && stream != null) _stopEffects(stream);
       for (final track
           in stream?.getTracks().toDart ?? <web.MediaStreamTrack>[]) {
         track.stop();

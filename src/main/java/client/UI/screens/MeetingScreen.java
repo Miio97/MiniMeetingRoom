@@ -390,6 +390,10 @@ public final class MeetingScreen extends BorderPane {
                             if (videoRoom) manager.sfuSession().video().audio().personVolume(pid, v);
                         });
         if (videoRoom) {
+            participantPanel.stickerPermission(id -> {
+                var participant = screenParticipant(id);
+                return participant != null && participant.stickersAllowed();
+            });
             participantPanel.pictures(manager.pictures());
             admissions.pictures(manager.pictures());
             var invite = Ui.button("Mời qua email", "secondary", () -> InboxView.compose(manager));
@@ -449,6 +453,8 @@ public final class MeetingScreen extends BorderPane {
                         this::leave);
         controls.compact();
         if (videoRoom) {
+            controls.addExtra("effects", "Hiệu ứng camera",
+                    () -> ExploreScreen.open(manager, mediaController)).setId("meeting-effects");
             reactionButton = controls.addExtra("smile", "Cảm xúc", this::showReactions);
             reactionButton.setId("meeting-reaction");
             handButton = controls.addExtra("hand", "Giơ tay", this::toggleHand);
@@ -1180,6 +1186,12 @@ public final class MeetingScreen extends BorderPane {
     }
 
     private void hostCommand(String action, Long target) {
+        if ("ALLOW_STICKERS".equals(action) || "REVOKE_STICKERS".equals(action)) {
+            var person = screenParticipant(target);
+            if (person != null && !reconnecting && mediaSession.isHost())
+                roomAction(mediaSession.allowStickers(person.participantId(), "ALLOW_STICKERS".equals(action)));
+            return;
+        }
         if (!beginManagement()) return;
         manager.runMeetingRequest(
                 manager.roomCommand(action, target),
