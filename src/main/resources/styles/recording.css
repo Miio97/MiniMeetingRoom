@@ -1,3 +1,4 @@
+@import "room.css";
 /* Recording follows the meeting's palette and compact footer controls. */
 .meeting-recording-button {
     -fx-min-width: 40; -fx-pref-width: 40; -fx-max-width: 40;
@@ -13,8 +14,8 @@
 .meeting-recording-button:recording > .label .vector-icon { -fx-stroke: -danger; }
 .meeting-recording-button:requested { -fx-border-color: -primary; }
 .root.recording-popover {
-    -fx-background-color: -bg-surface; -fx-padding: 16;
-    -fx-background-radius: 12; -fx-min-width: 320; -fx-pref-width: 340;
+    -fx-background-color: -frost; -fx-padding: 16;
+    -fx-background-radius: 18; -fx-min-width: 320; -fx-pref-width: 340;
 }
 .recording-popover .label { -fx-text-fill: -text-main; }
 .recording-popover .caption { -fx-text-fill: -text-muted; -fx-font-size: 11; }
@@ -23,12 +24,12 @@
 .recording-popover .recording-menu-state { -fx-font-size: 12; }
 .recording-popover .recording-time { -fx-font-family: "Consolas"; -fx-font-size: 13; -fx-text-fill: -danger; }
 .recording-popover .recording-state-card { -fx-padding: 10; -fx-background-color: -bg-elevated; -fx-background-radius: 8; }
-.recording-popover .vector-icon { -fx-stroke: -primary; }
+.recording-popover .vector-icon { -fx-stroke: -accent; }
 .recording-popover .icon-button { -fx-min-width: 28; -fx-min-height: 28; -fx-max-width: 28; -fx-max-height: 28; -fx-padding: 2; }
 .recording-popover .combo-box { -fx-min-width: 0; -fx-pref-height: 38; -fx-background-radius: 8; -fx-border-radius: 8; }
 .recording-popover .recording-stop { -fx-background-color: -danger; -fx-text-fill: white; -fx-border-color: -danger; }
 .recording-popover .recording-person { -fx-padding: 10; -fx-background-color: -bg-elevated; -fx-background-radius: 8; }
 .recording-popover .recording-person-name { -fx-font-size: 12; -fx-font-weight: bold; }
-.recording-popover .recording-permission-action { -fx-padding: 5 10; -fx-font-size: 11; -fx-text-fill: -primary; }
+.recording-popover .recording-permission-action { -fx-padding: 5 10; -fx-font-size: 11; -fx-text-fill: -accent; }
 .recording-popover .scroll-pane, .recording-popover .scroll-pane > .viewport { -fx-background-color: transparent; -fx-padding: 0; -fx-border-color: transparent; }
 .recording-menu-item, .recording-menu-item:focused { -fx-background-color: transparent; -fx-padding: 0; }

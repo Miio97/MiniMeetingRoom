@@ -11,7 +11,6 @@ import javafx.beans.binding.Bindings;
 import javafx.geometry.Pos;
 import javafx.scene.control.*;
 import javafx.scene.layout.*;
-import javafx.scene.paint.Color;
 import javafx.stage.*;
 
 import java.util.concurrent.CompletableFuture;
@@ -31,12 +30,11 @@ public final class CameraSettingsDialog extends Dialog<Void> {
     public CameraSettingsDialog(Window owner, VideoCallController video, RoomResponse state,
             boolean host, BiFunction<Boolean, Boolean, CompletableFuture<RoomResponse>> change) {
         if (owner != null) initOwner(owner);
-        initStyle(StageStyle.TRANSPARENT);
         setTitle("Cài đặt cuộc họp");
-        Ui.style(this);
         var pane = getDialogPane();
         pane.setId("meeting-settings-dialog");
         pane.getStyleClass().add("meeting-settings-dialog");
+        Ui.styleRoomDialog(this);
         pane.getStylesheets().add(getClass().getResource("/styles/meeting-settings.css").toExternalForm());
         pane.setMinWidth(360);
         pane.setPrefWidth(620);
@@ -101,7 +99,6 @@ public final class CameraSettingsDialog extends Dialog<Void> {
         done.setText("Xong");
         done.getStyleClass().add("primary");
         setOnShown(e -> {
-            pane.getScene().setFill(Color.TRANSPARENT);
             var stage = (Stage) pane.getScene().getWindow();
             if (owner != null && owner.getWidth() > 0) {
                 stage.setWidth(Math.min(620, Math.max(360, owner.getWidth() - 48)));

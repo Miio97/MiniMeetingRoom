@@ -18,7 +18,7 @@ class SchedulePinTest {
         WebRoomInteropTest.schema(connections);
         try (var connection = connections.getConnection(); var sql = connection.createStatement()) {
             sql.execute("CREATE TABLE Lich_Hen(Ma_Lich_Hen BIGINT AUTO_INCREMENT PRIMARY KEY,"
-                    + "Ma_Nguoi_Tao BIGINT,Tieu_De VARCHAR(100),Bat_Dau_Luc TIMESTAMP,Ket_Thuc_Luc TIMESTAMP,"
+                    + "Ma_Nguoi_Tao BIGINT,Tieu_De VARCHAR(100),Bat_Dau_Luc TIMESTAMP,"
                     + "Lap_Lai VARCHAR(20),Ma_Phong BIGINT,Ngay_Xoa TIMESTAMP)");
             sql.execute("CREATE TABLE MMR_Lich_Dat_Phong(Ma_Lich_Hen BIGINT PRIMARY KEY,"
                     + "Ma_Nguoi_Tao BIGINT,Request_ID VARCHAR(64),Instance_ID VARCHAR(64),Gui_Luc TIMESTAMP,Da_Gui_Luc TIMESTAMP)");
@@ -35,15 +35,23 @@ class SchedulePinTest {
                 var requestId = UUID.randomUUID().toString();
                 String pin = protectedRoom ? "4321" : "";
                 var meeting = repo.reserve(owner, requestId, "test", "r_" + i,
-                        code, "Room", service.schedulePinHash(pin), start, start.plusSeconds(1800), now,
-                        hash -> hash == null ? pin.isEmpty() : service.matchesPin(pin, hash), type);
-                assertEquals(type, repo.schedules(1, "test", now).get(i-1).roomType());
+                        code, "Room", service.schedulePinHash(pin), start, now,
+                        hash -> hash == null ? pin.isEmpty() : service.matchesPin(pin, hash), type, "TEAM");
                 assertEquals("REQUEST_ID_REUSE", assertThrows(RoomException.class,
                         () -> repo.reserve(owner, requestId, "test", "retry", code, "Room",
-                                service.schedulePinHash("7331"), start, start.plusSeconds(1800), now,
-                                hash -> hash != null && service.matchesPin("7331", hash), type)).code());
+                                service.schedulePinHash("7331"), start, now,
+                                hash -> hash != null && service.matchesPin("7331", hash))).code());
                 assertEquals(protectedRoom, meeting.hasPin());
+                assertEquals("TEAM", meeting.roomType());
+                assertEquals(meeting, repo.reserve(owner, requestId, "test", "retry", code, "Room",
+                        service.schedulePinHash(pin), start, now,
+                        hash -> hash == null ? pin.isEmpty() : service.matchesPin(pin, hash), type, "TEAM"));
+                assertEquals("REQUEST_ID_REUSE", assertThrows(RoomException.class,
+                        () -> repo.reserve(owner, requestId, "test", "retry", code, "Room",
+                                service.schedulePinHash(pin), start, now,
+                                hash -> hash == null ? pin.isEmpty() : service.matchesPin(pin, hash), "EDUCATION")).code());
                 assertEquals(protectedRoom, repo.schedules(1, "test", now).get(i-1).hasPin());
+                assertEquals("TEAM", repo.schedules(1, "test", now).get(i-1).roomType());
                 assertEquals("SCHEDULE_TOO_EARLY", assertThrows(RoomException.class,
                         () -> repo.activateSchedule(owner, "test", "live", code, hash -> true, true, now)).code());
                 if (protectedRoom) assertEquals("WRONG_PIN", assertThrows(RoomException.class,

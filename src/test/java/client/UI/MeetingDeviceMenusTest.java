@@ -47,9 +47,6 @@ class MeetingDeviceMenusTest {
             var error = new Label(); error.setManaged(false);
             footer = new MeetingToolbar(controls, error, new IconButton("pen", "Bảng trắng"), new IconButton("file", "Tài liệu"));
             root.getStyleClass().add("meeting-screen"); root.setBottom(footer); root.setCenter(workspace);
-            workspace.getChildren().add(footer.revealControl());
-            StackPane.setAlignment(footer.revealControl(), Pos.BOTTOM_RIGHT);
-            StackPane.setMargin(footer.revealControl(), new Insets(12, 24, 12, 24));
             var scene = new Scene(root, 1100, 720);
             scene.getStylesheets().addAll(getClass().getResource("/styles/app.css").toExternalForm(),
                     getClass().getResource("/styles/meeting.css").toExternalForm());
@@ -84,14 +81,12 @@ class MeetingDeviceMenusTest {
                 assertEquals("Camera đang tắt", ((Label) camera.getScene().getRoot().lookup("#meeting-camera-preview-state")).getText());
                 f.stage.setWidth(f.stage.getWidth() - 10); assertFalse(camera.isShowing());
                 f.controls.devicePicker(true).fire(); audio = f.popup("meeting-audio-popover");
-                ((Button) f.root.lookup("#toggle-meeting-toolbar")).fire();
+                assertNull(f.root.lookup("#toggle-meeting-toolbar"));
+                f.footer.expanded(false);
                 assertFalse(audio.isShowing()); assertFalse(f.footer.isManaged());
                 f.root.applyCss(); f.root.layout();
-                var reveal = f.footer.revealControl().localToScene(f.footer.revealControl().getLayoutBounds());
-                assertEquals(f.root.getWidth() - 24, reveal.getMaxX(), 1);
-                assertEquals(f.root.getHeight() - 12, reveal.getMaxY(), 1);
                 support.FxTestSupport.snapshot(f.root, "target/meeting-controls-hidden.png");
-                f.footer.revealControl().fire();
+                f.footer.expanded(true);
                 assertTrue(f.footer.isManaged());
             });
             fx(() -> {

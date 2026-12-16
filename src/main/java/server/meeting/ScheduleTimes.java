@@ -1,18 +1,15 @@
 package server.meeting;
 
-import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 
 final class ScheduleTimes {
     static final Duration REMINDER_LEAD = Duration.ofMinutes(10);
     static final Duration OPEN_WINDOW = Duration.ofMinutes(10);
-    private static final Duration DEFAULT_DURATION = Duration.ofHours(1);
     private static final Duration MINIMUM_LEAD = Duration.ofMinutes(15);
     private static final ZoneId VIETNAM = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final long SLOT_SECONDS = Duration.ofMinutes(15).toSeconds();
@@ -53,18 +50,5 @@ final class ScheduleTimes {
 
     static boolean canOpen(Instant start, Instant now) {
         return !now.isBefore(start) && now.isBefore(start.plus(OPEN_WINDOW));
-    }
-
-    static Instant end(Instant start, String endsAt) {
-        Instant end;
-        try {
-            end = endsAt == null
-                    ? start.plus(DEFAULT_DURATION)
-                    : Instant.parse(endsAt).truncatedTo(ChronoUnit.SECONDS);
-        } catch (DateTimeException failure) {
-            throw new RoomException("SCHEDULE_END_INVALID");
-        }
-        if (!end.isAfter(start)) throw new RoomException("SCHEDULE_END_INVALID");
-        return end;
     }
 }

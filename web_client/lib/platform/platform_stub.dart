@@ -16,7 +16,7 @@ Widget effectStudio(String user, String catalog, {bool meeting = false}) => cons
 void effectPermission(bool allowed, bool leave) {}
 void playInboxSound() {}
 
-Future<PickedFile?> pickFile(int maximum) async => null;
+Future<PickedFile?> pickFile(int maximum, {String accept = ''}) async => null;
 Future<void> saveFile(String name, Uint8List bytes) async {}
 
 final _preferences = <String, String>{};
@@ -110,3 +110,9 @@ class _UnavailableMedia extends MeetingMedia {
   @override
   Future<void> enablePlayback() async {}
 }
+
+Widget localVideo(PickedFile file) => const SizedBox();
+Future<bool> requestNotices() async => false;
+void desktopNotice(String title, String detail) {}
+
+VoidCallback listenNoteDrop(void Function(PickedFile) onDrop) => () {};

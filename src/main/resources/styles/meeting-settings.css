@@ -1,6 +1,6 @@
 .meeting-settings-dialog {
-    -fx-padding: 0; -fx-background-color: -bg-surface; -fx-background-radius: 16;
-    -fx-border-color: -border; -fx-border-radius: 16;
+    -fx-padding: 0; -fx-background-color: -glass; -fx-background-radius: 20;
+    -fx-border-color: -glass-line; -fx-border-radius: 20;
     -fx-effect: dropshadow(gaussian, rgba(10,15,30,.18), 24, 0, 0, 8);
 }
 .meeting-settings-dialog .content { -fx-padding: 0; }

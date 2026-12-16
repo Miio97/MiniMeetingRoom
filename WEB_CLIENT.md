@@ -416,3 +416,21 @@ vẫn đi qua entry point chung; SFU được build lại khi mã Go mới hơn 
 
 Kiểm tra tải nhiều máy/mạng thật vẫn cần thực hiện riêng; kiểm thử chức năng và media trên cùng máy
 không xác định được số người tối đa hoặc phần trăm băng thông tiết kiệm trong thực tế.
+
+## Ghi chú và lịch họp
+
+Cập nhật cả server Java, JavaFX và Flutter Web khi phát hành. Chỉ thay tệp web sẽ chưa kích hoạt các lệnh sửa, hủy lịch và gộp ghi chú trên server cũ. Khởi động lại server vào lúc không có cuộc họp đang diễn ra.
+
+- **Lịch** hiển thị các lịch hẹn còn hiệu lực của người tạo theo giờ Việt Nam. Trong hộp thoại lịch, dùng menu bên cạnh cuộc họp để sửa hoặc hủy. Server kiểm tra chủ sở hữu, trạng thái phòng và thời gian bắt đầu. Đổi giờ cần chọn khung 15 phút và đặt trước tối thiểu 15 phút. Lệnh `SCHEDULE_EDIT` cập nhật cả giờ nhắc, tên phòng và lịch trong một giao dịch. Lệnh `SCHEDULE_CANCEL` đánh dấu lịch đã xóa.
+- **Cài đặt** trên web cho phép đổi giao diện và chọn camera, micro, loa. Bấm vào ảnh đại diện rồi chọn **Thiết lập tài khoản** để sửa hồ sơ.
+- Trong **Phòng gần đây**, kéo ngang bằng chuột hoặc vuốt trên màn hình cảm ứng để xem thêm phòng.
+- Nhắc lịch chạy khi ứng dụng còn mở. Trình duyệt có thể trì hoãn bộ hẹn giờ ở thẻ nền.
+- **Tài liệu** tự lưu sau 900 ms ngừng nhập. Dùng thanh công cụ để tạo tiêu đề, danh sách, chữ đậm hoặc nghiêng. Mở Xem trước để đánh dấu việc đã xong, đổi kích thước hoặc gỡ ảnh. Web nhận PNG/JPEG tối đa 512 KiB và 1280 px mỗi cạnh. JavaFX tối ưu ảnh trước khi gửi. Gỡ ảnh khỏi ghi chú vẫn giữ tệp đã chia sẻ trong phòng.
+- `DOC_SAVE` giữ các trường `title`, `text` và `revision`. Chế độ `format=1` dùng Markdown đơn giản và tham chiếu ảnh như `![75](mm:17)`, với 75 là phần trăm chiều rộng và 17 là ID tệp trong phòng. Server giữ 8 phiên bản trước để gộp thay đổi trên các dòng độc lập. Nếu gặp xung đột, sao chép bản nháp hoặc lưu về máy trước khi tải lại. Ghi chú theo vòng đời phòng, nên lưu nội dung quan trọng trước khi kết thúc.
+
+### Phân loại phòng trên lịch web
+
+- Khi tạo phòng, đặt lịch hoặc chỉnh sửa lịch, rê chuột lên một màu để xem tên loại. Chọn màu để hiển thị dấu tích, tên và biểu tượng. Phòng chưa được phân loại hiển thị như **Họp thông thường**.
+- Chọn một ngày để đặt nhanh cuộc họp 60 phút theo giờ Việt Nam. Dùng **Đặt lịch** tại Sảnh chính nếu cần đổi thời lượng.
+- Trường `roomType` có thể nhận `MEETING`, `EDUCATION`, `TEAM`, `DEVELOPMENT`, `PRESENTATION`, `IDEA`, `INTERVIEW`, `ENTERTAINMENT`, `SCHEDULE` hoặc `PERSONAL`. Trường này độc lập với quyền vào phòng và mã PIN.
+- Sau khi cài [014-room-color-labels.sql](scripts/014-room-color-labels.sql) và khởi động lại server mới, loại phòng được lưu cùng phòng. Các màu đã lưu cục bộ trước đó chỉ tồn tại trên trình duyệt cũ cho đến khi lưu lại lịch trên server mới.

@@ -3,14 +3,12 @@ package client.UI.components;
 import javafx.geometry.Orientation;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
-import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.layout.*;
 
 /** Native footer: room status at left, call controls in the center, room tools at right. */
 public final class MeetingToolbar extends VBox {
     private final VBox content;
-    private final IconButton reveal;
     private final Label activity = Ui.label("Trong cuộc họp", "meeting-footer-activity");
 
     public MeetingToolbar(ControlBar controls, Node error, Node... roomTools) {
@@ -29,32 +27,49 @@ public final class MeetingToolbar extends VBox {
         left.getStyleClass().add("meeting-footer-left");
         var right = Ui.row(8, controls.chat);
         right.getChildren().addAll(roomTools);
-        var hide = new IconButton("eye-off", "Ẩn thanh điều khiển");
-        hide.setId("toggle-meeting-toolbar");
-        hide.setOnAction(e -> expanded(false));
-        right.getChildren().add(hide);
         var row = new FooterRow(left, controls, right);
         activity.visibleProperty().bind(row.widthProperty().greaterThan(1100));
         activity.managedProperty().bind(activity.visibleProperty());
         content = error == null ? Ui.column(8, row) : Ui.column(8, error, row);
         content.setId("meeting-toolbar-content");
         getChildren().add(content);
-        reveal = new IconButton("eye", "Hiện thanh điều khiển");
-        reveal.setId("show-meeting-toolbar");
-        reveal.setOnAction(e -> expanded(true));
         expanded(true);
     }
 
+    private final javafx.animation.PauseTransition idle=new javafx.animation.PauseTransition(javafx.util.Duration.seconds(3));
+    private boolean pinned;
+    public void stopIdle(){idle.stop();}
+    public void autoHide(Region room){
+        var pin=new javafx.scene.control.CheckMenuItem("Ghim thanh điều khiển");
+        pin.setOnAction(e->{pinned=pin.isSelected();idle.playFromStart();});
+        var menu=new javafx.scene.control.ContextMenu(pin);
+        setOnContextMenuRequested(e->menu.show(this,e.getScreenX(),e.getScreenY()));
+        idle.setOnFinished(e->{
+            if(getScene()==null||!isVisible()||pinned)return;
+            var focus=getScene().getFocusOwner();
+            while(focus!=null && focus!=this)focus=focus.getParent();
+            if(isHover()||focus==this||javafx.stage.Window.getWindows().stream().anyMatch(w->w instanceof javafx.stage.PopupWindow&&w.isShowing())){
+                idle.playFromStart();return;
+            }
+            expanded(false);
+        });
+        room.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_MOVED,e->{
+            var point=room.sceneToLocal(e.getSceneX(),e.getSceneY());
+            if(point.getY()>=room.getHeight()-48){if(!isVisible())expanded(true);idle.playFromStart();}
+        });
+        room.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED,e->{if(e.getCode()==javafx.scene.input.KeyCode.TAB&&!isVisible())expanded(true);});
+        visibleProperty().addListener((o,a,b)->{if(b)idle.playFromStart();else idle.stop();});
+        hoverProperty().addListener((o,a,b)->{if(!b&&isVisible())idle.playFromStart();});
+        idle.playFromStart();
+    }
     public void activity(String text) { activity.setText(text); }
 
-    private void expanded(boolean expanded) {
+    public void expanded(boolean expanded) {
         content.setVisible(expanded); content.setManaged(expanded);
         setVisible(expanded); setManaged(expanded);
-        reveal.setVisible(!expanded); reveal.setManaged(!expanded);
     }
 
     public VBox content() { return content; }
-    public Button revealControl() { return reveal; }
 
     /** Falls back to two rows when a narrow window cannot fit all three groups. */
     private static final class FooterRow extends Pane {

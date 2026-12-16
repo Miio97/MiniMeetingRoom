@@ -148,6 +148,7 @@ public final class WhiteboardPane extends BorderPane implements RoomInteraction.
         clear.setOnAction(e->{
             Alert confirm=new Alert(Alert.AlertType.CONFIRMATION,"Xóa nội dung bảng cho mọi người?",ButtonType.CANCEL,ButtonType.OK);
             confirm.initOwner(getScene().getWindow());
+            Ui.style(confirm);
             if(confirm.showAndWait().orElse(ButtonType.CANCEL)==ButtonType.OK)clearAll();
         });
         clear.setStyle("-fx-background-color:white;-fx-background-radius:14;-fx-text-fill:#123c30;-fx-padding:10;");

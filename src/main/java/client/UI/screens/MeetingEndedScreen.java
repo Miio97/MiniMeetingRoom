@@ -16,6 +16,10 @@ public final class MeetingEndedScreen extends StackPane {
     private AutoCloseable catalogWatch;
 
     public MeetingEndedScreen(SceneManager manager, long seconds, int count) {
+        getStyleClass().addAll("meeting-ended", "room-theme");
+        getStylesheets().add(getClass().getResource("/styles/room.css").toExternalForm());
+        Region wash = new Region();
+        wash.getStyleClass().add("room-wash");
         StackPane check = IconButton.icon("check");
         check.getStyleClass().add("ended-icon");
         check.setMinSize(80, 80);
@@ -177,7 +181,7 @@ public final class MeetingEndedScreen extends StackPane {
         card.setMaxWidth(580);
         card.setMaxHeight(USE_PREF_SIZE);
         card.getStyleClass().add("ended-card");
-        getChildren().add(card);
+        getChildren().addAll(wash, card);
     }
 
     public void dispose() {

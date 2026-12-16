@@ -31,6 +31,10 @@ class _MeetingNotificationsState extends State<_MeetingNotifications> {
   @override
   void initState() {
     super.initState();
+    reminders = Timer.periodic(
+      const Duration(seconds: 15),
+      (_) => checkSchedule(),
+    );
     hands = app.raisedHands.toSet();
     _sync();
   }
@@ -41,13 +45,119 @@ class _MeetingNotificationsState extends State<_MeetingNotifications> {
     _sync();
   }
 
+  Map<String, String>? roster;
+  Set<String>? files;
+  String? lastRecording;
+  bool? lastShare, lastPermission;
+  int? lastChat;
+  Timer? reminders;
+  void checkSchedule() {
+    if (!mounted ||
+        readPreference('meeting-reminders') == 'false' ||
+        app.user == null) {
+      return;
+    }
+    final now = DateTime.now();
+    for (final event
+        in (app.schedule?['meetings'] as List? ?? []).whereType<JsonMap>()) {
+      final start = DateTime.tryParse(event['startsAt'] ?? '');
+      if (start == null) continue;
+      final seconds = start.difference(now).inSeconds;
+      if (seconds <= 0 || seconds > 600) continue;
+      final minutes = seconds <= 60 ? 1 : 10;
+      if (seconds <= minutes * 60 - 45) continue;
+      final key =
+          "reminder-${app.user?['id']}-${event['joinCode']}-${event['startsAt']}-$minutes";
+      if (readPreference(key) == 'sent') continue;
+      writePreference(key, 'sent');
+      setState(() {
+        notice('Sắp đến giờ họp', "${event['title']} · còn $minutes phút");
+        _trim();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    reminders?.cancel();
+    super.dispose();
+  }
+
+  void notice(String title, String detail) {
+    messages.add(_MeetingMessage(_NoticeType.info, title, detail));
+    if (readPreference('desktop-notices') == 'true') {
+      desktopNotice(title, detail);
+    }
+    if (readPreference('sound-notices') == 'true') {
+      SystemSound.play(SystemSoundType.alert);
+    }
+  }
+
   void _sync() {
+    if (widget.inRoom) {
+      final next = {
+        for (final p in app.participants)
+          "${p['participantId']}": "${p['displayName'] ?? 'Thành viên'}",
+      };
+      final ids = {for (final f in app.roomFiles) "${f['id']}"};
+      final rec = app.recordingIds('active').join(',');
+      final share = app.media.feeds.any((f) => f.kind == 'SCREEN');
+      final can = app.canDraw;
+      if (roster != null && !app.recovering) {
+        if (readPreference('member-notices') != 'false') {
+          for (final id in next.keys.where(
+            (id) => id != app.self && !roster!.containsKey(id),
+          )) {
+            notice('Đã tham gia', next[id]!);
+          }
+          for (final id in roster!.keys.where(
+            (id) => id != app.self && !next.containsKey(id),
+          )) {
+            notice('Đã rời phòng', roster![id]!);
+          }
+        }
+        for (final f in app.roomFiles.where(
+          (f) => !files!.contains("${f['id']}"),
+        )) {
+          notice(
+            'Tệp mới',
+            f['originalName'] ??
+                f['name'] ??
+                f['fileName'] ??
+                'Mở mục Tệp để xem',
+          );
+        }
+        if (rec != lastRecording) {
+          notice('Ghi hình', rec.isEmpty ? 'Đã dừng ghi' : 'Đang ghi cuộc họp');
+        }
+        if (share != lastShare) {
+          notice('Chia sẻ màn hình', share ? 'Bắt đầu chia sẻ' : 'Đã kết thúc');
+        }
+        if (can != lastPermission) {
+          notice(
+            'Bảng trắng',
+            can ? 'Bạn có quyền vẽ' : 'Bạn chỉ có quyền xem',
+          );
+        }
+        if (app.incomingChat != null &&
+            lastChat != app.incomingChat!['id'] &&
+            readPreference('sound-notices') == 'true') {
+          SystemSound.play(SystemSoundType.alert);
+        }
+      }
+      roster = next;
+      files = ids;
+      lastRecording = rec;
+      lastShare = share;
+      lastPermission = can;
+      lastChat = app.incomingChat?['id'];
+    }
     final raised = widget.inRoom ? app.raisedHands.toSet() : <String>{};
     messages.removeWhere(
       (m) => m.participant != null && !raised.contains(m.participant),
     );
     for (final id in raised.difference(hands)) {
-      if (id == app.self) continue;
+      if (id == app.self || readPreference('hand-notices') == 'false') continue;
       final name =
           app.participants
               .where((p) => p['participantId'] == id)

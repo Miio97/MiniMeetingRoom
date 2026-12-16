@@ -63,11 +63,21 @@
 <body>
   <div id="startup" role="status" aria-live="polite">
     <svg width="56" height="56" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="18" fill="#d6ed96"/><rect x="13" y="21" width="26" height="23" rx="4" fill="#182e29"/><path d="m40 28 12-7v23l-12-7z" fill="#182e29"/></svg>
-    <span>minimeeting</span>
+    <span>MiniMeeting</span>
     <p id="startup-message">Đang chuẩn bị không gian của bạn…</p>
     <div class="track" aria-hidden="true"></div>
   </div>
   <script>
+    if (new Date().getMonth() === 11) {
+      const icon = document.querySelector('link[rel="icon"]');
+      icon.type = 'image/png';
+      icon.href = 'favicon.png';
+      const mark = new Image(84, 84);
+      mark.alt = '';
+      mark.style.margin = 'auto';
+      mark.onload = () => document.querySelector('#startup svg')?.replaceWith(mark);
+      mark.src = icon.href;
+    }
     window.addEventListener('flutter-first-frame', function () {
       document.getElementById('startup')?.remove();
     }, { once: true });

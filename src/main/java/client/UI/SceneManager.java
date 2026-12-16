@@ -651,6 +651,7 @@ public final class SceneManager {
         lobbyCache = sessionStore.lobbyCache(server, response.user().id());
         cacheWorker.execute(lobbyCache::load);
         authenticatedUser = response.user();
+        localVideos.clear();
         sessionToken = response.token();
         pendingToken = null;
         emailVerified.set(authenticatedUser.emailVerified());
@@ -782,10 +783,9 @@ public final class SceneManager {
                 case "P2P_FILE_LIMIT" -> "Phòng đã đạt giới hạn chia sẻ tệp trực tiếp.";
                 case "SCHEDULE_SCHEMA_REQUIRED" -> "Máy chủ chưa cập nhật cơ sở dữ liệu lịch hẹn.";
                 case "SCHEDULE_SLOT_UNAVAILABLE" -> "Khung giờ này đã hết hạn. Hãy làm mới danh sách giờ.";
-                case "SCHEDULE_END_INVALID" -> "Ngày giờ kết thúc phải sau ngày giờ bắt đầu.";
                 case "SCHEDULE_NOT_FOUND" -> "Không tìm thấy lịch hẹn của bạn.";
                 case "SCHEDULE_EMAIL_REQUIRED" -> "Hãy xác thực email tài khoản trước khi đặt lịch.";
-                case "SCHEDULE_TIME_CONFLICT" -> "Khung giờ này trùng với một lịch hẹn của bạn.";
+                case "SCHEDULE_TIME_CONFLICT" -> "Bạn đã có lịch hẹn vào giờ bắt đầu này.";
                 case "SCHEDULE_LIMIT_EXCEEDED" -> "Bạn đã đạt giới hạn 200 lịch hẹn chưa kết thúc.";
                 case "SCHEDULE_TOO_EARLY" -> "Phòng sẽ mở từ giờ bắt đầu đã đặt.";
                 case "SCHEDULE_EXPIRED" -> "Đã quá 10 phút kể từ giờ bắt đầu. Hãy đặt lịch mới.";
@@ -964,6 +964,7 @@ public final class SceneManager {
         closeSfuSession();
         sessionExpiresAt = null;
         authenticatedUser = null;
+        localVideos.clear();
         sessionToken = null;
         preferences.clear();
         meetingState = null;
@@ -1126,8 +1127,7 @@ public final class SceneManager {
         stage.setFullScreen(false);
         stage.setMaximized(false);
         AuthScreen view = new AuthScreen(this);
-        view.setPrefSize(960, 600);
-        show(view, 960, 600, false, view::dispose);
+        show(view, 1280, 790, true, view::dispose);
         if (restoreWindow) stage.show();
         if (!initialSessionChecked) {
             initialSessionChecked = true;
@@ -1394,8 +1394,27 @@ public final class SceneManager {
 
     public void lobby(String code) {
         if (!hasSession()) return;
-        LobbyScreen view = new LobbyScreen(this, code);
-        show(view, 1100, 700, true, view::dispose);
+        workspace(new LobbyScreen(this, code));
+    }
+
+    private final java.util.Map<java.nio.file.Path, RecordingsScreen.Video> localVideos = new java.util.LinkedHashMap<>();
+
+    public void recordings() {
+        if (hasSession()) workspace(new RecordingsScreen(this, localVideos));
+    }
+
+    public void calendar() {
+        calendar(VietnamTime.today(), null);
+    }
+
+    public void calendar(java.time.LocalDate date, String code) {
+        if (hasSession() && usesSignalingRooms()) workspace(new ScheduleScreen(this, date, code));
+    }
+
+    private void workspace(Workspace view) {
+        boolean keepSize = stage.getScene() != null && stage.getScene().getRoot() instanceof Workspace;
+        show(view, keepSize ? (int) stage.getWidth() : 1280,
+                keepSize ? (int) stage.getHeight() : 790, true, view::dispose);
     }
 
     public void history() {
@@ -1419,8 +1438,7 @@ public final class SceneManager {
 
     public void settings() {
         if (hasSession()) {
-            SettingsScreen view = new SettingsScreen(this, false);
-            show(view, 1100, 700, true, view::dispose);
+            workspace(new SettingsScreen(this, false));
         }
     }
 
@@ -1433,8 +1451,7 @@ public final class SceneManager {
 
     public void settingsAccount() {
         if (hasSession()) {
-            SettingsScreen view = new SettingsScreen(this, true);
-            show(view, 1100, 700, true, view::dispose);
+            workspace(new SettingsScreen(this, true));
         }
     }
 

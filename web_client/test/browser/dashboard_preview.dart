@@ -9,14 +9,44 @@ class _DashboardPreview extends AppController {
     user = {'id': 1, 'username': 'preview', 'displayName': 'Minh Anh'};
     signal.connected = true;
     catalogLoaded = true;
+    const members = [
+      'Minh Anh',
+      'Quang Huy',
+      'Thu Hà',
+      'Hoàng Nam',
+      'Lan Chi',
+      'Thanh Tú',
+    ];
+    List<JsonMap> preview(int offset, int count) => [
+      for (var i = 0; i < count; i++)
+        {
+          'userId': 1 + (offset + i) % members.length,
+          'displayName': members[(offset + i) % members.length],
+        },
+    ];
     catalog = [
       {
+        'hostId': 1,
         'name': 'Họp nhóm sản phẩm',
         'code': 'MMR-ABCD2345EFGH6789',
         'people': 4,
+        'participantCount': 6,
+        'participants': preview(0, 4),
         'capacity': 10,
         'status': 'OPEN',
       },
+      for (var i = 1; i <= 8; i++)
+        {
+          'name': 'Phòng dự án $i',
+          'id': i,
+          'hostId': 1,
+          'code': 'MMR-ROOM2345EFGH678$i',
+          'people': 0,
+          'participantCount': 2 + i % 3,
+          'participants': preview(i, 2 + i % 3),
+          'capacity': 10,
+          'status': 'CLOSED',
+        },
     ];
   }
   final extra = <JsonMap>[];
@@ -33,18 +63,18 @@ class _DashboardPreview extends AppController {
       'earliestDate': today,
       'slots': ['${day ?? today}T03:00:00Z'],
       'meetings': [
-        {
-          'title': 'Họp kế hoạch sản phẩm',
-          'joinCode': 'MMR-ABCD2345EFGH6789',
-          'startsAt': start.toIso8601String(),
-          'endsAt': start.add(const Duration(hours: 1)).toIso8601String(),
-        },
-        {
-          'title': 'Trao đổi với nhóm thiết kế',
-          'joinCode': 'MMR-EFGH2345ABCD6789',
-          'startsAt': start.add(const Duration(hours: 2)).toIso8601String(),
-          'endsAt': start.add(const Duration(hours: 3)).toIso8601String(),
-        },
+        if (Uri.base.queryParameters['empty'] != '1') ...[
+          {
+            'title': 'Họp kế hoạch sản phẩm',
+            'joinCode': 'MMR-ABCD2345EFGH6789',
+            'startsAt': start.toIso8601String(),
+          },
+          {
+            'title': 'Trao đổi với nhóm thiết kế',
+            'joinCode': 'MMR-EFGH2345ABCD6789',
+            'startsAt': start.add(const Duration(hours: 2)).toIso8601String(),
+          },
+        ],
         ...extra,
       ],
     };
@@ -56,12 +86,17 @@ class _DashboardPreview extends AppController {
   }
 
   @override
-  Future<void> bookSchedule(String title, String start, String end, [String pin = '', String roomType = 'MEETING']) async {
+  Future<void> bookSchedule(
+    String title,
+    String start, {
+    String roomType = 'MEETING',
+    String pin = '',
+  }) async {
     extra.add({
       'title': title,
+      'roomType': roomType,
       'joinCode': 'MMR-TEST2345EFGH6789',
       'startsAt': start,
-      'endsAt': end,
     });
     await loadSchedule(day: schedule?['date']);
   }

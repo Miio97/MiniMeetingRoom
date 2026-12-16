@@ -58,20 +58,23 @@ public class WebRoomInteropTest {
             var profile = new client.auth.AuthClient("localhost", auth.port(), clientTls, 5000);
             assertEquals("", profile.avatar("AVATAR_GET", token(1), 1, "", null).get("version").getAsString());
             assertEquals("", post(http, api.port(), 1, "avatar/get", obj()).get("version").getAsString());
-            JsonObject created = post(http, api.port(), 1, "rooms", obj("name", "Mixed clients", "pin", "1234", "capacity", 4));
+            JsonObject created = post(http, api.port(), 1, "rooms", obj("name", "Mixed clients", "pin", "1234", "capacity", 4, "roomType", "DEVELOPMENT"));
             JsonObject room = created.getAsJsonObject("room");
             String roomId = room.get("roomId").getAsString(), code = room.get("joinCode").getAsString();
             try (var host = new Browser(http, wss.getPort(), token(1));
                  var waiting = new Browser(http, wss.getPort(), token(3))) {
+                var catalog = host.request("ROOM_CATALOG_WATCH", null, obj("limit", 10));
+                assertEquals("DEVELOPMENT", catalog.getAsJsonArray("rooms").get(0).getAsJsonObject().get("roomType").getAsString());
+                host.request("ROOM_CATALOG_UNWATCH", null, obj());
                 JsonObject joined = host.request("JOIN_ROOM", roomId, obj("joinCode", code, "pin", "1234",
                         "watchBoard", false, "boardViewVersion", 0));
                 String self = joined.getAsJsonObject("join").get("selfParticipantId").getAsString();
                 long stored = joined.getAsJsonObject("join").getAsJsonObject("room").getAsJsonObject("collaborationRoom").get("id").getAsLong();
                 desktop.connect(token(2));
-                var catalog = host.welcome.body().getAsJsonObject("effectCatalog");
-                assertEquals(catalog.toString(), desktop.effectCatalog());
-                assertEquals(16, catalog.getAsJsonArray("filters").size());
-                assertFalse(catalog.toString().contains("samples"));
+                var effectsCatalog = host.welcome.body().getAsJsonObject("effectCatalog");
+                assertEquals(effectsCatalog.toString(), desktop.effectCatalog());
+                assertEquals(16, effectsCatalog.getAsJsonArray("filters").size());
+                assertFalse(effectsCatalog.toString().contains("samples"));
                 var sent = host.request("INVITE_MEMBERS", roomId, obj("emails", "person2@example.org,wrong"));
                 assertEquals(1, sent.get("sent").getAsInt());
                 assertEquals(1, sent.get("skipped").getAsInt());
@@ -87,6 +90,17 @@ public class WebRoomInteropTest {
                 assertEquals(0, waiting.request("INBOX_SYNC", null, obj()).get("unread").getAsInt());
                 var guest = desktop.request("JOIN_ROOM", roomId, obj("joinCode", code, "pin", "1234")).get(8, TimeUnit.SECONDS);
                 String guestId = guest.body().getAsJsonObject("join").get("selfParticipantId").getAsString();
+                var note = host.request("DOC_SAVE", roomId, obj("revision", 0, "title", "Notes",
+                        "format", 1, "text", "A\n- [ ] B"));
+                assertTrue(note.get("accepted").getAsBoolean());
+                var draft = desktop.request("DOC_GET", roomId, obj()).get(8, TimeUnit.SECONDS).body();
+                assertEquals(1, draft.get("revision").getAsInt());
+                host.request("DOC_SAVE", roomId, obj("revision", 1, "title", "Notes",
+                        "format", 1, "text", "**A**\n- [ ] B"));
+                draft.addProperty("text", "A\n- [x] B");
+                var merged = desktop.request("DOC_SAVE", roomId, draft).get(8, TimeUnit.SECONDS).body();
+                assertTrue(merged.get("accepted").getAsBoolean());
+                assertEquals("**A**\n- [x] B", host.request("DOC_GET", roomId, obj()).get("text").getAsString());
                 var gameDenied = assertThrows(ExecutionException.class,
                         () -> desktop.request("GAME_OPEN", roomId, obj("revision", 0)).get(8, TimeUnit.SECONDS));
                 assertEquals("HOST_REQUIRED", ((SignalException) gameDenied.getCause()).code());
@@ -171,6 +185,17 @@ public class WebRoomInteropTest {
                 do { fileDelta = desktopEvents.poll(5, TimeUnit.SECONDS); assertNotNull(fileDelta); }
                 while (!fileDelta.type().equals("FILES_DELTA"));
                 assertEquals("rtc:" + directId, fileDelta.body().getAsJsonArray("removed").get(0).getAsString());
+                // Test image checks after the first catalog watch, which independently verifies lazy loading.
+                rooms.fileListing((userId, storedId) -> List.of(new common.filetransfer.FileMetadata(
+                        17, storedId, userId, "Member", "photo.png", "image/png", 160, "a".repeat(64),
+                        java.time.Instant.now().toString())));
+                assertThrows(SignalException.class, () -> host.request("DOC_SAVE", roomId,
+                        obj("revision", 3, "title", "Notes", "text", "![75](mm:9999)")));
+                var imageNote = host.request("DOC_SAVE", roomId,
+                        obj("revision", 3, "title", "Notes", "text", "![75](mm:17)", "format", 1));
+                assertTrue(imageNote.get("accepted").getAsBoolean());
+                assertEquals("![75](mm:17)", desktop.request("DOC_GET", roomId, obj())
+                        .get(8, TimeUnit.SECONDS).body().get("text").getAsString());
                 host.request("CHAT_SEND", roomId, obj("content", "Hello from web", "clientMessageId", "web-message"));
                 var history = desktop.request("CHAT_HISTORY", roomId, obj()).get(8, TimeUnit.SECONDS);
                 assertEquals("Hello from web", history.body().getAsJsonArray("messages").get(0).getAsJsonObject().get("content").getAsString());
@@ -231,6 +256,21 @@ public class WebRoomInteropTest {
                     var snapshot = desktop.request("GET_ROOM", roomId, obj()).get(8, TimeUnit.SECONDS).body().getAsJsonObject("room");
                     assertEquals(guestId, snapshot.get("hostParticipantId").getAsString());
                     desktop.request("LEAVE_ROOM", roomId, obj("closeRoom", true)).get(8, TimeUnit.SECONDS);
+                    var recent = recovered.request("ROOM_CATALOG_WATCH", null, obj("recent", true))
+                            .getAsJsonArray("rooms").get(0).getAsJsonObject();
+                    assertEquals(0, recent.get("people").getAsInt());
+                    assertEquals(3, recent.get("participantCount").getAsInt());
+                    assertTrue(recent.has("recentAt"));
+                    var names = new HashSet<String>();
+                    for (var person : recent.getAsJsonArray("participants")) {
+                        assertEquals(Set.of("displayName", "userId"), person.getAsJsonObject().keySet());
+                        names.add(person.getAsJsonObject().get("displayName").getAsString());
+                    }
+                    assertEquals(Set.of("User 1", "User 2", "User 3"), names);
+                    assertTrue(rooms.avatarVisible(1, 2));
+                    assertFalse(rooms.avatarVisible(1, 4));
+                    recovered.request("ROOM_CATALOG_UNWATCH", null, obj());
+                    assertFalse(rooms.avatarVisible(1, 2));
                 }
             }
             support.FxTestSupport.start();
@@ -403,7 +443,7 @@ public class WebRoomInteropTest {
                     "CREATE TABLE Phien_Dang_Nhap(Ma_Phien BIGINT PRIMARY KEY,Ma_Nguoi_Dung BIGINT,Token_Bam VARCHAR(43),Het_Han_Luc TIMESTAMP,Thu_Hoi_Luc TIMESTAMP)",
                     "CREATE TABLE Phong_Hop(Ma_Phong BIGINT AUTO_INCREMENT PRIMARY KEY,Ma_Phong_Tham_Gia VARCHAR(20) UNIQUE,Ten_Phong VARCHAR(100),Ma_PIN_Bam VARCHAR(255),Ma_Chu_Phong BIGINT,Trang_Thai VARCHAR(20),Da_Khoa BOOLEAN,So_Nguoi_Toi_Da INT,Ma_Loai_Phong INT DEFAULT 1,Ngay_Tao TIMESTAMP,Ngay_Dong TIMESTAMP)",
                     "CREATE TABLE Thanh_Vien_Phong(Ma_Thanh_Vien_Phong BIGINT AUTO_INCREMENT PRIMARY KEY,Ma_Phong BIGINT,Ma_Nguoi_Dung BIGINT,Vai_Tro VARCHAR(20),Tham_Gia_Luc TIMESTAMP,Roi_Phong_Luc TIMESTAMP,Ly_Do_Roi VARCHAR(30))",
-                    "CREATE TABLE MMR_Phong_Van_Hanh(Ma_Phong BIGINT PRIMARY KEY,Room_Opaque_ID VARCHAR(24),Instance_ID VARCHAR(64),Server_Epoch VARCHAR(24),Ngay_Tao TIMESTAMP)",
+                    "CREATE TABLE MMR_Phong_Van_Hanh(Ma_Phong BIGINT PRIMARY KEY,Room_Opaque_ID VARCHAR(24),Instance_ID VARCHAR(64),Server_Epoch VARCHAR(24),Ngay_Tao TIMESTAMP,Loai_Phong VARCHAR(16))",
                     "CREATE TABLE MMR_Yeu_Cau_Phong(Ma_Phien BIGINT,Request_ID VARCHAR(64),Operation VARCHAR(32),Body_HMAC BINARY(32),Result_Code VARCHAR(32),Ma_Phong BIGINT,Ma_Thanh_Vien_Phong BIGINT,Participant_Opaque_ID VARCHAR(24),Ngay_Tao TIMESTAMP,Het_Han_Luc TIMESTAMP,PRIMARY KEY(Ma_Phien,Request_ID))",
                     "CREATE TABLE Tin_Nhan(Ma_Tin_Nhan BIGINT AUTO_INCREMENT PRIMARY KEY,Ma_Phong BIGINT)")) sql.execute(statement);
             String features = java.nio.file.Files.readString(Path.of("scripts/011-account-features.sql"))

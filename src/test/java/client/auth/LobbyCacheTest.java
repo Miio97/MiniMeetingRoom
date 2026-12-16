@@ -18,7 +18,7 @@ class LobbyCacheTest {
     private final Instant now = Instant.parse("2026-12-08T00:00:00Z");
     private final LocalDate day = LocalDate.parse("2026-12-09");
     private final ScheduledMeeting meeting = new ScheduledMeeting("MMR-ABCD", "Planning",
-            "2026-12-09T04:00:00Z", "2026-12-09T05:00:00Z", true);
+            "2026-12-09T04:00:00Z", true, true, null);
     private final ScheduledMeeting.Board board = new ScheduledMeeting.Board(
             List.of(meeting.startsAt()), List.of(meeting), day.toString(), day.toString());
 

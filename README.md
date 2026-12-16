@@ -12,6 +12,8 @@ và `server.Main`.
 
 - Đăng ký/xác minh email bằng OTP, đăng nhập, khôi phục mật khẩu và quản lý tài khoản.
 - Sảnh phòng realtime, tạo/join phòng, lịch sử, mở lại phòng, khóa phòng và duyệt thành viên.
+- Lịch họp theo giờ Việt Nam. Người tạo có thể sửa hoặc hủy lịch chưa bắt đầu khi phòng còn ở trạng thái đặt trước.
+- Ghi chú dùng chung trên web và JavaFX với checklist, định dạng văn bản, ảnh và tự lưu. Xem [cách sử dụng và đồng bộ](WEB_CLIENT.md#ghi-chú-và-lịch-họp).
 - Chuyển host, mời thành viên ra khỏi phòng và đóng cuộc họp.
 - Camera WebRTC, thoại Opus, chia sẻ màn hình và âm thanh hệ thống trên Windows.
 - Chat realtime và chia sẻ tệp trực tiếp giữa các client qua TLS, có kiểm tra SHA-256.
@@ -73,17 +75,20 @@ mạng Radmin dùng cho cuộc họp.
 
 ### Lịch hẹn
 
-Mở database của Mini Meeting Room trong HeidiSQL, chạy
-[`scripts/007-scheduled-rooms.sql`](scripts/007-scheduled-rooms.sql) nếu chưa
-cài đặt lịch hẹn. Chạy
-[`scripts/008-scheduled-end-time.sql`](scripts/008-scheduled-end-time.sql) và
-[`scripts/009-scheduled-start-date.sql`](scripts/009-scheduled-start-date.sql)
-để hỗ trợ đặt lịch ở các ngày xa. Khởi động lại server và mở client đã cập nhật.
+Để đồng bộ màu phân loại phòng giữa các thiết bị, áp dụng [014-room-color-labels.sql](scripts/014-room-color-labels.sql) trên cơ sở dữ liệu MiniMeeting rồi khởi động lại server Java đã cập nhật. Script thêm cột tùy chọn `MMR_Phong_Van_Hanh.Loai_Phong`. Khi máy chủ chưa hỗ trợ cột này, web lưu lựa chọn theo tài khoản trên trình duyệt hiện tại.
 
-Tại sảnh, chọn **Lịch hẹn**, nhập tên và chọn ngày bắt đầu trên lịch. Các
-mốc bắt đầu cách nhau 15 phút và phải cách thời điểm đặt ít nhất 15 phút.
-Nếu giờ kết thúc sớm hơn giờ bắt đầu trên đồng hồ, lịch kết thúc vào hôm sau.
-Lịch Cá nhân giữ hai chỗ. Các loại khác giữ tối đa 20 chỗ theo cấu hình server. Người đặt cần có email đã xác thực. Khi
+Để cài lịch hẹn lần đầu, chọn đúng database MiniMeeting trong HeidiSQL rồi chạy
+[`scripts/010-schedule-schema.sql`](scripts/010-schedule-schema.sql).
+Nếu nâng cấp từ bản có cột `Lich_Hen.Ket_Thuc_Luc`, sao lưu database trước khi chạy
+[`scripts/013-drop-scheduled-end-time.sql`](scripts/013-drop-scheduled-end-time.sql).
+Script này xóa dữ liệu giờ kết thúc cũ. Bỏ qua bước này nếu đã xóa cột.
+Cập nhật máy chủ, web và ứng dụng JavaFX cùng lúc.
+
+Tại sảnh, chọn **Đặt lịch**, nhập tên và chọn ngày, giờ bắt đầu theo giờ Việt Nam.
+Các mốc bắt đầu cách nhau 15 phút và phải cách thời điểm đặt ít nhất 15 phút.
+Mỗi người chỉ được đặt một lịch tại cùng một thời điểm bắt đầu.
+Lịch hẹn không giới hạn thời lượng cuộc họp.
+Lịch Cá nhân giữ hai chỗ; các loại khác giữ tối đa 20 chỗ theo cấu hình server. Người đặt cần có email đã xác thực. Khi
 tạo phòng hoặc đặt lịch, chọn **Yêu cầu PIN** nếu muốn đặt mã từ 4 đến
 6 chữ số. Ghi nhớ mã đã chọn để mở phòng trong 10 phút đầu. Nếu không
 đặt PIN, chỉ cần chọn lịch và bấm **Mở phòng**. Hệ thống nhắc trước
@@ -98,7 +103,8 @@ tạo hai bảng nếu còn thiếu. Cấp cho tiến trình server quyền ghi 
 Ảnh JPEG hoặc PNG tối đa 5 MiB và 32 triệu điểm ảnh được cắt vuông ở giữa
 và lưu dưới dạng JPEG 256 × 256.
 
-Bấm chuông để xem thông báo. Vào **Cài đặt → Tài khoản → Quản lý thông báo**
+Bấm chuông để xem thông báo. Trên web, vào **Cài đặt → Quản lý thông báo**;
+trên desktop, vào **Cài đặt → Tài khoản → Quản lý thông báo**
 để xóa từng mục hoặc xóa tất cả. Desktop có thể báo qua khay hệ thống khi
 cửa sổ mất tiêu điểm. Web phát âm báo sau lần tương tác đầu tiên với trang.
 

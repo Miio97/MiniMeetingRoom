@@ -217,9 +217,9 @@ public final class RoomService implements AutoCloseable {
         }
     }
 
-    private static common.meeting.RoomType type(String name) {
+    static common.meeting.RoomType type(String name) {
         try {
-            return name == null ? common.meeting.RoomType.MEETING : common.meeting.RoomType.valueOf(name);
+            return common.meeting.RoomType.fromCode(name);
         } catch (IllegalArgumentException ex) {
             throw new RoomException("INVALID_ROOM");
         }
@@ -275,7 +275,7 @@ public final class RoomService implements AutoCloseable {
                                     params.capacity(),
                                     params.locked(), type,
                                     roomBudget,
-                                    clock.instant());
+                                    clock.instant(), params.roomType());
                     break;
                 } catch (SQLException failure) {
                     if (!("23505".equals(failure.getSQLState()) || failure.getErrorCode() == 1062)
@@ -322,7 +322,7 @@ public final class RoomService implements AutoCloseable {
     }
 
     public ScheduledMeeting book(
-            SessionPrincipal principal, String requestId, String title, String startsAt, String endsAt, String pin, String roomType)
+            SessionPrincipal principal, String requestId, String title, String startsAt, String pin, String roomType)
             throws SQLException {
         validatePin(pin);
         checkPrincipal(principal);
@@ -338,14 +338,13 @@ public final class RoomService implements AutoCloseable {
         } catch (java.time.format.DateTimeParseException failure) {
             throw new RoomException("SCHEDULE_SLOT_UNAVAILABLE");
         }
-        Instant end = ScheduleTimes.end(start, endsAt);
         String pinHash = schedulePinHash(pin);
         for (int attempt = 0; ; attempt++) {
             String joinCode = code();
             try {
                 var booked = repository.reserve(principal, requestId, instanceId, opaque("r_"), joinCode,
-                        title.strip(), pinHash, start, end, clock.instant(),
-                        storedHash -> storedHash == null ? emptyPin(pin) : matchesPin(pin, storedHash), type);
+                        title.strip(), pinHash, start, clock.instant(),
+                        storedHash -> storedHash == null ? emptyPin(pin) : matchesPin(pin, storedHash), type, roomType);
                 inbox.notify(principal.userId(), "BOOKING", "Đã đặt lịch “" + booked.title()
                         + "” · " + booked.joinCode() + " · "
                         + java.time.format.DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy")
@@ -355,6 +354,25 @@ public final class RoomService implements AutoCloseable {
             } catch (SQLException failure) {
                 if (attempt == 7 || failure.getErrorCode() != 1062) throw failure;
             }
+        }
+    }
+
+    public void changeSchedule(SessionPrincipal principal, String code, String title,
+                               String startsAt, boolean cancel, String roomType) throws SQLException {
+        checkPrincipal(principal);
+        requireScheduleSchema();
+        String normalized = roomIdentifier(code);
+        if (cancel) {
+            repository.changeSchedule(principal, instanceId, normalized, null, null, clock.instant(), true, null);
+            return;
+        }
+        if (title == null || title.isBlank() || title.strip().length() > 100) throw new RoomException("INVALID_ROOM");
+        try {
+            Instant start = Instant.parse(startsAt);
+            repository.changeSchedule(principal, instanceId, normalized, title.strip(), start,
+                    clock.instant(), false, RoomTypes.validate(roomType));
+        } catch (DateTimeParseException e) {
+            throw new RoomException("SCHEDULE_SLOT_UNAVAILABLE");
         }
     }
 
@@ -1009,7 +1027,14 @@ public final class RoomService implements AutoCloseable {
         return clock;
     }
 
+    private volatile java.util.function.BiPredicate<Long, Long> previewAccess = (viewer, target) -> false;
+
+    public void setPreviewAccess(java.util.function.BiPredicate<Long, Long> access) {
+        previewAccess = access;
+    }
+
     public boolean avatarVisible(long viewer, long target) {
+        if (previewAccess.test(viewer, target)) return true;
         synchronized (lock) {
             for (Member actor : connections.values()) {
                 if (actor.principal.userId() != viewer) continue;

@@ -58,6 +58,9 @@ class MeetingSettingsDesignTest {
                 ThemeManager.setLight(true);
                 var f = new Fixture(true, null); ref[0] = f;
                 var pane = f.dialog.getDialogPane();
+                assertEquals(javafx.scene.paint.Color.TRANSPARENT, pane.getScene().getFill());
+                var light = pane.getBackground().getFills().getFirst().getFill();
+                assertFalse(light.isOpaque());
                 assertNotNull(pane.lookup("#room-settings-section"));
                 assertNotNull(pane.lookup("#audio-input-device"));
                 assertNotNull(pane.lookup("#audio-output-device"));
@@ -68,6 +71,10 @@ class MeetingSettingsDesignTest {
                 ((Button) pane.lookup("#theme-dark")).fire();
                 assertFalse(ThemeManager.isLight());
                 pane.applyCss(); pane.layout();
+                assertEquals(javafx.scene.paint.Color.TRANSPARENT, pane.getScene().getFill());
+                var dark = pane.getBackground().getFills().getFirst().getFill();
+                assertFalse(dark.isOpaque());
+                assertNotEquals(light, dark);
                 support.FxTestSupport.snapshot(pane, "target/meeting-settings-dark.png");
                 ((Button) pane.lookup("#theme-light")).fire();
                 assertTrue(ThemeManager.isLight());

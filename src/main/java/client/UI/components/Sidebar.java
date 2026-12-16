@@ -42,12 +42,12 @@ public final class Sidebar extends VBox {
         setMaxWidth(EXPANDED_WIDTH);
 
         // Header: Logo + Brand + Nút toggle thu gọn
-        StackPane logo = new StackPane(Icons.icon("video", 22));
+        StackPane logo = new StackPane(Ui.brandIcon(Icons.icon("video", 22)));
         logo.getStyleClass().add("brand-logo");
         logo.setMinSize(38, 38);
         logo.setMaxSize(38, 38);
 
-        brandLabel = Ui.label("Mini Meeting", "brand-name-small");
+        brandLabel = Ui.label("MiniMeeting", "brand-name-small");
         brandLabel.setMinWidth(0);
 
         collapseButton = new IconButton("chevron-left", "Thu gọn thanh điều hướng");
@@ -264,7 +264,7 @@ public final class Sidebar extends VBox {
         collapseButton.setAccessibleText(hint);
     }
 
-    private void confirmLogout(SceneManager manager) {
+    public static void confirmLogout(SceneManager manager) {
         Alert dialog = new Alert(Alert.AlertType.CONFIRMATION);
         dialog.initOwner(manager.stage());
         dialog.setTitle("Đăng xuất");

@@ -137,6 +137,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
         this.connections = connections != null ? connections : rooms.connectionProvider();
         this.dispatcher = dispatcher;
         this.catalog = new server.meeting.RoomCatalog(this.connections);
+        rooms.setPreviewAccess(catalog::avatarVisible);
         this.removeChatListener = rooms.onLiveRoomClosed(chat::removeRoom);
         this.removeInteractionListener = rooms.onLiveRoomClosed(room -> {
             interactions.removeRoom(room);
@@ -227,7 +228,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                                     body.has("watchId")
                                             ? text(body, "watchId", 64)
                                             : request.requestId(),
-                                    focus);
+                                    focus, bool(body, "recent", false));
                     type = "ROOM_CATALOG_SNAPSHOT";
                 }
                 case "ROOM_CATALOG_UNWATCH" -> {
@@ -305,11 +306,18 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                 case "SCHEDULE_BOOK" -> {
                     var meeting = rooms.book(connection.principal(), request.requestId(),
                             text(body, "title", 100), text(body, "startsAt", 40),
-                            body.has("endsAt") ? text(body, "endsAt", 40) : null,
                             body.has("pin") ? text(body, "pin", 6) : "",
                             body.has("roomType") ? text(body, "roomType", 30) : null);
                     response.add("meeting", JSON.toJsonTree(meeting));
                     type = "SCHEDULE_BOOKED";
+                }
+                case "SCHEDULE_EDIT", "SCHEDULE_CANCEL" -> {
+                    boolean cancel = "SCHEDULE_CANCEL".equals(request.type());
+                    rooms.changeSchedule(connection.principal(), text(body, "joinCode", 20),
+                            cancel ? null : text(body, "title", 100),
+                            cancel ? null : text(body, "startsAt", 40), cancel,
+                            body.has("roomType") ? text(body, "roomType", 16) : null);
+                    type = cancel ? "SCHEDULE_CANCELLED" : "SCHEDULE_EDITED";
                 }
                 case "SCHEDULE_OPEN" -> {
                     var room = rooms.openSchedule(connection.principal(),
@@ -789,6 +797,27 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
             case "WB_TEXT_UPDATE" -> true;
             default -> false;
         };
+        if (request.type().equals("DOC_SAVE") && request.body().has("text")
+                && request.body().get("text").isJsonPrimitive()) {
+            String notes = request.body().get("text").getAsString();
+            if (notes.length() <= 16000 && notes.contains("](mm:")) {
+                rooms.assertMember(connection.id(), roomId);
+                var refs = java.util.regex.Pattern.compile("!\\[(25|50|75|100)\\]\\(mm:([0-9]{1,19})\\)").matcher(notes);
+                var ids = new java.util.HashSet<String>();
+                while (refs.find()) ids.add(refs.group(2));
+                if (ids.size() > 16) throw new SignalException("INVALID_REQUEST");
+                if (!ids.isEmpty()) {
+                    for (boolean retry : new boolean[]{false, true}) {
+                        loadStoredFiles(roomId, retry);
+                        for (var file : storedFileMetadata.getOrDefault(roomId, java.util.List.of()))
+                            if (file.sizeBytes() <= 512 * 1024 && ("image/jpeg".equals(file.mimeType())
+                                    || "image/png".equals(file.mimeType()))) ids.remove(Long.toString(file.id()));
+                        if (ids.isEmpty()) break;
+                    }
+                    if (!ids.isEmpty()) throw new SignalException("INVALID_REQUEST");
+                }
+            }
+        }
         if (board) {
             rooms.assertMember(connection.id(), roomId);
             return interactions.withBoard(roomId, () -> interactAuthorized(connection, request));

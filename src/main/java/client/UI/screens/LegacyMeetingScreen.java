@@ -55,6 +55,8 @@ public final class LegacyMeetingScreen extends BorderPane {
     private int pinnedIndex = -1;
 
     public LegacyMeetingScreen(SceneManager manager) {
+        getStyleClass().add("room-theme");
+        getStylesheets().add(getClass().getResource("/styles/room.css").toExternalForm());
 
         this.manager = manager;
         people = FXCollections.observableArrayList();

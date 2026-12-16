@@ -117,7 +117,8 @@ public final class FloatingShareControls implements AutoCloseable {
         var restore = ShareUi.button("screen", "Hiện điều khiển", () -> { toolbar.getScene().setRoot(shell); fit(); });
         restore.setId("share-restore");
         var finish = ShareUi.button("stop", "", stop); finish.getStyleClass().addAll("share-stop", "share-icon-only");
-        var mini = ShareUi.row(restore, finish); mini.getStyleClass().addAll("share-root", "share-bar");
+        var mini = ShareUi.row(restore, finish); mini.getStyleClass().addAll("share-root", "share-bar", "room-theme");
+        client.UI.ThemeManager.attach(mini);
         toolbar.getScene().setRoot(mini); fit();
     }
     private void fit() { if (!closed && toolbar.isShowing()) toolbar.sizeToScene(); }

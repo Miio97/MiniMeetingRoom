@@ -109,107 +109,182 @@ Future<void> _openInbox(
   bool manage = false,
 }) async {
   unawaited(app.syncInbox());
-  final chosen = await showDialog<JsonMap>(
+  final chosen = await _glass<JsonMap>(
     context: context,
     builder: (ctx) => ListenableBuilder(
       listenable: app,
-      builder: (_, _) => AlertDialog(
-        title: Text('Thông báo · ${app.unread} chưa đọc'),
-        content: SizedBox(
-          width: 460,
-          height: 360,
-          child: ListView(
+      builder: (_, _) {
+        final scheme = Theme.of(ctx).colorScheme;
+        final dark = Theme.of(ctx).brightness == Brightness.dark;
+        return AlertDialog(
+          insetPadding: const EdgeInsets.all(_Layout.gutter),
+          title: Row(
             children: [
-              if (app.inboxFailed)
-                TextButton(
-                  onPressed: app.syncInbox,
-                  child: const Text('Không thể tải. Thử lại'),
-                )
-              else if (app.inboxItems.isEmpty)
-                const Center(child: Text('Chưa có thông báo')),
-              for (final item in app.inboxItems)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(switch (item['kind']) {
-                    'INVITATION' => Icons.mail_outline,
-                    'SECURITY' => Icons.shield_outlined,
-                    _ => Icons.event_outlined,
-                  }, color: item['read'] == true ? _muted(ctx) : _accent),
-                  title: Text(
-                    item['detail'],
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: item['read'] == true
-                          ? FontWeight.normal
-                          : FontWeight.bold,
-                    ),
+              Expanded(
+                child: Text(
+                  'Thông báo · ${app.unread} chưa đọc',
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
                   ),
-                  subtitle: Text(
-                    '${DateTime.fromMillisecondsSinceEpoch(item['created']).toString().substring(0, 16)}${item['invitationId'] == null ? '' : ' · Xem trước'}',
-                  ),
-                  onTap: () {
-                    if (item['read'] != true) {
-                      unawaited(
-                        app.perform(() => app.updateInbox(id: item['id'])),
-                      );
-                    }
-                    if (item['invitationId'] != null) Navigator.pop(ctx, item);
-                  },
-                  trailing: manage
-                      ? IconButton(
-                          tooltip: 'Xóa thông báo',
-                          icon: const Icon(Icons.delete_outline),
-                          onPressed: () => app.perform(
-                            () => app.updateInbox(id: item['id'], delete: true),
-                          ),
-                        )
-                      : null,
                 ),
-              if (app.moreInbox)
-                TextButton(
-                  onPressed: () => app.syncInbox(older: true),
-                  child: const Text('Xem thêm'),
-                ),
+              ),
             ],
           ),
-        ),
-        actions: [
-          if (manage && app.inboxItems.isNotEmpty)
-            TextButton(
-              onPressed: () async {
-                final yes = await showDialog<bool>(
-                  context: ctx,
-                  builder: (confirm) => AlertDialog(
-                    title: const Text('Xóa toàn bộ thông báo?'),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(confirm),
-                        child: const Text('Hủy'),
-                      ),
-                      FilledButton(
-                        onPressed: () => Navigator.pop(confirm, true),
-                        child: const Text('Xóa'),
-                      ),
-                    ],
+          content: SizedBox(
+            width: 460,
+            height: 360,
+            child: ListView(
+              children: [
+                if (app.inboxFailed)
+                  TextButton(
+                    onPressed: app.syncInbox,
+                    child: const Text('Không thể tải. Thử lại'),
+                  )
+                else if (app.inboxItems.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 32),
+                    child: Center(child: Text('Chưa có thông báo')),
                   ),
-                );
-                if (yes == true) {
-                  await app.perform(() => app.updateInbox(delete: true));
-                }
-              },
-              child: const Text('Xóa tất cả'),
+                for (final item in app.inboxItems)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    decoration: BoxDecoration(
+                      color: item['read'] == true
+                          ? scheme.surface.withValues(alpha: dark ? 0.35 : 0.62)
+                          : scheme.surface.withValues(
+                              alpha: dark ? 0.55 : 0.88,
+                            ),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: Colors.white.withValues(
+                          alpha: dark ? 0.16 : 0.72,
+                        ),
+                      ),
+                    ),
+                    child: Material(
+                      type: MaterialType.transparency,
+                      borderRadius: BorderRadius.circular(14),
+                      clipBehavior: Clip.antiAlias,
+                      child: ListTile(
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 4,
+                        ),
+                        leading: Icon(switch (item['kind']) {
+                          'INVITATION' => Icons.mail_outline,
+                          'SECURITY' => Icons.shield_outlined,
+                          _ => Icons.event_outlined,
+                        }, color: item['read'] == true ? _muted(ctx) : _accent),
+                        title: Text(
+                          item['detail'],
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: item['read'] == true
+                                ? FontWeight.normal
+                                : FontWeight.bold,
+                          ),
+                        ),
+                        subtitle: Text(
+                          '${DateTime.fromMillisecondsSinceEpoch(item['created']).toString().substring(0, 16)}${item['invitationId'] == null ? '' : ' · Xem trước'}',
+                          style: TextStyle(fontSize: 12, color: _muted(ctx)),
+                        ),
+                        onTap: () {
+                          if (item['read'] != true) {
+                            unawaited(
+                              app.perform(
+                                () => app.updateInbox(id: item['id']),
+                              ),
+                            );
+                          }
+                          if (item['invitationId'] != null) {
+                            Navigator.pop(ctx, item);
+                          }
+                        },
+                        trailing: manage
+                            ? IconButton(
+                                tooltip: 'Xóa thông báo',
+                                icon: const Icon(Icons.delete_outline),
+                                onPressed: () => app.perform(
+                                  () => app.updateInbox(
+                                    id: item['id'],
+                                    delete: true,
+                                  ),
+                                ),
+                              )
+                            : null,
+                      ),
+                    ),
+                  ),
+                if (app.moreInbox)
+                  TextButton(
+                    onPressed: () => app.syncInbox(older: true),
+                    child: const Text('Xem thêm'),
+                  ),
+              ],
             ),
-          if (app.unread > 0)
-            TextButton(
-              onPressed: () => app.perform(() => app.updateInbox()),
-              child: const Text('Đọc tất cả'),
-            ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Đóng'),
           ),
-        ],
-      ),
+          actions: [
+            if (manage && app.inboxItems.isNotEmpty)
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 38),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  shape: const StadiumBorder(),
+                ),
+                onPressed: () async {
+                  final yes = await _glass<bool>(
+                    context: ctx,
+                    builder: (confirm) => AlertDialog(
+                      title: const Text('Xóa toàn bộ thông báo?'),
+                      actions: [
+                        OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(0, 38),
+                            shape: const StadiumBorder(),
+                          ),
+                          onPressed: () => Navigator.pop(confirm),
+                          child: const Text('Hủy'),
+                        ),
+                        FilledButton(
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size(0, 38),
+                            shape: const StadiumBorder(),
+                          ),
+                          onPressed: () => Navigator.pop(confirm, true),
+                          child: const Text('Xóa'),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (yes == true) {
+                    await app.perform(() => app.updateInbox(delete: true));
+                  }
+                },
+                child: const Text('Xóa tất cả'),
+              ),
+            if (app.unread > 0)
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 38),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  shape: const StadiumBorder(),
+                ),
+                onPressed: () => app.perform(() => app.updateInbox()),
+                child: const Text('Đọc tất cả'),
+              ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(0, 38),
+                padding: const EdgeInsets.symmetric(horizontal: 18),
+                shape: const StadiumBorder(),
+              ),
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Đóng'),
+            ),
+          ],
+        );
+      },
     ),
   );
   if (chosen == null || !context.mounted) return;

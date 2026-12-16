@@ -26,13 +26,21 @@ public final class BoardImages implements AutoCloseable {
     private final Set<FileTransferClient.Cancellation> transfers = ConcurrentHashMap.newKeySet();
     private volatile boolean closed;
 
-    public BoardImages(SceneManager manager) {
+    private final FileTransferClient storage;
+    private final String token;
+
+    public BoardImages(SceneManager manager) { this(manager, false); }
+
+    /** Notes use the server-backed transport so browser and desktop share one file ID. */
+    public BoardImages(SceneManager manager, boolean notes) {
+        storage = notes ? manager.fileTransferClient() : null;
+        token = notes ? manager.sessionToken() : null;
         session = manager.sfuSession(); owner = manager.stage();
         room = manager.serverRoom().id(); identity = session.snapshot().roomId();
     }
 
     public CompletableFuture<Uploaded> upload(Image image) {
-        if (closed || !FilePanel.confirmShare(owner, "ảnh bảng trắng"))
+        if (closed || !FilePanel.confirmShare(owner, storage == null ? "ảnh bảng trắng" : "ảnh ghi chú"))
             return CompletableFuture.failedFuture(new IOException("Đã hủy chia sẻ ảnh."));
         var result = new CompletableFuture<Uploaded>();
         try { worker.execute(() -> {
@@ -43,10 +51,16 @@ public final class BoardImages implements AutoCloseable {
                 var prepared = BoardImageCodec.prepare(image);
                 temporary = Files.createTempFile("bang-trang-", "." + prepared.extension());
                 Files.write(temporary, prepared.bytes());
-                var files = session.peerFiles(identity);
-                var upload = files.prepareUpload(room, temporary, UUID.randomUUID(), cancel, null);
-                temporary = null; // The meeting's file transport owns this source from now on.
-                var file = files.uploadOwned(upload, cancel, null);
+                common.filetransfer.FileMetadata file;
+                if (storage != null) {
+                    var upload = storage.prepareUpload(room, temporary, UUID.randomUUID(), cancel, null);
+                    file = storage.upload(token, upload.inMeeting(identity), cancel, null);
+                } else {
+                    var files = session.peerFiles(identity);
+                    var upload = files.prepareUpload(room, temporary, UUID.randomUUID(), cancel, null);
+                    temporary = null;
+                    file = files.uploadOwned(upload, cancel, null);
+                }
                 if (closed) throw new IOException("Đã đóng bảng trắng.");
                 String id = Long.toString(file.id());
                 cache.put(id, BoardImageCodec.decode(prepared.bytes()));
@@ -65,14 +79,17 @@ public final class BoardImages implements AutoCloseable {
             var cancel = new FileTransferClient.Cancellation(); transfers.add(cancel);
             try {
                 if (closed || !id.matches("[1-9][0-9]{0,18}")) return;
-                var files = session.peerFiles(identity);
-                var metadata = files.listFiles(Long.parseLong(id)-1, cancel).stream()
+                var matches = storage != null
+                        ? storage.listFiles(token, room, Long.parseLong(id)-1, cancel)
+                        : session.peerFiles(identity).listFiles(Long.parseLong(id)-1, cancel);
+                var metadata = matches.stream()
                         .filter(f -> Long.toString(f.id()).equals(id)).findFirst()
                         .orElseThrow(() -> new IOException("Không tìm thấy ảnh trong phòng."));
                 if (metadata.sizeBytes() > BoardImageCodec.MAX_BYTES) throw new IOException("Ảnh vượt giới hạn bảng trắng.");
                 directory = Files.createTempDirectory("mmr-board-");
                 Path destination = directory.resolve("image");
-                files.download(metadata, destination, cancel, null);
+                if (storage != null) storage.download(token, metadata, destination, cancel, null);
+                else session.peerFiles(identity).download(metadata, destination, cancel, null);
                 var image = BoardImageCodec.decode(Files.readAllBytes(destination));
                 if (!closed) { cache.put(id, image); Platform.runLater(redraw); }
             } catch (Exception failure) {
