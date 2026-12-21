@@ -1,7 +1,9 @@
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter_test/flutter_test.dart';
+
 import 'workspace_pump.dart';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:minimeeting_web/core/api_client.dart';
@@ -76,33 +78,110 @@ void main() {
     };
   }
 
-  testWidgets(
-    'Login illustrations start automatically even with reduced motion',
-    (t) async {
-      t.platformDispatcher.accessibilityFeaturesTestValue =
-          const FakeAccessibilityFeatures(disableAnimations: true);
-      addTearDown(t.platformDispatcher.clearAccessibilityFeaturesTestValue);
-      await t.binding.setSurfaceSize(const Size(1100, 800));
+  testWidgets('Login card stays centered without illustrations', (t) async {
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    for (final size in [const Size(1100, 800), const Size(390, 680)]) {
+      await t.binding.setSurfaceSize(size);
       await t.pumpWidget(MeetingApp(controller: app));
-      await t.pump();
-      expect(find.byTooltip('Bật chuyển động'), findsNothing);
-      expect(find.byTooltip('Tắt chuyển động'), findsNothing);
-      final updates = <String>{};
-      for (final key in ['login-bamboo', 'login-panda']) {
-        final painter = t.widget<CustomPaint>(field(key)).painter!;
-        void record() => updates.add(key);
-        painter.addListener(record);
-        addTearDown(() => painter.removeListener(record));
-      }
-      await t.pump(const Duration(milliseconds: 350));
-      expect(updates, containsAll(['login-bamboo', 'login-panda']));
-      updates.clear();
-      await t.pump(const Duration(seconds: 4));
-      await t.pump(const Duration(milliseconds: 350));
-      expect(updates, containsAll(['login-bamboo', 'login-panda']));
-      await t.pumpWidget(const SizedBox());
-    },
-  );
+      await t.pumpAndSettle();
+      expect(field('login-panda'), findsNothing);
+      expect(field('login-bamboo'), findsNothing);
+      expect(t.getCenter(field('login-card')), size.center(Offset.zero));
+    }
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Signup still transitions with reduced motion and skips avatar', (
+    t,
+  ) async {
+    t.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(t.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    await render(t, const Size(1200, 900));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Đăng ký'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 120));
+    expect(field('confirmPassword'), findsNothing);
+    final opacity = find
+        .ancestor(of: field('username'), matching: find.byType(Opacity))
+        .first;
+    expect(t.widget<Opacity>(opacity).opacity, inExclusiveRange(0, 1));
+    await t.pumpAndSettle();
+    expect(field('confirmPassword'), findsOneWidget);
+    expect(find.textContaining('Ảnh đại diện'), findsNothing);
+    await t.tap(find.text('Đăng nhập').first);
+    await t.pumpAndSettle();
+    expect(field('confirmPassword'), findsNothing);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Lobby logo repaints on hover and pauses off dashboard', (
+    t,
+  ) async {
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    signedIn();
+    await render(t, const Size(1440, 900));
+    final logo = field('lobby-logo');
+    final paint = find.descendant(of: logo, matching: find.byType(CustomPaint));
+    final painter = t.widget<CustomPaint>(paint).painter!;
+    int frames = 0;
+    void record() => frames++;
+    painter.addListener(record);
+    final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer();
+    await mouse.moveTo(t.getCenter(logo));
+    await t.pump(const Duration(milliseconds: 120));
+    expect(frames, greaterThan(0));
+    await mouse.removePointer();
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    frames = 0;
+    await t.pump(const Duration(milliseconds: 120));
+    expect(frames, 0);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await t.pump(const Duration(milliseconds: 120));
+    expect(frames, greaterThan(0));
+    painter.removeListener(record);
+    await tap(t, find.byTooltip('Cài đặt'));
+    expect(logo, findsNothing);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Signup sweeps across the card and back', (t) async {
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    await render(t, const Size(1200, 900));
+    await t.pumpAndSettle();
+    double x() => t.getCenter(field('username')).dx;
+    final start = x();
+    expect(start, lessThan(600));
+    await t.tap(find.text('Đăng ký'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 180));
+    final middle = x();
+    expect(middle, lessThan(start));
+    await t.pump(const Duration(milliseconds: 370));
+    final mask = t.widget<ClipPath>(
+      find
+          .descendant(of: field('login-card'), matching: find.byType(ClipPath))
+          .first,
+    );
+    expect(
+      mask.clipper!
+          .getClip(const Size(960, 590))
+          .contains(const Offset(480, 295)),
+      isTrue,
+    );
+    await t.pumpAndSettle();
+    expect(x(), greaterThan(600));
+    await t.ensureVisible(find.text('Đăng nhập').first);
+    await t.tap(find.text('Đăng nhập').first);
+    await t.pumpAndSettle();
+    expect(x(), closeTo(start, 1));
+    await t.pumpWidget(const SizedBox());
+  });
 
   testWidgets(
     'UI-01–05 · validation, keyboard and secrets stay local to each flow',
@@ -188,7 +267,10 @@ void main() {
       await render(t, Size(w.toDouble(), 640));
       await tap(t, find.byTooltip('Tài khoản'));
       expect(
-        find.descendant(of: field('header-menu'), matching: find.byType(ListTile)),
+        find.descendant(
+          of: field('header-menu'),
+          matching: find.byType(ListTile),
+        ),
         findsNWidgets(3),
       );
       expect(find.text('Xóa lịch sử'), findsNothing);
@@ -336,29 +418,32 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets('Settings keeps local history intact without the history and logout card', (t) async {
-    signedIn();
-    app.meetingHistory = [
-      {
-        'code': 'MMR-ABC123456789',
-        'name': 'Họp nhóm',
-        'startedAt': '2026-12-16T10:20:00Z',
-        'host': true,
-        'people': 3,
-      },
-    ];
-    await render(t, const Size(1440, 900));
-    expect(find.byTooltip('Tùy chọn phòng'), findsNothing);
-    await tap(t, find.byTooltip('Cài đặt'));
-    for (final size in [const Size(1440, 900), const Size(320, 568)]) {
-      await render(t, size);
-      expect(find.text('Quản lý thông báo'), findsOneWidget);
-      expect(find.text('Lịch sử cuộc họp'), findsNothing);
-      expect(find.text('Đăng xuất'), findsNothing);
-      expect(app.meetingHistory, hasLength(1));
-    }
-    await t.pumpWidget(const SizedBox());
-  });
+  testWidgets(
+    'Settings keeps local history intact without the history and logout card',
+    (t) async {
+      signedIn();
+      app.meetingHistory = [
+        {
+          'code': 'MMR-ABC123456789',
+          'name': 'Họp nhóm',
+          'startedAt': '2026-12-16T10:20:00Z',
+          'host': true,
+          'people': 3,
+        },
+      ];
+      await render(t, const Size(1440, 900));
+      expect(find.byTooltip('Tùy chọn phòng'), findsNothing);
+      await tap(t, find.byTooltip('Cài đặt'));
+      for (final size in [const Size(1440, 900), const Size(320, 568)]) {
+        await render(t, size);
+        expect(find.text('Quản lý thông báo'), findsOneWidget);
+        expect(find.text('Lịch sử cuộc họp'), findsNothing);
+        expect(find.text('Đăng xuất'), findsNothing);
+        expect(app.meetingHistory, hasLength(1));
+      }
+      await t.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets('Desktop menu stays centered independently of account name', (
     t,
@@ -393,7 +478,10 @@ void main() {
     expect(photo, findsOneWidget);
     final lobbyPhotoRect = t.getRect(photo);
     expect(lobbyPhotoRect.top, 0);
-    expect(lobbyPhotoRect.contains(t.getCenter(field('brand-wordmark'))), isTrue);
+    expect(
+      lobbyPhotoRect.contains(t.getCenter(field('brand-wordmark'))),
+      isTrue,
+    );
     for (final label in ['Lịch', 'Cài đặt', 'Khám phá']) {
       await tap(t, find.byTooltip(label));
       expect(photo, findsOneWidget, reason: label);
@@ -452,9 +540,12 @@ void main() {
     await render(t, const Size(600, 352));
     await tap(t, find.byTooltip('Tài khoản'));
     expect(
-        find.descendant(of: field('header-menu'), matching: find.byType(ListTile)),
-        findsNWidgets(3),
-      );
+      find.descendant(
+        of: field('header-menu'),
+        matching: find.byType(ListTile),
+      ),
+      findsNWidgets(3),
+    );
     expect(find.text('Xóa lịch sử'), findsNothing);
     await t.pumpWidget(const SizedBox());
   });
@@ -639,6 +730,7 @@ void main() {
             await t.pumpAndSettle();
           }
         }
+
         for (final camera in [true, false]) {
           await showFooter();
           await tap(

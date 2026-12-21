@@ -63,7 +63,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/lobby-interior.jpg
-    - assets/orbit.png
+    - assets/minimeeting.png
     - assets/holiday.png
     - assets/fonts/Lora-OFL.txt
   fonts:

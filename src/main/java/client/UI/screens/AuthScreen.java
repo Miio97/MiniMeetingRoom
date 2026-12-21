@@ -9,7 +9,9 @@ import client.UI.components.*;
 import common.auth.AuthResponse;
 import common.auth.AuthValidation;
 
-import javafx.animation.FadeTransition;
+import javafx.animation.KeyValue;
+import javafx.animation.Interpolator;
+import javafx.beans.property.SimpleDoubleProperty;
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
 import javafx.css.PseudoClass;
@@ -17,7 +19,6 @@ import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.shape.SVGPath;
 import javafx.animation.PauseTransition;
-import javafx.beans.value.ChangeListener;
 import javafx.scene.control.*;
 import javafx.scene.layout.*;
 import javafx.util.Duration;
@@ -40,6 +41,9 @@ public final class AuthScreen extends StackPane {
     private final SceneManager manager;
     private final VBox form = new VBox(10);
     private final List<Input> inputs = new ArrayList<>();
+    private final SimpleDoubleProperty slide = new SimpleDoubleProperty();
+    private final Timeline transition = new Timeline();
+    private boolean sweeping, towardSignup;
     private Step step = Step.LOGIN;
     private boolean pending, disposed;
     private long generation, resendAfter;
@@ -49,11 +53,8 @@ public final class AuthScreen extends StackPane {
             pendingRegistrationChallenge = "";
     private Button submitButton, resendButton;
     private Timeline cooldown;
-    private final LoginPanda panda = new LoginPanda();
-    private final BambooForest forest = new BambooForest();
     private final ScrollPane scroll = Ui.scroll(null);
     private final PauseTransition welcome = new PauseTransition(Duration.millis(450));
-    private final ChangeListener<Boolean> visibility = (obs, old, value) -> updateMotion();
 
     public AuthScreen(SceneManager manager) {
         getStyleClass().add("auth-screen");
@@ -73,12 +74,13 @@ public final class AuthScreen extends StackPane {
             Workspace.remember("light", Boolean.toString(ThemeManager.isLight()));
         });
         StackPane.setAlignment(theme, Pos.BOTTOM_RIGHT);
-        StackPane.setMargin(theme, new Insets(0, 24, 24, 0));
-        var brand = Ui.column(12, Ui.label("MiniMeeting", "auth-wordmark"),
-                Ui.label("Kết nối dễ dàng. Gặp gỡ mọi nơi.", "auth-tagline"));
-        brand.setAlignment(Pos.CENTER);
+        StackPane.setMargin(theme, new Insets(0, 24, 8, 0));
+        var greeting = Ui.label("Kết nối\ndễ dàng.", "auth-wordmark");
+        var tagline = Ui.label("Gặp gỡ mọi nơi.", "auth-tagline");
+        var brand = Ui.column(14, Ui.label("MiniMeeting", "auth-brand"), greeting, tagline);
+        brand.setAlignment(Pos.CENTER_LEFT);
         form.setAlignment(Pos.CENTER);
-        form.setMaxWidth(410);
+        form.setMaxWidth(360);
         form.setMinHeight(USE_PREF_SIZE);
         form.getStyleClass().add("auth-form");
         var center = new StackPane(form);
@@ -87,35 +89,58 @@ public final class AuthScreen extends StackPane {
         scroll.setContent(center);
         scroll.setFitToHeight(true);
         scroll.setMinSize(0, 0);
-        var columns = new GridPane();
-        columns.setMaxWidth(1120);
-        columns.setMinWidth(0);
-        for (int i = 0; i < 2; i++) {
-            var column = new ColumnConstraints();
-            column.setPercentWidth(50);
-            columns.getColumnConstraints().add(column);
-        }
-        columns.addRow(0, scroll, brand);
-        GridPane.setVgrow(scroll, Priority.ALWAYS);
-        var content = new StackPane(forest, columns, theme);
+        var slice = new Region();
+        slice.getStyleClass().add("auth-slice");
+        var panel = new StackPane(scroll, slice, brand);
+        var wide = panel.widthProperty().greaterThanOrEqualTo(800);
+        slice.visibleProperty().bind(wide);
+        brand.visibleProperty().bind(wide);
+        var mask = new javafx.scene.shape.Polygon();
+        slice.setClip(mask);
+        slice.setMouseTransparent(true);
+        brand.setMouseTransparent(true);
+        javafx.beans.InvalidationListener position = ignored -> {
+            double t = slide.get(), w = panel.getWidth(), h = panel.getHeight();
+            if (sweeping && (towardSignup ? t >= .5 && step == Step.LOGIN
+                    : t <= .5 && step == Step.REGISTER)) {
+                switchForm(towardSignup);
+            }
+            boolean signup = step == Step.REGISTER || step == Step.REGISTER_OTP;
+            double left = 1 - ease((t - .08) / .38), right = ease((t - .54) / .38);
+            mask.getPoints().setAll(.51 * left * w, 0., (1 - .73 * right) * w, 0.,
+                    (1 - .51 * right) * w, h, .72 * left * w, h);
+            greeting.setText(signup ? "Chào mừng\ntrở lại!" : "Kết nối\ndễ dàng.");
+            tagline.setText(signup ? "Hẹn gặp bạn trong phòng họp." : "Gặp gỡ mọi nơi.");
+            brand.setTranslateX(signup ? -.62 * w : 0);
+            scroll.setTranslateX(signup && w >= 800 ? .49 * w : 0);
+            double distance = signup ? 1 - t : t;
+            reveal(form, distance, signup == towardSignup, signup ? 1 : -1);
+            reveal(brand, distance, signup == towardSignup, signup ? -1 : 1);
+        };
+        slide.addListener(position);
+        panel.widthProperty().addListener(position);
+        panel.heightProperty().addListener(position);
+        brand.maxWidthProperty().bind(panel.widthProperty().multiply(.32));
+        scroll.maxWidthProperty().bind(javafx.beans.binding.Bindings.when(wide)
+                .then(panel.widthProperty().multiply(.51)).otherwise(panel.widthProperty()));
+        StackPane.setAlignment(scroll, Pos.CENTER_LEFT);
+        StackPane.setAlignment(slice, Pos.CENTER_RIGHT);
+        StackPane.setAlignment(brand, Pos.CENTER_RIGHT);
+        var clip = new javafx.scene.shape.Rectangle();
+        clip.widthProperty().bind(panel.widthProperty());
+        clip.heightProperty().bind(panel.heightProperty());
+        clip.setArcWidth(28);
+        clip.setArcHeight(28);
+        panel.setClip(clip);
+        var card = new StackPane(panel);
+        card.getStyleClass().add("auth-card");
+        card.setMinSize(0, 0);
+        card.setMaxSize(960, 590);
+        StackPane.setMargin(card, new Insets(60, 24, 60, 24));
+        var content = new StackPane(card, theme);
         content.setMinHeight(0);
         getChildren().add(content);
-        addEventFilter(javafx.scene.input.MouseEvent.MOUSE_MOVED, e -> {
-            var p = panda.sceneToLocal(e.getSceneX(), e.getSceneY());
-            panda.look(p.getX() - panda.getWidth() / 2, p.getY() - panda.getHeight() / 2);
-        });
-        setOnMouseExited(e -> panda.look(0, 0));
-        manager.stage().showingProperty().addListener(visibility);
-        manager.stage().iconifiedProperty().addListener(visibility);
-        sceneProperty().addListener(o -> updateMotion());
         switchForm(false);
-    }
-
-    private void updateMotion() {
-        boolean visible = !disposed && getScene() != null && manager.stage().isShowing()
-                && !manager.stage().isIconified();
-        panda.active(visible && step == Step.LOGIN);
-        forest.active(visible);
     }
 
     private static SVGPath symbol(String data) {
@@ -131,24 +156,57 @@ public final class AuthScreen extends StackPane {
         form.setDisable(true);
         manager.acceptSession(response);
         submitButton.setText("Đã đăng nhập");
-        panda.smile();
         welcome.setOnFinished(e -> {
             if (!disposed && getScene() != null) manager.afterAuthentication();
         });
         welcome.playFromStart();
     }
 
-    private java.io.File selectedAvatar;
+
+    private static double ease(double value) {
+        double t = Math.max(0, Math.min(1, value));
+        return t * t * (3 - 2 * t);
+    }
+
+    private static void reveal(VBox group, double distance, boolean entering, int direction) {
+        var rows = group.getChildren();
+        for (int i = 0; i < rows.size(); i++) {
+            double order = (double) i / Math.max(1, rows.size() - 1);
+            double delay = .14 * (entering ? 1 - order : order);
+            double hidden = ease((distance - delay) / .28);
+            rows.get(i).setOpacity(1 - hidden);
+            rows.get(i).setTranslateX(direction * 90 * hidden);
+        }
+    }
+
+    private void animateSwitch(boolean signup) {
+        if (pending || disposed || sweeping) return;
+        if (!manager.stage().isShowing()) {
+            switchForm(signup);
+            return;
+        }
+        clearSecrets();
+        sweeping = true;
+        towardSignup = signup;
+        scroll.setDisable(true);
+        transition.getKeyFrames().setAll(
+                new KeyFrame(Duration.ZERO, new KeyValue(slide, signup ? 0. : 1.)),
+                new KeyFrame(Duration.millis(1100), new KeyValue(slide, signup ? 1. : 0., Interpolator.LINEAR)));
+        transition.setOnFinished(e -> {
+            sweeping = false;
+            scroll.setDisable(false);
+        });
+        transition.playFromStart();
+    }
 
     private void switchForm(boolean registering) {
         if (pending || disposed) return;
         pendingEmail = "";
         pendingUsername = "";
         pendingRegistrationChallenge = "";
-        selectedAvatar = null;
         beginStep(registering ? Step.REGISTER : Step.LOGIN);
         description(registering ? "Tạo tài khoản" : "Chào mừng bạn",
-                registering ? "" : "Đăng nhập để bắt đầu hoặc tham gia cuộc họp.");
+                "");
         if (!registering) addSavedAccounts();
         addInput(
                 "Tên đăng nhập",
@@ -168,20 +226,6 @@ public final class AuthScreen extends StackPane {
                 "auth-password");
         if (registering)
             addInput("Nhập lại mật khẩu", "Xác nhận mật khẩu", true, "auth-confirm-password");
-        if (registering && manager.usesSignalingRooms()) {
-            var choose = new Button("Ảnh đại diện (tùy chọn, tối đa 5 MB)");
-            choose.getStyleClass().add("secondary");
-            choose.setOnAction(e -> {
-                if (selectedAvatar != null) {
-                    selectedAvatar = null;
-                    choose.setText("Ảnh đại diện (tùy chọn, tối đa 5 MB)");
-                    return;
-                }
-                selectedAvatar = client.UI.components.ProfilePictures.pick(manager);
-                if (selectedAvatar != null) choose.setText("Đã chọn ảnh · Dùng ảnh mặc định");
-            });
-            form.getChildren().add(choose);
-        }
         if (!registering) {
             Button forgot = Ui.button("Quên mật khẩu?", "auth-link", this::showResetEmail);
             forgot.setId("auth-forgot-password");
@@ -191,7 +235,7 @@ public final class AuthScreen extends StackPane {
         }
         finishStep(registering ? "Tạo tài khoản" : "Đăng nhập", this::submitCredentials);
         var change = Ui.button(registering ? "Đăng nhập" : "Đăng ký", "auth-link",
-                () -> switchForm(!registering));
+                () -> animateSwitch(!registering));
         change.setId("auth-switch");
         var footer = Ui.row(4, Ui.label(registering ? "Đã có tài khoản?" : "Chưa có tài khoản?", "muted"), change);
         footer.setAlignment(Pos.CENTER);
@@ -302,14 +346,14 @@ public final class AuthScreen extends StackPane {
         clearSecrets();
         stopCooldown();
         generation++;
+        boolean signup = next == Step.REGISTER || next == Step.REGISTER_OTP;
         step = next;
-        updateMotion();
+        if (!sweeping) slide.set(signup ? 1 : 0);
         inputs.clear();
         form.getChildren().clear();
         resendButton = null;
         form.setSpacing(next == Step.LOGIN ? 12 : 8);
         scroll.setVvalue(0);
-        panda.cover(0);
         form.pseudoClassStateChanged(PseudoClass.getPseudoClass("compact"), next != Step.LOGIN);
     }
 
@@ -317,13 +361,9 @@ public final class AuthScreen extends StackPane {
         submitText = text;
         submitButton = Ui.button(text, "primary", action);
         submitButton.setId("auth-submit");
-        submitButton.setMinWidth(228);
+        submitButton.setMaxWidth(Double.MAX_VALUE);
         submitButton.setDefaultButton(true);
         form.getChildren().add(submitButton);
-        FadeTransition fade = new FadeTransition(Duration.millis(200), form);
-        fade.setFromValue(.3);
-        fade.setToValue(1);
-        fade.play();
     }
 
     private void addInput(String name, String hint, boolean secret, String id) {
@@ -344,7 +384,7 @@ public final class AuthScreen extends StackPane {
         var stack = new StackPane(input);
         stack.setMinWidth(0);
         HBox.setHgrow(stack, Priority.ALWAYS);
-        HBox line = Ui.row(12, icon, stack);
+        HBox line = secret ? Ui.row(12, stack) : Ui.row(12, stack, icon);
         line.getStyleClass().add("auth-field");
         if (secret) {
             TextField plain = new TextField();
@@ -379,14 +419,6 @@ public final class AuthScreen extends StackPane {
             });
             line.getChildren().add(eye);
             input.getProperties().put("plain", plain);
-            if (step == Step.LOGIN) {
-                input.focusedProperty().addListener((o, old, focused) -> {
-                    if (!disposed) panda.cover(focused ? 1 : 0);
-                });
-                plain.focusedProperty().addListener((o, old, focused) -> {
-                    if (!disposed) panda.cover(focused ? .59 : 0);
-                });
-            }
         }
         input.textProperty()
                 .addListener(
@@ -443,10 +475,7 @@ public final class AuthScreen extends StackPane {
                 valid = false;
             }
         }
-        if (!valid) {
-            panda.reject();
-            return;
-        }
+        if (!valid) return;
         request(
                 () ->
                         registering
@@ -511,24 +540,11 @@ public final class AuthScreen extends StackPane {
                     String email = pendingEmail;
                     String username = pendingUsername;
                     String challenge = pendingRegistrationChallenge;
-                    var avatar = selectedAvatar;
                     request(
-                            () -> {
-                                var verified = manager.authClient().verifyRegistration(email, otp, challenge);
-                                if (verified.success() && avatar != null) {
-                                    try {
-                                        manager.authClient().avatar("AVATAR_UPLOAD", verified.registrationChallenge(),
-                                                0, "", client.UI.components.ProfilePictures.read(avatar));
-                                    } catch (java.io.IOException failure) {
-                                        return new AuthResponse(true, "AVATAR_FAILED", "Đã tạo tài khoản. Hãy tải lại ảnh sau khi đăng nhập.", null, null, null);
-                                    }
-                                }
-                                return verified;
-                            },
+                            () -> manager.authClient().verifyRegistration(email, otp, challenge),
                             response -> {
                                 if (response.success()) {
                                     registrationComplete(username);
-                                    if ("AVATAR_FAILED".equals(response.code())) showStatus(response.message(), false);
                                 }
                                 else showStatus(response.message(), false);
                             });
@@ -632,7 +648,6 @@ public final class AuthScreen extends StackPane {
         body.setTextAlignment(javafx.scene.text.TextAlignment.CENTER);
         form.getChildren().add(Ui.label(title, "auth-heading"));
         if (!detail.isEmpty()) form.getChildren().add(body);
-        if (step == Step.LOGIN) form.getChildren().add(panda);
     }
 
     private void addBack(String text, Runnable action) {
@@ -754,7 +769,6 @@ public final class AuthScreen extends StackPane {
                 ? "Không thể thực hiện yêu cầu. Vui lòng thử lại." : message;
         if (success) ToastLayer.on(this).success("Thành công", detail);
         else {
-            if (step == Step.LOGIN) panda.reject();
             ToastLayer.on(this).error(detail);
         }
     }
@@ -767,13 +781,10 @@ public final class AuthScreen extends StackPane {
 
     public void dispose() {
         disposed = true;
-        manager.stage().showingProperty().removeListener(visibility);
-        manager.stage().iconifiedProperty().removeListener(visibility);
         welcome.stop();
-        forest.stop();
+        transition.stop();
         generation++;
         clearSecrets();
-        panda.stop();
         stopCooldown();
         pendingEmail = "";
         pendingUsername = "";

@@ -6,7 +6,7 @@
     -bg-selected: #245744; -text-selected: #b7f1d5;
     -frost: rgba(18,46,38,.83);
     -glass: rgba(21,48,40,.94); -glass-line: rgba(181,234,204,.23);
-    -wash: rgba(9,28,22,.77);
+    -wash: rgba(9,28,22,.77); -canvas: #0D1C17;
     -fx-accent: -primary; -fx-focus-color: -accent; -fx-faint-focus-color: transparent;
 }
 .room-theme.light-mode, .meeting-screen.light-mode, .share-menu.light-mode, .recording-popover.light-mode {
@@ -15,7 +15,7 @@
     -bg-selected: #d9f0e4; -text-selected: #0c5843; -accent: #12664f;
     -frost: rgba(255,255,255,.84);
     -glass: rgba(255,255,255,.94); -glass-line: rgba(255,255,255,.86);
-    -wash: rgba(235,243,238,.54);
+    -wash: rgba(235,243,238,.54); -canvas: #E9EFEA;
 }
 .room-theme .combo-box, .room-theme .text-field, .room-theme .text-area {
     -fx-background-radius: 12; -fx-border-radius: 12; -fx-border-color: -border;
@@ -51,8 +51,7 @@
 .room-dialog .button { -fx-background-radius: 12; -fx-border-radius: 12; }
 
 .prejoin-screen, .meeting-ended {
-    -fx-background-image: url("../lobby-interior.jpg"); -fx-background-size: cover;
-    -fx-background-position: center; -fx-font-size: 14px;
+    -fx-background-color: -canvas; -fx-font-size: 14px;
 }
 .meeting-ended .room-wash, .prejoin-screen .prejoin-scroll { -fx-background-color: -wash; }
 .prejoin-scroll { -fx-padding: 0; -fx-background-insets: 0; -fx-border-width: 0; }

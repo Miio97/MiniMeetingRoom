@@ -8,12 +8,13 @@
     -text-main: -auth-ink;
     -primary: #15803d;
     -primary-hover: #22994e;
-    -fx-background-color: -auth-paper;
+    -fx-background-color: #081711;
     -fx-font-family: "Segoe UI";
     -fx-font-size: 15px;
 }
 .auth-screen.light-mode {
     -auth-paper: white;
+    -fx-background-color: #edf6ef;
     -auth-ink: #103e21;
     -auth-green: #137331;
     -auth-soft: #e5f6e9;
@@ -65,9 +66,9 @@
 .auth-screen .auth-field {
     -fx-background-color: -auth-paper;
     -fx-border-color: -auth-stroke;
-    -fx-border-radius: 13;
-    -fx-background-radius: 13;
-    -fx-padding: 0 10 0 18;
+    -fx-border-radius: 0;
+    -fx-border-width: 0 0 1 0;
+    -fx-padding: 0 4 0 0;
     -fx-min-height: 54;
     -fx-pref-height: 54;
 }
@@ -174,3 +175,17 @@
     -fx-font-size: 12.5px;
     -fx-text-fill: -text-muted;
 }
+
+.auth-screen .auth-card {
+    -fx-background-color: -auth-paper;
+    -fx-border-color: #36ae80;
+    -fx-border-radius: 15;
+    -fx-background-radius: 15;
+    -fx-effect: dropshadow(gaussian, rgba(22,151,98,.25),42,.06,0,8);
+}
+.auth-screen .auth-slice {
+    -fx-background-color: linear-gradient(to bottom right, #189968, #0d604b 52%, #08382e);
+}
+.auth-screen .auth-brand { -fx-text-fill: #dcf89a; -fx-font-size: 19; -fx-font-weight: bold; }
+.auth-screen .auth-wordmark { -fx-text-fill: white; -fx-font-size: 46; }
+.auth-screen .auth-tagline { -fx-text-fill: #e1fff1; }

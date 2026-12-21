@@ -19,7 +19,7 @@ import '../state/app_controller.dart';
 part 'auth_view.dart';
 part 'account_features.dart';
 part 'support_view.dart';
-part 'auth_art.dart';
+part 'lobby_art.dart';
 part 'workspace_view.dart';
 part 'room_type.dart';
 part 'schedule_quick.dart';
@@ -479,55 +479,8 @@ class _LobbyPhotoBackdrop extends StatelessWidget {
       children: [
         if (showPhoto)
           Positioned.fill(
-            child: Image.asset(
-              'assets/lobby-interior.jpg',
-              fit: BoxFit.cover,
-              alignment: Alignment.center,
-              excludeFromSemantics: true,
-              filterQuality: FilterQuality.medium,
-              errorBuilder: (_, _, _) =>
-                  ColoredBox(color: Theme.of(context).scaffoldBackgroundColor),
-            ),
-          ),
-        if (showPhoto)
-          Positioned.fill(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: dark
-                      ? [
-                          const Color(0xff08251d).withValues(alpha: .76),
-                          const Color(0xff102e26).withValues(alpha: .48),
-                        ]
-                      : [
-                          const Color(0xffe9f2e9).withValues(alpha: .58),
-                          const Color(0xffc6ddc4).withValues(alpha: .24),
-                        ],
-                ),
-              ),
-            ),
-          ),
-        // Keep navigation legible over the photo without a hard header edge.
-        if (showPhoto)
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            height: 124,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Theme.of(context).colorScheme.surface
-                        .withValues(alpha: .68),
-                    Colors.transparent,
-                  ],
-                ),
-              ),
+            child: ColoredBox(
+              color: dark ? const Color(0xff0d1c17) : const Color(0xffe9efea),
             ),
           ),
         child,

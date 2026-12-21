@@ -40,6 +40,30 @@ public final class NativeAudioSession implements AutoCloseable {
 
     NativeAudioSession(boolean headless, boolean capture, AudioDevice microphone,
                        AudioDevice speaker, AudioRecorder inputDevice) {
+        this(
+                headless,
+                capture,
+                microphone,
+                speaker,
+                inputDevice,
+                HarmoChronoFilter::new,
+                MicrophoneCapture.DEFAULT_OVERLOAD_BUDGET_MS,
+                MicrophoneCapture.DEFAULT_CONSECUTIVE_OVERLOAD_LIMIT,
+                MicrophoneCapture.DEFAULT_HARD_TIMEOUT_MS,
+                MicrophoneCapture.DEFAULT_QUEUE_CAPACITY);
+    }
+
+    NativeAudioSession(
+            boolean headless,
+            boolean capture,
+            AudioDevice microphone,
+            AudioDevice speaker,
+            AudioRecorder inputDevice,
+            MicrophoneCapture.AiFilterFactory aiFilterFactory,
+            double overloadBudgetMs,
+            int consecutiveOverloadLimit,
+            long hardTimeoutMs,
+            int queueCapacity) {
         // The factory must not open another mic. Local device tracks do not expose
         // the captured PCM through a remote AudioTrackSink.
         AudioDeviceModuleBase adm = new HeadlessAudioDeviceModule();
@@ -81,8 +105,26 @@ public final class NativeAudioSession implements AutoCloseable {
         source = input;
         track = local;
         physicalPlayback = !headless && !capture;
-        microphoneInput = inputDevice == null ? null : new MicrophoneCapture(inputDevice, this::push);
+        microphoneInput =
+                inputDevice == null
+                        ? null
+                        : new MicrophoneCapture(
+                                inputDevice,
+                                this::push,
+                                aiFilterFactory,
+                                overloadBudgetMs,
+                                consecutiveOverloadLimit,
+                                hardTimeoutMs,
+                                queueCapacity);
         playbackDevice = output;
+    }
+
+    public void aiNoiseSuppression(boolean enabled) {
+        if (microphoneInput != null) microphoneInput.aiNoiseSuppression(enabled);
+    }
+
+    boolean aiFallbackActive() {
+        return microphoneInput != null && microphoneInput.aiFallbackActive();
     }
 
     public Peer publisher() {

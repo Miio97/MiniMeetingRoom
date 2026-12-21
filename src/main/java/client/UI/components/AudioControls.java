@@ -1,5 +1,6 @@
 package client.UI.components;
 
+import client.UI.dialogs.HarmoChronoAbTestWindow;
 import client.media.*;
 
 import dev.onvoid.webrtc.media.audio.AudioDevice;
@@ -18,15 +19,20 @@ public final class AudioControls extends VBox {
     private final AudioCallController audio;
     private final Function<Window, CompletableFuture<Boolean>> prompt;
     private final Button toggle;
+    private final CheckBox aiDenoise = new CheckBox("Lọc ồn AI (HarmoChrono)");
+    private final Button abTestBtn;
+    private final HBox aiDenoiseRow;
     private final Label level = Ui.label("Mức mic: Chưa có dữ liệu", "caption");
     private VBox inputField, outputField;
     private ComboBox<AudioDevice> inputChoices, outputChoices;
     private AudioDeviceTester speakerTester;
-    private boolean refreshingDevices, popoverLayout;
+    private boolean refreshingDevices, popoverLayout, syncingAiDenoise;
     private final Label error = Ui.label("", "error-text");
     private final ChangeListener<String> statusChanged =
             (o, b, a) -> error.setText(a == null ? "" : a);
     private final ChangeListener<Boolean> changed = (observable, before, after) -> update();
+    private final ChangeListener<Boolean> aiChanged =
+            (observable, before, after) -> syncAiDenoise(Boolean.TRUE.equals(after));
     private final CompletableFuture<MicrophoneConsentStore.Choice> initialChoice;
     private MicrophoneConsentStore.Access access = MicrophoneConsentStore.Access.ASK;
     private boolean disposed, loaded, prompting;
@@ -47,12 +53,21 @@ public final class AudioControls extends VBox {
         this.prompt = prompt == null ? this::ask : prompt;
         toggle = Ui.button("Bật mic", "primary", this::toggle);
         toggle.setId("audio-microphone-toggle");
+        aiDenoise.setId("audio-ai-denoise");
+        aiDenoise.setAccessibleText("Lọc ồn AI (HarmoChrono)");
+        aiDenoise.setOnAction(event -> toggleAiDenoise());
+        abTestBtn = Ui.button("Thử A/B…", "small-button", this::openAbTest);
+        abTestBtn.setId("audio-open-ab-test");
+        abTestBtn.setMinWidth(Region.USE_PREF_SIZE);
+        aiDenoiseRow = Ui.row(8, aiDenoise, Ui.spacer(), abTestBtn);
+        syncAiDenoise(audio.aiNoiseSuppressionProperty().get());
         error.setWrapText(true);
         error.visibleProperty().bind(error.textProperty().isNotEmpty());
         error.managedProperty().bind(error.visibleProperty());
         getChildren().addAll(toggle, level, error);
         audio.requestedProperty().addListener(changed);
         audio.pendingProperty().addListener(changed);
+        audio.aiNoiseSuppressionProperty().addListener(aiChanged);
         audio.statusProperty().addListener(statusChanged);
         update();
         initialChoice = audio.choice();
@@ -62,12 +77,15 @@ public final class AudioControls extends VBox {
                                 () -> {
                                     if (disposed) return;
                                     loaded = true;
-                                    if (failure == null) access = choice.access();
-                                    else error.setText(CameraErrors.audioMessage(failure));
+                                    if (failure == null) {
+                                        access = choice.access();
+                                        syncAiDenoise(choice.aiNoiseSuppression());
+                                    } else error.setText(CameraErrors.audioMessage(failure));
                                     update();
                                 }));
         if (devices) {
             addDevices(true);
+            getChildren().add(aiDenoiseRow);
             addDevices(false);
         }
     }
@@ -163,7 +181,11 @@ public final class AudioControls extends VBox {
         });
         var advanced = Ui.button("Cài đặt âm thanh", "device-menu-link", settings);
         advanced.setId("meeting-audio-settings");
-        getChildren().addAll(popoverField(inputField, "MICROPHONE", "mic"), micStatus,
+        aiDenoise.setText("Lọc ồn AI (HarmoChrono)");
+        abTestBtn.setText("Thử A/B…");
+        abTestBtn.getStyleClass().setAll("button", "device-menu-link");
+        aiDenoiseRow.getChildren().setAll(aiDenoise, Ui.spacer(), abTestBtn);
+        getChildren().addAll(popoverField(inputField, "MICROPHONE", "mic"), aiDenoiseRow, micStatus,
                 new Separator(), popoverField(outputField, "LOA", "volume"), Ui.row(8, test, Ui.spacer(), advanced), error);
         getProperties().put("popover-status", micStatus);
         refreshDevices(true); refreshDevices(false);
@@ -191,7 +213,22 @@ public final class AudioControls extends VBox {
         }
         if (inputField != null) devices.add(inputField, 0, 0);
         if (outputField != null) devices.add(outputField, 1, 0);
-        getChildren().addAll(header, devices, error);
+        aiDenoise.setText("");
+        abTestBtn.setText("Kiểm tra A/B…");
+        abTestBtn.getStyleClass().setAll("button", "secondary", "small-button");
+        var aiDesc =
+                Ui.column(
+                        4,
+                        Ui.label("Lọc ồn AI (HarmoChrono)", "settings-option-title"),
+                        Ui.label(
+                                "Khử tạp âm nền thời gian thực trên máy; tự chuyển về lọc chuẩn"
+                                        + " khi CPU quá tải",
+                                "settings-subtitle"));
+        aiDesc.setMinWidth(0);
+        HBox.setHgrow(aiDesc, Priority.ALWAYS);
+        var aiRow = Ui.row(12, aiDesc, abTestBtn, aiDenoise);
+        aiRow.getStyleClass().add("settings-room-options");
+        getChildren().addAll(header, devices, aiRow, error);
     }
 
     private CompletableFuture<Boolean> ask(Window owner) {
@@ -314,11 +351,55 @@ public final class AudioControls extends VBox {
     public Button separatePreviewToggle() {
         getChildren().remove(toggle);
         // Fields first, then the honest unavailable-level message and any error.
-        var level = getChildren().removeFirst();
+        getChildren().remove(level);
         getChildren().remove(error);
-        getChildren().add(1, level);
+        int insertAt = getChildren().contains(aiDenoiseRow)
+                ? getChildren().indexOf(aiDenoiseRow) + 1
+                : (inputField != null ? getChildren().indexOf(inputField) + 1 : 0);
+        getChildren().add(Math.max(0, Math.min(insertAt, getChildren().size())), level);
         getChildren().add(error);
         return toggle;
+    }
+
+    private void openAbTest() {
+        Window owner = getScene() == null ? null : getScene().getWindow();
+        while (owner instanceof javafx.stage.PopupWindow popup) {
+            Window next = popup.getOwnerWindow();
+            popup.hide();
+            owner = next;
+        }
+        HarmoChronoAbTestWindow.open(
+                owner,
+                audio,
+                () -> inputChoices == null ? null : inputChoices.getValue(),
+                () -> outputChoices == null ? null : outputChoices.getValue());
+    }
+
+    private void syncAiDenoise(boolean enabled) {
+        syncingAiDenoise = true;
+        try {
+            aiDenoise.setSelected(enabled);
+        } finally {
+            syncingAiDenoise = false;
+        }
+    }
+
+    private void toggleAiDenoise() {
+        if (syncingAiDenoise || disposed) return;
+        boolean wanted = aiDenoise.isSelected();
+        error.setText("");
+        audio.aiNoiseSuppression(wanted)
+                .whenComplete(
+                        (value, failure) ->
+                                Platform.runLater(
+                                        () -> {
+                                            if (disposed) return;
+                                            if (failure != null) {
+                                                syncAiDenoise(!wanted);
+                                                error.setText(
+                                                        "Chưa lưu được tùy chọn lọc ồn AI.");
+                                            }
+                                        }));
     }
 
     private void update() {
@@ -341,6 +422,7 @@ public final class AudioControls extends VBox {
         if (popoverLayout && getProperties().get("popover-status") instanceof Label status) status.textProperty().unbind();
         audio.requestedProperty().removeListener(changed);
         audio.pendingProperty().removeListener(changed);
+        audio.aiNoiseSuppressionProperty().removeListener(aiChanged);
         audio.statusProperty().removeListener(statusChanged);
         if (permissionDialog != null) permissionDialog.close();
     }

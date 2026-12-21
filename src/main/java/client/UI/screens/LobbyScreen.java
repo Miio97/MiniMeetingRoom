@@ -146,6 +146,7 @@ public final class LobbyScreen extends Workspace {
     }
 
     private final Label connection = Ui.label("Đang kết nối…", "connection");
+    private final LobbyArt art;
     private final Label count = Ui.label("Đang tải phòng…", "hero-count");
     private final Button create, schedule;
     private final WeekCard week;
@@ -167,6 +168,7 @@ public final class LobbyScreen extends Workspace {
 
     private void openCount(List<RoomInfo> list) {
         long number = list.stream().filter(r -> "DANG_HOAT_DONG".equals(r.status()) || "CHO".equals(r.status())).count();
+        art.setRoomsOpen(number > 0);
         count.setText(number + " phòng đang mở" + (moreOnServer ? " trong danh sách đã tải" : ""));
     }
 
@@ -218,7 +220,7 @@ public final class LobbyScreen extends Workspace {
         var intro = Ui.column(13, count, Ui.column(0, Ui.label("Mọi người,", "hero-title"), line),
                 Ui.row(12, create, schedule));
         intro.setMinWidth(USE_PREF_SIZE);
-        var art = new LobbyArt();
+        art = new LobbyArt(manager, scroll);
         HBox.setHgrow(art, Priority.ALWAYS);
         var hero = Ui.column(12, Ui.row(6, intro, Ui.spacer(), art));
         hero.getStyleClass().add("hero");
@@ -608,6 +610,7 @@ public final class LobbyScreen extends Workspace {
         disposed = true;
         if (joining) stopWaiting.run();
         pin.clear();
+        art.dispose();
         week.dispose();
         connectivity.stop();
         roomUpdates.stop();
