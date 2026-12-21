@@ -94,6 +94,7 @@ public final class AudioCallController implements AutoCloseable {
 
     private final ReadOnlyBooleanWrapper requested = new ReadOnlyBooleanWrapper();
     private final ReadOnlyBooleanWrapper pending = new ReadOnlyBooleanWrapper();
+    private final ReadOnlyBooleanWrapper aiNoiseSuppression = new ReadOnlyBooleanWrapper();
     private final CameraSwitch microphone = new CameraSwitch(this::changed);
     private final Map<String, Subscription> subscriptions = new ConcurrentHashMap<>();
     private final Map<String, Double> personVolume = new ConcurrentHashMap<>();
@@ -271,6 +272,22 @@ public final class AudioCallController implements AutoCloseable {
         return pending.getReadOnlyProperty();
     }
 
+    public ReadOnlyBooleanProperty aiNoiseSuppressionProperty() {
+        return aiNoiseSuppression.getReadOnlyProperty();
+    }
+
+    private void updateAiNoiseSuppression(boolean enabled) {
+        try {
+            if (Platform.isFxApplicationThread()) {
+                aiNoiseSuppression.set(enabled);
+            } else {
+                Platform.runLater(() -> aiNoiseSuppression.set(enabled));
+            }
+        } catch (IllegalStateException toolkitNotInitialized) {
+            aiNoiseSuppression.set(enabled);
+        }
+    }
+
     public CompletableFuture<Void> closeComplete() {
         return closeComplete;
     }
@@ -280,7 +297,25 @@ public final class AudioCallController implements AutoCloseable {
     }
 
     public CompletableFuture<MicrophoneConsentStore.Choice> choice() {
-        return submit(consent::read);
+        return submit(
+                () -> {
+                    MicrophoneConsentStore.Choice current = consent.read();
+                    updateAiNoiseSuppression(current.aiNoiseSuppression());
+                    return current;
+                });
+    }
+
+    public CompletableFuture<Void> aiNoiseSuppression(boolean enabled) {
+        return submit(
+                () -> {
+                    consent.aiNoiseSuppression(enabled);
+                    NativeAudioSession session = capture;
+                    if (session != null) {
+                        session.aiNoiseSuppression(enabled);
+                    }
+                    updateAiNoiseSuppression(enabled);
+                    return null;
+                });
     }
 
     public CompletableFuture<Void> access(boolean allowed) {
@@ -395,13 +430,15 @@ public final class AudioCallController implements AutoCloseable {
 
     private void start() throws Exception {
         wanted();
-        if (consent.read().access() != MicrophoneConsentStore.Access.ALLOWED)
+        MicrophoneConsentStore.Choice saved = consent.read();
+        if (saved.access() != MicrophoneConsentStore.Access.ALLOWED)
             throw new SignalException("MICROPHONE_PERMISSION_REQUIRED");
+        updateAiNoiseSuppression(saved.aiNoiseSuppression());
         if (entered && room.get() == null) throw new SignalException("NOT_A_MEMBER");
         boolean attempted = false;
         try {
             if (!headless && selectedMicrophone == null) {
-                String preferred = consent.read().preferredDevice();
+                String preferred = saved.preferredDevice();
                 selectedMicrophone =
                         MediaDevices.getAudioCaptureDevices().stream()
                                 .filter(d -> d.getDescriptor().equals(preferred))
@@ -412,6 +449,9 @@ public final class AudioCallController implements AutoCloseable {
             if (!canReusePublisher()) {
                 releaseRetained(true);
                 capture = sessions.create(headless, true, selectedMicrophone, null);
+            }
+            if (capture != null) {
+                capture.aiNoiseSuppression(saved.aiNoiseSuppression());
             }
             wanted();
             active = true;

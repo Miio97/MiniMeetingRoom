@@ -6,6 +6,11 @@
     -text-main: #F3F4F6; -text-muted: #9AA0AE;
     -bg-hover: #303543; -bg-selected: #342D55; -text-selected: #C5BAFF;
     -bg-success: #173B2C; -bg-danger: #3D242A; -text-disabled: #A5ADBD;
+    -ab-bg: #090D16; -ab-surface: #111726; -ab-card: #161E31; -ab-border: #25324D;
+    -ab-text: #F1F5F9; -ab-muted: #94A3B8; -ab-on-ink: #042028;
+    -ab-cyan: #22D3EE; -ab-cyan-dim: rgba(34, 211, 238, 0.14); -ab-cyan-border: rgba(34, 211, 238, 0.55);
+    -ab-red: #EF4444; -ab-red-dim: rgba(239, 68, 68, 0.14); -ab-red-border: rgba(239, 68, 68, 0.55);
+    -ab-amber: #F59E0B; -ab-warn-dim: rgba(245, 158, 11, 0.14);
     -fx-font-family: "Segoe UI", sans-serif; -fx-font-size: 13px;
     -fx-background-color: -bg-main; -fx-text-fill: -text-main;
     -fx-base: -bg-surface; -fx-control-inner-background: -bg-elevated; -fx-accent: -primary; -fx-focus-color: -primary; -fx-faint-focus-color: transparent;
@@ -639,4 +644,186 @@
     -fx-border-radius: 10;
     -fx-background-radius: 10;
     -fx-padding: 8 12;
+}
+
+/* HarmoChrono Real-Time A/B Test Studio (Dark UI + Looked-up Tokens + 4/8px Grid) */
+.ab-studio-root {
+    -ab-bg: #090D16; -ab-surface: #111726; -ab-card: #161E31; -ab-border: #25324D;
+    -ab-text: #F1F5F9; -ab-muted: #94A3B8; -ab-on-ink: #042028;
+    -ab-cyan: #22D3EE; -ab-cyan-dim: rgba(34, 211, 238, 0.14); -ab-cyan-border: rgba(34, 211, 238, 0.55);
+    -ab-red: #EF4444; -ab-red-dim: rgba(239, 68, 68, 0.14); -ab-red-border: rgba(239, 68, 68, 0.55);
+    -ab-amber: #F59E0B; -ab-warn-dim: rgba(245, 158, 11, 0.14);
+    -bg-main: -ab-bg; -bg-surface: -ab-surface; -bg-elevated: -ab-card; -border: -ab-border;
+    -text-main: -ab-text; -text-muted: -ab-muted;
+    -fx-background-color: -ab-bg;
+    -fx-padding: 12 16 12 16;
+}
+.ab-studio-root .label { -fx-text-fill: -ab-text; }
+.ab-studio-root .combo-box {
+    -fx-background-color: -ab-card;
+    -fx-border-color: -ab-border;
+    -fx-background-radius: 8;
+    -fx-border-radius: 8;
+    -fx-padding: 2 8;
+}
+.ab-studio-root .combo-box .list-cell {
+    -fx-text-fill: -ab-text;
+    -fx-font-size: 12px;
+    -fx-padding: 5 6;
+}
+.ab-header-title { -fx-font-size: 16px; -fx-font-weight: bold; -fx-text-fill: -ab-text; }
+.ab-header-subtitle { -fx-font-size: 11px; -fx-text-fill: -ab-muted; }
+.ab-toolbar-card, .ab-chart-card {
+    -fx-background-color: -ab-surface;
+    -fx-border-color: -ab-border;
+    -fx-background-radius: 12;
+    -fx-border-radius: 12;
+    -fx-padding: 8 12;
+}
+.ab-status-card {
+    -fx-background-color: -ab-card;
+    -fx-border-color: -ab-border;
+    -fx-background-radius: 12;
+    -fx-border-radius: 12;
+    -fx-padding: 8 12;
+}
+.ab-status-card.ab-card-on {
+    -fx-background-color: -ab-cyan-dim;
+    -fx-border-color: -ab-cyan-border;
+}
+.ab-status-card.ab-card-off {
+    -fx-background-color: -ab-red-dim;
+    -fx-border-color: -ab-red-border;
+}
+.ab-status-card.ab-card-warn {
+    -fx-background-color: -ab-warn-dim;
+    -fx-border-color: -ab-amber;
+}
+.ab-card-eyebrow {
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -ab-muted;
+}
+.ab-card-value {
+    -fx-font-family: "Consolas", "Segoe UI", sans-serif;
+    -fx-font-size: 16px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -ab-text;
+}
+.ab-card-value.ab-value-on { -fx-text-fill: -ab-cyan; }
+.ab-card-value.ab-value-off { -fx-text-fill: -ab-red; }
+.ab-card-value.ab-value-warn { -fx-text-fill: -ab-amber; }
+.ab-card-caption { -fx-font-size: 11px; -fx-text-fill: -ab-muted; }
+.ab-switch-btn {
+    -fx-background-radius: 9999;
+    -fx-border-radius: 9999;
+    -fx-padding: 6 16;
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+    -fx-cursor: hand;
+}
+.ab-switch-btn.ab-switch-off {
+    -fx-background-color: -ab-red-dim;
+    -fx-border-color: -ab-red;
+    -fx-text-fill: -ab-red;
+}
+.ab-switch-btn.ab-switch-off:hover {
+    -fx-background-color: rgba(239, 68, 68, 0.24);
+}
+.ab-switch-btn.ab-switch-on {
+    -fx-background-color: -ab-cyan;
+    -fx-border-color: -ab-cyan;
+    -fx-text-fill: -ab-on-ink;
+    -fx-effect: dropshadow(gaussian, rgba(34, 211, 238, 0.35), 14, 0, 0, 0);
+}
+.ab-switch-btn.ab-switch-on:hover {
+    -fx-opacity: 0.92;
+}
+.ab-segment-group {
+    -fx-background-color: -ab-bg;
+    -fx-border-color: -ab-border;
+    -fx-background-radius: 8;
+    -fx-border-radius: 8;
+    -fx-padding: 4;
+}
+.ab-segment-btn {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-text-fill: -ab-muted;
+    -fx-background-radius: 8;
+    -fx-border-radius: 8;
+    -fx-padding: 6 12;
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+    -fx-cursor: hand;
+}
+.ab-segment-btn:hover {
+    -fx-background-color: -ab-surface;
+    -fx-text-fill: -ab-text;
+}
+.ab-segment-btn:selected {
+    -fx-background-color: -ab-card;
+    -fx-border-color: -ab-border;
+    -fx-text-fill: -ab-text;
+}
+.ab-action-btn {
+    -fx-background-color: -ab-card;
+    -fx-border-color: -ab-border;
+    -fx-text-fill: -ab-text;
+    -fx-background-radius: 8;
+    -fx-border-radius: 8;
+    -fx-padding: 8 16;
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+    -fx-cursor: hand;
+}
+.ab-action-btn:hover { -fx-background-color: -bg-hover; }
+.ab-play-btn {
+    -fx-background-color: -primary;
+    -fx-border-color: -primary;
+    -fx-text-fill: white;
+    -fx-background-radius: 8;
+    -fx-border-radius: 8;
+    -fx-padding: 8 16;
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+    -fx-cursor: hand;
+}
+.ab-play-btn:hover { -fx-background-color: -primary-hover; }
+.ab-stop-btn {
+    -fx-background-color: -ab-red-dim;
+    -fx-border-color: -ab-red;
+    -fx-text-fill: -ab-red;
+    -fx-background-radius: 8;
+    -fx-border-radius: 8;
+    -fx-padding: 8 16;
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+    -fx-cursor: hand;
+}
+.ab-chart-title { -fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: -ab-text; }
+.ab-chart-legend { -fx-font-size: 11px; -fx-text-fill: -ab-muted; }
+.ab-headphone-banner {
+    -fx-background-color: -ab-warn-dim;
+    -fx-border-color: -ab-amber;
+    -fx-background-radius: 8;
+    -fx-border-radius: 8;
+    -fx-padding: 8 12;
+}
+.ab-headphone-banner .label {
+    -fx-text-fill: -ab-amber;
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+}
+.ab-error-banner {
+    -fx-background-color: -ab-red-dim;
+    -fx-border-color: -ab-red;
+    -fx-background-radius: 8;
+    -fx-border-radius: 8;
+    -fx-padding: 8 12;
+}
+.ab-error-banner .label {
+    -fx-text-fill: -ab-red;
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
 }

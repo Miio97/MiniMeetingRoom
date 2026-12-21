@@ -127,7 +127,9 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       Future<void> tap(Finder finder) async {
-        final revealFooter = find.byKey(const ValueKey('meeting-footer-reveal'));
+        final revealFooter = find.byKey(
+          const ValueKey('meeting-footer-reveal'),
+        );
         if (revealFooter.evaluate().isNotEmpty) {
           await tester.tap(revealFooter);
           await tester.pumpAndSettle();
@@ -246,7 +248,26 @@ void main() {
             ][entry.$1],
           },
       ];
+      // Wait for real image decoding before the first simulated dashboard frame.
+      final logo = AssetImage(
+        DateTime.now().month == 12
+            ? 'assets/holiday.png'
+            : 'assets/minimeeting.png',
+      );
+      await tester.runAsync(
+        () => precacheImage(
+          ResizeImage(
+            logo,
+            width: 360,
+            height: 360,
+            policy: ResizeImagePolicy.fit,
+          ),
+          tester.element(find.byType(MeetingApp)),
+          onError: (error, stack) => fail('Logo failed to decode: $error'),
+        ),
+      );
       await render('lobby-desktop', const Size(1440, 900));
+      expect(find.byKey(const ValueKey('lobby-logo')), findsOneWidget);
       expect(find.text('Đang diễn ra  •  6 người'), findsOneWidget);
       await tester.tap(
         find.descendant(
@@ -435,6 +456,13 @@ void main() {
       await tap(find.byTooltip('Sảnh chính'));
       await tester.pumpWorkspace();
       await render('lobby-mobile', const Size(390, 844));
+      final compactLogo = tester.getRect(
+        find.byKey(const ValueKey('lobby-logo')),
+      );
+      expect(
+        compactLogo.bottom,
+        lessThan(tester.getTopLeft(find.text('Mọi người,')).dy),
+      );
       await render('lobby-small-mobile', const Size(375, 812));
       app.darkMode = true;
       await render('lobby-dark', const Size(1440, 900));

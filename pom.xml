@@ -95,6 +95,11 @@
             <artifactId>jbcrypt</artifactId>
             <version>0.4</version>
         </dependency>
+        <dependency>
+            <groupId>com.microsoft.onnxruntime</groupId>
+            <artifactId>onnxruntime</artifactId>
+            <version>1.20.0</version>
+        </dependency>
     </dependencies>
     <build>
         <resources>
@@ -175,7 +180,7 @@
                             <goals><goal>copy-dependencies</goal></goals>
                             <configuration>
                                 <includeScope>runtime</includeScope>
-                                <excludeGroupIds>org.openjfx,dev.onvoid.webrtc,org.xerial,net.java.dev.jna</excludeGroupIds>
+                                <excludeGroupIds>org.openjfx,dev.onvoid.webrtc,org.xerial,net.java.dev.jna,com.microsoft.onnxruntime</excludeGroupIds>
                                 <outputDirectory>${project.build.directory}/lib</outputDirectory>
                             </configuration>
                         </execution></executions>

@@ -62,7 +62,61 @@ class _AuthView extends StatefulWidget {
   State<_AuthView> createState() => _AuthViewState();
 }
 
-class _AuthViewState extends State<_AuthView> {
+class _AuthViewState extends State<_AuthView>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController sweep =
+      AnimationController(
+        vsync: this,
+        animationBehavior: AnimationBehavior.preserve,
+        duration: const Duration(milliseconds: 1100),
+      )..addListener(() {
+        if (sweep.isForwardOrCompleted &&
+            sweep.value >= .5 &&
+            mode == 'login') {
+          change('register');
+        } else if (!sweep.isForwardOrCompleted &&
+            sweep.value <= .5 &&
+            mode == 'register') {
+          change('login');
+        }
+      });
+
+  void switchForm() {
+    if (sweep.isAnimating) return;
+    FocusScope.of(context).unfocus();
+    visible.clear();
+    fields['password']!.clear();
+    fields['confirmPassword']!.clear();
+    final register = mode == 'login';
+    sweep.duration = Duration(
+      milliseconds: MediaQuery.disableAnimationsOf(context) ? 480 : 1100,
+    );
+    if (register) {
+      sweep.forward();
+    } else {
+      sweep.reverse();
+    }
+  }
+
+  Widget reveal(Widget child, double order, bool signup, {bool brand = false}) {
+    return AnimatedBuilder(
+      animation: sweep,
+      child: child,
+      builder: (context, content) {
+        final distance = signup ? 1 - sweep.value : sweep.value;
+        final entering = signup == sweep.isForwardOrCompleted;
+        final delay = .14 * (entering ? 1 - order : order);
+        final opacity = 1 - _authEase((distance - delay) / .28);
+        final direction = signup != brand ? 1.0 : -1.0;
+        final travel = MediaQuery.disableAnimationsOf(context) ? 0.0 : 90.0;
+        return Transform.translate(
+          offset: Offset(direction * (1 - opacity) * travel, 0),
+          child: Opacity(opacity: opacity, child: content),
+        );
+      },
+    );
+  }
+
   final fields = {
     for (final key in [
       'username',
@@ -79,28 +133,6 @@ class _AuthViewState extends State<_AuthView> {
   final errors = <String, String>{};
   late final nodes = {for (final key in fields.keys) key: FocusNode()};
   final scroll = ScrollController();
-  final gaze = ValueNotifier(Offset.zero);
-  final pandaKey = GlobalKey();
-  int failures = 0;
-  bool signedIn = false;
-
-  @override
-  void initState() {
-    super.initState();
-    for (final node in nodes.values) {
-      node.addListener(_focusChanged);
-    }
-  }
-
-  void _focusChanged() => setState(() {});
-
-  void _lookAt(Offset position) {
-    final box = pandaKey.currentContext?.findRenderObject() as RenderBox?;
-    if (box == null || !box.hasSize) return;
-    final delta = box.globalToLocal(position) - box.size.center(Offset.zero);
-    gaze.value = delta / math.max(85.0, delta.distance);
-  }
-
   List<String> get active => switch (mode) {
     'login' => ['username', 'password'],
     'register' => [
@@ -128,10 +160,11 @@ class _AuthViewState extends State<_AuthView> {
       visible.clear();
       errors.clear();
       if (next != 'verify') challenge = null;
-      if (next == 'login') selectedAvatar = null;
       mode = next;
-      gaze.value = Offset.zero;
     });
+    if (!sweep.isAnimating) {
+      sweep.value = next == 'register' || next == 'verify' ? 1 : 0;
+    }
   }
 
   bool validate(List<String> keys) {
@@ -162,7 +195,6 @@ class _AuthViewState extends State<_AuthView> {
   }
 
   String? challenge;
-  Uint8List? selectedAvatar;
   String get title => switch (mode) {
     'register' => 'Tạo tài khoản',
     'verify' => 'Xác minh email',
@@ -172,7 +204,7 @@ class _AuthViewState extends State<_AuthView> {
   };
   @override
   void dispose() {
-    gaze.dispose();
+    sweep.dispose();
     scroll.dispose();
     for (final node in nodes.values) {
       node.dispose();
@@ -185,7 +217,7 @@ class _AuthViewState extends State<_AuthView> {
 
   Future<void> submit() async {
     final app = widget.app;
-    if (app.busy) return;
+    if (app.busy || sweep.isAnimating) return;
     app.clearError();
     app.clearInfo();
     if (!validate(active)) return;
@@ -194,7 +226,6 @@ class _AuthViewState extends State<_AuthView> {
         final values = {for (final key in active) key: fields[key]!.text};
         if (mode == 'login') {
           await app.login(values['username']!, values['password']!);
-          if (mounted && app.user != null) setState(() => signedIn = true);
           return;
         }
         if (mode == 'register') {
@@ -207,27 +238,12 @@ class _AuthViewState extends State<_AuthView> {
             change('verify');
           }
         } else if (mode == 'verify') {
-          final verified = await app.account('VERIFY_REGISTRATION', {
+          await app.account('VERIFY_REGISTRATION', {
             'email': values['email'],
             'otp': values['otp'],
             'registrationChallenge': challenge,
           });
-          final image = selectedAvatar;
           change('login');
-          if (image != null) {
-            try {
-              await app.api.avatar(
-                'upload',
-                ticket: verified['registrationChallenge'],
-                image: image,
-              );
-            } catch (_) {
-              app.warning(
-                'Đã tạo tài khoản. Hãy tải lại ảnh trong Cài đặt sau khi đăng nhập.',
-              );
-              return;
-            }
-          }
           app.success('Tài khoản đã được tạo. Bạn có thể đăng nhập.');
         } else if (mode == 'reset') {
           await app.account('REQUEST_PASSWORD_RESET', {
@@ -247,7 +263,6 @@ class _AuthViewState extends State<_AuthView> {
           app.success('Đã đặt lại mật khẩu. Vui lòng đăng nhập.');
         }
       } on MeetingException catch (e) {
-        if (mounted && mode == 'login') setState(() => failures++);
         final key = switch (e.code) {
           'INVALID_CREDENTIALS' => 'password',
           'OTP_INVALID' => 'otp',
@@ -269,119 +284,98 @@ class _AuthViewState extends State<_AuthView> {
     final green = theme.brightness == Brightness.dark
         ? const Color(0xff86efac)
         : const Color(0xff15803d);
-    OutlineInputBorder border(Color color, [double width = 1]) =>
-        OutlineInputBorder(
-          borderRadius: BorderRadius.circular(32),
+    UnderlineInputBorder border(Color color, [double width = 1]) =>
+        UnderlineInputBorder(
           borderSide: BorderSide(color: color, width: width),
         );
     return Padding(
       padding: EdgeInsets.only(bottom: mode == 'login' && !last ? 22 : 10),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(32),
-          boxShadow: mode == 'login' && !errors.containsKey(key)
+      child: Semantics(
+        label: label,
+        child: TextField(
+          onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
+          controller: fields[key],
+          key: ValueKey(key),
+          focusNode: nodes[key],
+          readOnly: widget.app.busy,
+          onChanged: (_) {
+            if (errors.isNotEmpty) {
+              setState(() {
+                errors.remove(key);
+                if (key == 'password') errors.remove('confirmPassword');
+              });
+            }
+          },
+          obscureText: secret && !shown,
+          autofillHints: key == 'username'
+              ? const [AutofillHints.username]
+              : key == 'password'
               ? [
-                  BoxShadow(
-                    color: green.withValues(
-                      alpha: nodes[key]!.hasFocus ? .13 : .055,
-                    ),
-                    offset: const Offset(0, 4),
-                    blurRadius: 16,
-                  ),
+                  mode != 'login'
+                      ? AutofillHints.newPassword
+                      : AutofillHints.password,
                 ]
+              : key == 'email'
+              ? const [AutofillHints.email]
               : null,
-        ),
-        child: Semantics(
-          label: label,
-          child: TextField(
-            onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
-            controller: fields[key],
-            key: ValueKey(key),
-            focusNode: nodes[key],
-            readOnly: widget.app.busy,
-            onChanged: (_) {
-              if (errors.isNotEmpty) {
-                setState(() {
-                  errors.remove(key);
-                  if (key == 'password') errors.remove('confirmPassword');
-                });
-              }
-            },
-            obscureText: secret && !shown,
-            autofillHints: key == 'username'
-                ? const [AutofillHints.username]
-                : key == 'password'
-                ? [
-                    mode != 'login'
-                        ? AutofillHints.newPassword
-                        : AutofillHints.password,
-                  ]
-                : key == 'email'
-                ? const [AutofillHints.email]
-                : null,
-            textInputAction: last ? TextInputAction.done : TextInputAction.next,
-            autocorrect: !secret,
-            enableSuggestions: !secret,
-            keyboardType: key == 'email'
-                ? TextInputType.emailAddress
-                : key == 'otp'
-                ? TextInputType.number
-                : TextInputType.text,
-            decoration: InputDecoration(
-              hintText: label,
-              fillColor: theme.colorScheme.surface,
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 20,
-                vertical: 17,
-              ),
-              enabledBorder: border(theme.colorScheme.outlineVariant),
-              focusedBorder: border(green, 2),
-              errorBorder: border(theme.colorScheme.error),
-              focusedErrorBorder: border(theme.colorScheme.error, 2),
-              prefixIcon: Padding(
-                padding: const EdgeInsets.only(left: 18, right: 14),
-                child: Icon(
-                  switch (key) {
-                    'email' => Icons.mail_outline_rounded,
-                    'otp' => Icons.pin_outlined,
-                    'displayName' => Icons.badge_outlined,
-                    'username' => Icons.person_outline_rounded,
-                    _ => Icons.lock_outline_rounded,
-                  },
-                  color: green,
-                  size: 21,
-                ),
-              ),
-              suffixIconColor: green,
-              errorText: errors[key],
-              errorMaxLines: 6,
-              helperMaxLines: 6,
-              helperText: key == 'username' && mode == 'register'
-                  ? _usernameHelp
-                  : key == 'password' && mode != 'login'
-                  ? _passwordHelp
-                  : null,
-              suffixIcon: secret
-                  ? IconButton(
-                      tooltip:
-                          (shown ? 'Ẩn ' : 'Hiện ') +
-                          (key == 'confirmPassword'
-                              ? 'mật khẩu xác nhận'
-                              : label.toLowerCase()),
-                      icon: Icon(
-                        shown
-                            ? Icons.visibility_off_outlined
-                            : Icons.visibility_outlined,
-                        size: 20,
-                      ),
-                      onPressed: () => setState(() {
-                        if (!visible.remove(key)) visible.add(key);
-                      }),
-                    )
-                  : null,
+          textInputAction: last ? TextInputAction.done : TextInputAction.next,
+          autocorrect: !secret,
+          enableSuggestions: !secret,
+          keyboardType: key == 'email'
+              ? TextInputType.emailAddress
+              : key == 'otp'
+              ? TextInputType.number
+              : TextInputType.text,
+          decoration: InputDecoration(
+            hintText: label,
+            filled: false,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 2,
+              vertical: 17,
             ),
-            onSubmitted: last ? (_) => submit() : null,
+            enabledBorder: border(theme.colorScheme.outlineVariant),
+            focusedBorder: border(green, 2),
+            errorBorder: border(theme.colorScheme.error),
+            focusedErrorBorder: border(theme.colorScheme.error, 2),
+            suffixIconColor: green,
+            errorText: errors[key],
+            errorMaxLines: 6,
+            helperMaxLines: 6,
+            helperText: key == 'username' && mode == 'register'
+                ? _usernameHelp
+                : key == 'password' && mode != 'login'
+                ? _passwordHelp
+                : null,
+            suffixIcon: secret
+                ? IconButton(
+                    tooltip:
+                        (shown ? 'Ẩn ' : 'Hiện ') +
+                        (key == 'confirmPassword'
+                            ? 'mật khẩu xác nhận'
+                            : label.toLowerCase()),
+                    icon: Icon(
+                      shown
+                          ? Icons.visibility_off_outlined
+                          : Icons.visibility_outlined,
+                      size: 20,
+                    ),
+                    onPressed: () => setState(() {
+                      if (!visible.remove(key)) visible.add(key);
+                    }),
+                  )
+                : Icon(
+                    switch (key) {
+                      'email' => Icons.mail_outline_rounded,
+                      'otp' => Icons.pin_outlined,
+                      'displayName' => Icons.badge_outlined,
+                      'username' => Icons.person_outline_rounded,
+                      _ => Icons.lock_outline_rounded,
+                    },
+                    color: green,
+                    size: 21,
+                  ),
           ),
+          onSubmitted: last ? (_) => submit() : null,
         ),
       ),
     );
@@ -393,184 +387,144 @@ class _AuthViewState extends State<_AuthView> {
       final wide = constraints.maxWidth >= _Layout.split;
       final app = widget.app;
       final login = mode == 'login';
-      final focused = active.where((key) => nodes[key]!.hasFocus).firstOrNull;
-      final secret = focused == 'password' || focused == 'confirmPassword';
-      final compact = mode == 'register' || constraints.maxHeight < 670;
+      final signup = mode == 'register' || mode == 'verify';
+      final rows = <Widget>[
+        Text(
+          login ? 'Chào mừng bạn' : title,
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            fontSize: 28,
+            height: 1.3,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -1,
+          ),
+        ),
+        if (!login && mode != 'register') ...[
+          const SizedBox(height: 8),
+          Text(
+            switch (mode) {
+              'login' => 'Đăng nhập để bắt đầu hoặc tham gia cuộc họp.',
+              'reset' => 'Nhập email đã đăng ký để nhận mã OTP.',
+              'verify' => 'Nhập mã OTP đã gửi đến email của bạn.',
+              _ => 'Nhập mã OTP và chọn mật khẩu mới.',
+            },
+            textAlign: TextAlign.center,
+            style: TextStyle(color: _muted(context)),
+          ),
+        ],
+        SizedBox(height: login ? 32 : 16),
+        if (login || mode == 'register') ...[
+          field('username', 'Tên đăng nhập'),
+        ],
+        if (mode == 'register') ...[field('displayName', 'Tên hiển thị')],
+        if (mode != 'login') field('email', 'Email'),
+        if (['verify', 'resetConfirm'].contains(mode))
+          field('otp', 'Mã OTP 6 số'),
+        if (['login', 'register', 'resetConfirm'].contains(mode))
+          field(
+            'password',
+            mode == 'resetConfirm' ? 'Mật khẩu mới' : 'Mật khẩu',
+            secret: true,
+          ),
+        if (mode == 'register')
+          field('confirmPassword', 'Nhập lại mật khẩu', secret: true),
+        if (login)
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: app.busy ? null : () => change('reset'),
+              child: const Text('Quên mật khẩu?'),
+            ),
+          ),
+        SizedBox(height: login ? 14 : 6),
+        Center(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(40),
+              gradient: const LinearGradient(
+                colors: [Color(0xff15803d), Color(0xff14532d)],
+              ),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x3015803d),
+                  offset: Offset(0, 7),
+                  blurRadius: 16,
+                ),
+              ],
+            ),
+            child: FilledButton(
+              onPressed: app.busy ? null : submit,
+              style: FilledButton.styleFrom(
+                backgroundColor: Colors.transparent,
+                foregroundColor: Colors.white,
+                shadowColor: Colors.transparent,
+                shape: const StadiumBorder(),
+                minimumSize: const Size(double.infinity, 50),
+              ),
+              child: app.busy
+                  ? const SizedBox.square(
+                      dimension: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : Text(switch (mode) {
+                      'login' => 'Đăng nhập',
+                      'register' => 'Tạo tài khoản',
+                      'reset' => 'Gửi mã OTP',
+                      _ => 'Tiếp tục',
+                    }),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (login || mode == 'register')
+          Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                login ? 'Chưa có tài khoản?' : 'Đã có tài khoản?',
+                style: TextStyle(color: _muted(context)),
+              ),
+              TextButton(
+                onPressed: app.busy ? null : switchForm,
+                child: Text(login ? 'Đăng ký' : 'Đăng nhập'),
+              ),
+            ],
+          ),
+        if (mode == 'verify')
+          TextButton(
+            onPressed: app.busy
+                ? null
+                : () {
+                    if (!validate(['email'])) return;
+                    app.perform(() async {
+                      await app.account('RESEND_REGISTRATION_OTP', {
+                        'email': fields['email']!.text,
+                        'registrationChallenge': challenge,
+                      });
+                      app.success('Đã yêu cầu gửi lại mã OTP.');
+                    });
+                  },
+            child: const Text('Gửi lại mã OTP'),
+          ),
+        if (!login && mode != 'register') ...[
+          const SizedBox(height: 12),
+          TextButton(
+            onPressed: app.busy ? null : () => change('login'),
+            child: const Text('Về đăng nhập'),
+          ),
+        ],
+      ];
       final form = AutofillGroup(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(
-              login ? 'Chào mừng bạn' : title,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 28,
-                height: 1.3,
-                fontWeight: FontWeight.w700,
-                letterSpacing: -1,
-              ),
-            ),
-            if (mode != 'register') ...[
-              const SizedBox(height: 8),
-              Text(
-                switch (mode) {
-                  'login' => 'Đăng nhập để bắt đầu hoặc tham gia cuộc họp.',
-                  'reset' => 'Nhập email đã đăng ký để nhận mã OTP.',
-                  'verify' => 'Nhập mã OTP đã gửi đến email của bạn.',
-                  _ => 'Nhập mã OTP và chọn mật khẩu mới.',
-                },
-                textAlign: TextAlign.center,
-                style: TextStyle(color: _muted(context)),
-              ),
-            ],
-            SizedBox(height: compact ? 8 : 24),
-            Center(
-              child: SizedBox(
-                key: pandaKey,
-                height: compact ? 76 : 112,
-                child: AspectRatio(
-                  aspectRatio: 1.22,
-                  child: _Panda(
-                    gaze: gaze,
-                    lookingDown: false,
-                    cover: !secret
-                        ? 0
-                        : visible.contains(focused)
-                        ? .59
-                        : 1,
-                    failures: failures,
-                    smiling: signedIn,
-                  ),
-                ),
-              ),
-            ),
-            if (login || mode == 'register') ...[
-              field('username', 'Tên đăng nhập'),
-            ],
-            if (mode == 'register') ...[
-              field('displayName', 'Tên hiển thị'),
-              TextButton.icon(
-                icon: selectedAvatar == null
-                    ? const Icon(Icons.add_a_photo_outlined)
-                    : CircleAvatar(
-                        backgroundImage: MemoryImage(selectedAvatar!),
-                      ),
-                label: Text(
-                  selectedAvatar == null
-                      ? 'Ảnh đại diện (tùy chọn, tối đa 5 MB)'
-                      : 'Dùng ảnh mặc định',
-                ),
-                onPressed: () => app.perform(() async {
-                  final bytes = selectedAvatar == null
-                      ? await _pickAvatar()
-                      : null;
-                  if (mounted) setState(() => selectedAvatar = bytes);
-                }),
-              ),
-            ],
-            if (mode != 'login') field('email', 'Email'),
-            if (['verify', 'resetConfirm'].contains(mode))
-              field('otp', 'Mã OTP 6 số'),
-            if (['login', 'register', 'resetConfirm'].contains(mode))
-              field(
-                'password',
-                mode == 'resetConfirm' ? 'Mật khẩu mới' : 'Mật khẩu',
-                secret: true,
-              ),
-            if (mode == 'register')
-              field('confirmPassword', 'Nhập lại mật khẩu', secret: true),
-            if (login)
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton(
-                  onPressed: app.busy ? null : () => change('reset'),
-                  child: const Text('Quên mật khẩu?'),
-                ),
-              ),
-            SizedBox(height: login ? 14 : 6),
-            Center(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(40),
-                  gradient: const LinearGradient(
-                    colors: [Color(0xff15803d), Color(0xff14532d)],
-                  ),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0x3015803d),
-                      offset: Offset(0, 7),
-                      blurRadius: 16,
-                    ),
-                  ],
-                ),
-                child: FilledButton(
-                  onPressed: app.busy ? null : submit,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: Colors.transparent,
-                    foregroundColor: Colors.white,
-                    shadowColor: Colors.transparent,
-                    shape: const StadiumBorder(),
-                    minimumSize: const Size(214, 50),
-                  ),
-                  child: app.busy
-                      ? const SizedBox.square(
-                          dimension: 20,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : Text(switch (mode) {
-                          'login' => 'Đăng nhập',
-                          'register' => 'Tạo tài khoản',
-                          'reset' => 'Gửi mã OTP',
-                          _ => 'Tiếp tục',
-                        }),
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            if (login || mode == 'register')
-              Wrap(
-                alignment: WrapAlignment.center,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(
-                    login ? 'Chưa có tài khoản?' : 'Đã có tài khoản?',
-                    style: TextStyle(color: _muted(context)),
-                  ),
-                  TextButton(
-                    onPressed: app.busy
-                        ? null
-                        : () => change(login ? 'register' : 'login'),
-                    child: Text(login ? 'Đăng ký' : 'Đăng nhập'),
-                  ),
-                ],
-              ),
-            if (mode == 'verify')
-              TextButton(
-                onPressed: app.busy
-                    ? null
-                    : () {
-                        if (!validate(['email'])) return;
-                        app.perform(() async {
-                          await app.account('RESEND_REGISTRATION_OTP', {
-                            'email': fields['email']!.text,
-                            'registrationChallenge': challenge,
-                          });
-                          app.success('Đã yêu cầu gửi lại mã OTP.');
-                        });
-                      },
-                child: const Text('Gửi lại mã OTP'),
-              ),
-            if (!login && mode != 'register') ...[
-              const SizedBox(height: 12),
-              TextButton(
-                onPressed: app.busy ? null : () => change('login'),
-                child: const Text('Về đăng nhập'),
-              ),
-            ],
+            for (final (index, row) in rows.indexed)
+              reveal(row, index / (rows.length - 1), signup),
           ],
         ),
       );
@@ -584,84 +538,165 @@ class _AuthViewState extends State<_AuthView> {
             ),
             child: Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 384),
+                constraints: const BoxConstraints(maxWidth: 360),
                 child: form,
               ),
             ),
           ),
         ),
       );
-      return MouseRegion(
-        onHover: (event) => _lookAt(event.position),
-        onExit: (_) {
-          if (mounted) gaze.value = Offset.zero;
-        },
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            _BambooForest(dark: app.darkMode),
-            Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1120),
-                child: wide
-                    ? Row(
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          ColoredBox(
+            color: app.darkMode
+                ? const Color(0xff081711)
+                : const Color(0xffedf6ef),
+          ),
+          Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: wide ? 24 : 12,
+              vertical: 60,
+            ),
+            child: Center(
+              child: Container(
+                key: const ValueKey('login-card'),
+                constraints: BoxConstraints(
+                  maxWidth: wide ? 960 : 480,
+                  maxHeight: 590,
+                ),
+                clipBehavior: Clip.antiAlias,
+                decoration: BoxDecoration(
+                  color: app.darkMode ? const Color(0xff101f1a) : Colors.white,
+                  borderRadius: BorderRadius.circular(15),
+                  border: Border.all(color: const Color(0xff36ae80)),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x40169762),
+                      blurRadius: 42,
+                      offset: Offset(0, 8),
+                    ),
+                  ],
+                ),
+                child: AnimatedBuilder(
+                  animation: sweep,
+                  child: formPane,
+                  builder: (context, pane) {
+                    return IgnorePointer(
+                      ignoring: sweep.isAnimating,
+                      child: Stack(
+                        fit: StackFit.expand,
                         children: [
-                          Expanded(child: formPane),
-                          Expanded(
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 44,
-                              ),
-                              child: SingleChildScrollView(
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Text(
-                                      'MiniMeeting',
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                        fontSize: 32,
-                                        fontWeight: FontWeight.w800,
-                                        letterSpacing: -1,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 14),
-                                    Text(
-                                      'Kết nối dễ dàng. Gặp gỡ mọi nơi.',
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                        fontSize: 16,
-                                        color: _muted(context),
-                                      ),
-                                    ),
-                                  ],
+                          Align(
+                            alignment: signup
+                                ? Alignment.centerRight
+                                : Alignment.centerLeft,
+                            child: FractionallySizedBox(
+                              widthFactor: wide ? .51 : 1,
+                              heightFactor: 1,
+                              child: pane,
+                            ),
+                          ),
+                          if (wide) ...[
+                            ClipPath(
+                              clipper: _AuthSlice(sweep.value),
+                              child: const DecoratedBox(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment(.02, -1),
+                                    end: Alignment.bottomRight,
+                                    colors: [
+                                      Color(0xff189968),
+                                      Color(0xff0d604b),
+                                      Color(0xff08382e),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
+                            Align(
+                              alignment: Alignment(signup ? -.824 : 1, 0),
+                              child: FractionallySizedBox(
+                                widthFactor: .32,
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerLeft,
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children:
+                                        <Widget>[
+                                              Text(
+                                                'MiniMeeting',
+                                                style: TextStyle(
+                                                  color: Color(0xffdcf89a),
+                                                  fontWeight: FontWeight.bold,
+                                                  fontSize: 19,
+                                                ),
+                                              ),
+                                              SizedBox(height: 14),
+                                              Text(
+                                                signup
+                                                    ? 'Chào mừng\ntrở lại!'
+                                                    : 'Kết nối\ndễ dàng.',
+                                                style: TextStyle(
+                                                  color: Colors.white,
+                                                  fontWeight: FontWeight.w800,
+                                                  fontSize: 46,
+                                                  height: 1.12,
+                                                ),
+                                              ),
+                                              SizedBox(height: 14),
+                                              Text(
+                                                signup
+                                                    ? 'Hẹn gặp bạn trong phòng họp.'
+                                                    : 'Gặp gỡ mọi nơi.',
+                                                style: TextStyle(
+                                                  color: Color(0xffe1fff1),
+                                                  fontSize: 19,
+                                                ),
+                                              ),
+                                            ].indexed
+                                            .map(
+                                              (e) => reveal(
+                                                e.$2,
+                                                e.$1 / 4,
+                                                signup,
+                                                brand: true,
+                                              ),
+                                            )
+                                            .toList(),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ],
-                      )
-                    : formPane,
-              ),
-            ),
-            Positioned(
-              right: 20,
-              bottom: 20,
-              child: SafeArea(
-                child: IconButton.filledTonal(
-                  tooltip: app.darkMode ? 'Giao diện sáng' : 'Giao diện tối',
-                  onPressed: app.toggleTheme,
-                  icon: Icon(
-                    app.darkMode
-                        ? Icons.light_mode_outlined
-                        : Icons.dark_mode_outlined,
-                    size: 19,
-                  ),
+                      ),
+                    );
+                  },
                 ),
               ),
             ),
-          ],
-        ),
+          ),
+          Positioned(
+            right: 20,
+            bottom: 6,
+            child: SafeArea(
+              child: IconButton.filledTonal(
+                tooltip: app.darkMode ? 'Giao diện sáng' : 'Giao diện tối',
+                onPressed: app.toggleTheme,
+                icon: Icon(
+                  app.darkMode
+                      ? Icons.light_mode_outlined
+                      : Icons.dark_mode_outlined,
+                  size: 19,
+                ),
+              ),
+            ),
+          ),
+        ],
       );
     },
   );
@@ -791,9 +826,7 @@ class _AccountPaneState extends State<_AccountPane> {
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
             runSpacing: 8,
-            children: [
-              _profileImage(widget.app),
-            ],
+            children: [_profileImage(widget.app)],
           ),
           const SizedBox(height: 12),
           Form(
@@ -901,4 +934,29 @@ class _AccountPaneState extends State<_AccountPane> {
       ),
     ),
   );
+}
+
+double _authEase(double value) {
+  final t = value.clamp(0.0, 1.0);
+  return t * t * (3 - 2 * t);
+}
+
+class _AuthSlice extends CustomClipper<Path> {
+  const _AuthSlice(this.t);
+  final double t;
+  @override
+  Path getClip(Size size) {
+    // The two diagonal edges cross separately, covering the card at midpoint.
+    final left = 1 - _authEase((t - .08) / .38);
+    final right = _authEase((t - .54) / .38);
+    return Path()
+      ..moveTo(size.width * .51 * left, 0)
+      ..lineTo(size.width * (1 - .73 * right), 0)
+      ..lineTo(size.width * (1 - .51 * right), size.height)
+      ..lineTo(size.width * .72 * left, size.height)
+      ..close();
+  }
+
+  @override
+  bool shouldReclip(_AuthSlice oldClipper) => oldClipper.t != t;
 }

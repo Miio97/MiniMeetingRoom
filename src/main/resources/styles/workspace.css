@@ -1,16 +1,14 @@
-.workspace .workspace-background {
-    -fx-background-image: url("../lobby-interior.jpg");
-    -fx-background-size: cover;
-    -fx-background-position: center;
-}
+.workspace .workspace-background { -fx-background-color: -canvas; }
 .workspace {
     -primary: #12664f; -primary-hover: #218467; -accent: #99eabe;
     -bg-main: #10251f; -bg-surface: #1b342d; -bg-elevated: #26453c;
     -bg-hover: #30584b; -border: #406255; -text-main: #f0faf6; -text-muted: #bad0c7;
     -frost: rgba(18,46,38,.83); -glass: rgba(23,48,40,.96); -wash: rgba(9,28,22,.77);
+    -canvas: #0D1C17;
     -fx-font-family: "Segoe UI"; -fx-font-size: 14px;
 }
 .workspace.light-mode {
+    -canvas: #E9EFEA;
     -bg-main: #f6f7f3; -bg-surface: white; -bg-elevated: #f2f6f2;
     -bg-hover: #daeee3; -border: #dce6df; -text-main: #182e29; -text-muted: #526b61;
     -frost: rgba(255,255,255,.84); -glass: rgba(255,255,255,.95); -wash: rgba(235,243,238,.49); -accent: #12664f;

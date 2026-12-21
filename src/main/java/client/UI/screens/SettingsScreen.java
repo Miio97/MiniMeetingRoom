@@ -5,6 +5,7 @@ import client.UI.components.ToastLayer;
 import client.UI.SceneManager;
 import client.UI.ThemeManager;
 import client.UI.components.*;
+import client.UI.dialogs.HarmoChronoAbTestWindow;
 import client.media.AudioCallController;
 import client.media.AudioDeviceTester;
 import client.media.MicrophoneConsentStore;
@@ -36,6 +37,9 @@ public final class SettingsScreen extends Workspace {
     private final AudioCallController audio = cameraOwner.audio();
     private final ComboBox<AudioDevice> microphones = audioDevice("audio-settings-microphone");
     private final ComboBox<AudioDevice> speakers = audioDevice("audio-settings-speaker");
+    private final CheckBox aiNoiseSuppression = new CheckBox("Lọc ồn AI (HarmoChrono)");
+    private final Button aiAbTest =
+            Ui.button("Kiểm tra lọc ồn AI (A/B)…", "secondary", this::openHarmoChronoAbTest);
     private final Label audioStatus = Ui.label("Đang tìm thiết bị âm thanh…", "caption");
     private final AudioDeviceTester audioTester = new AudioDeviceTester();
     private final Button microphoneTest =
@@ -68,6 +72,36 @@ public final class SettingsScreen extends Workspace {
         microphoneLevel.setId("audio-settings-microphone-level");
         microphoneTest.setId("audio-settings-test-microphone");
         speakerTest.setId("audio-settings-test-speaker");
+        aiNoiseSuppression.setId("audio-settings-ai-denoise");
+        aiNoiseSuppression.setAccessibleText("Lọc ồn AI (HarmoChrono)");
+        aiAbTest.setId("audio-settings-open-ab-test");
+        aiAbTest.setMinWidth(USE_PREF_SIZE);
+        aiNoiseSuppression.setOnAction(
+                event -> {
+                    if (loadingAudioDevices || disposed) return;
+                    boolean wanted = aiNoiseSuppression.isSelected();
+                    audio.aiNoiseSuppression(wanted)
+                            .whenComplete(
+                                    (ignored, failure) ->
+                                            Platform.runLater(
+                                                    () -> {
+                                                        if (disposed) return;
+                                                        if (failure != null) {
+                                                            loadingAudioDevices = true;
+                                                            try {
+                                                                aiNoiseSuppression.setSelected(
+                                                                        !wanted);
+                                                            } finally {
+                                                                loadingAudioDevices = false;
+                                                            }
+                                                            ToastLayer.on(this)
+                                                                    .error(
+                                                                            "Không lưu được tùy"
+                                                                                + " chọn lọc ồn AI."
+                                                                                + " Hãy thử lại.");
+                                                        }
+                                                    }));
+                });
 
         var theme = ThemeManager.selector();
         theme.addEventFilter(javafx.event.ActionEvent.ACTION, e -> {
@@ -113,7 +147,10 @@ public final class SettingsScreen extends Workspace {
         var right = sheet(Ui.column(3, Ui.label("Thiết bị", "section-title"),
                         Ui.label("Chọn camera, micro và loa mặc định.", "muted")),
                 Ui.row(18, frame, cameraOptions),
-                Ui.field("Micro", Ui.row(12, microphones, microphoneTest)), microphoneLevel, microphoneTestStatus,
+                Ui.field("Micro", Ui.row(12, microphones, microphoneTest)),
+                Ui.row(12, aiNoiseSuppression, Ui.spacer(), aiAbTest),
+                microphoneLevel,
+                microphoneTestStatus,
                 Ui.field("Loa", Ui.row(12, speakers, speakerTest)), speakerTestStatus, audioStatus);
         right.getStyleClass().add("devices");
         if (manager.hasVideoRoom()) {
@@ -144,6 +181,17 @@ public final class SettingsScreen extends Workspace {
         audioTester.close();
         cameras.dispose();
         cameraOwner.close();
+    }
+
+    private void openHarmoChronoAbTest() {
+        if (microphoneTesting) {
+            stopMicrophoneTest();
+        }
+        HarmoChronoAbTestWindow.open(
+                getScene() == null ? null : getScene().getWindow(),
+                audio,
+                microphones::getValue,
+                speakers::getValue);
     }
 
     private void toggleMicrophoneTest() {
@@ -459,6 +507,8 @@ public final class SettingsScreen extends Workspace {
                                                 microphones.getItems().setAll(inputs.join());
                                                 speakers.getItems().setAll(outputs.join());
                                                 MicrophoneConsentStore.Choice saved = choice.join();
+                                                aiNoiseSuppression.setSelected(
+                                                        saved.aiNoiseSuppression());
                                                 String microphoneDescriptor =
                                                         saved.preferredDevice();
                                                 if (microphoneDescriptor == null

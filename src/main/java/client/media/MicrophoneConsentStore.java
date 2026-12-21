@@ -12,9 +12,17 @@ public final class MicrophoneConsentStore {
         DENIED
     }
 
-    public record Choice(Access access, String preferredDevice, String preferredSpeaker) {
+    public record Choice(
+            Access access,
+            String preferredDevice,
+            String preferredSpeaker,
+            boolean aiNoiseSuppression) {
+        public Choice(Access access, String preferredDevice, String preferredSpeaker) {
+            this(access, preferredDevice, preferredSpeaker, false);
+        }
+
         public Choice(Access access, String preferredDevice) {
-            this(access, preferredDevice, "");
+            this(access, preferredDevice, "", false);
         }
     }
 
@@ -52,7 +60,8 @@ public final class MicrophoneConsentStore {
         return new Choice(
                 access,
                 values.getProperty("microphone.device", ""),
-                values.getProperty("speaker.device", ""));
+                values.getProperty("speaker.device", ""),
+                Boolean.parseBoolean(values.getProperty("microphone.aiNoiseSuppression", "false")));
     }
 
     public synchronized void access(boolean allowed) throws IOException {
@@ -61,21 +70,42 @@ public final class MicrophoneConsentStore {
                 new Choice(
                         allowed ? Access.ALLOWED : Access.DENIED,
                         current.preferredDevice(),
-                        current.preferredSpeaker()));
+                        current.preferredSpeaker(),
+                        current.aiNoiseSuppression()));
     }
 
     public synchronized void device(String descriptor) throws IOException {
         if (descriptor == null || descriptor.length() > 4096)
             throw new IOException("CAMERA_DEVICE_INVALID");
         Choice current = read();
-        write(new Choice(current.access(), descriptor, current.preferredSpeaker()));
+        write(
+                new Choice(
+                        current.access(),
+                        descriptor,
+                        current.preferredSpeaker(),
+                        current.aiNoiseSuppression()));
     }
 
     public synchronized void speaker(String descriptor) throws IOException {
         if (descriptor == null || descriptor.length() > 4096)
             throw new IOException("AUDIO_DEVICE_INVALID");
         Choice current = read();
-        write(new Choice(current.access(), current.preferredDevice(), descriptor));
+        write(
+                new Choice(
+                        current.access(),
+                        current.preferredDevice(),
+                        descriptor,
+                        current.aiNoiseSuppression()));
+    }
+
+    public synchronized void aiNoiseSuppression(boolean enabled) throws IOException {
+        Choice current = read();
+        write(
+                new Choice(
+                        current.access(),
+                        current.preferredDevice(),
+                        current.preferredSpeaker(),
+                        enabled));
     }
 
     private void write(Choice choice) throws IOException {
@@ -84,6 +114,8 @@ public final class MicrophoneConsentStore {
         values.setProperty("microphone.access", choice.access().name());
         values.setProperty("microphone.device", choice.preferredDevice());
         values.setProperty("speaker.device", choice.preferredSpeaker());
+        values.setProperty(
+                "microphone.aiNoiseSuppression", Boolean.toString(choice.aiNoiseSuppression()));
         Path temporary = Files.createTempFile(path.getParent(), "microphone-", ".tmp");
         try {
             try (var writer = Files.newBufferedWriter(temporary)) {

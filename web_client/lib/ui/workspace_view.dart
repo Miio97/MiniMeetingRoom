@@ -720,40 +720,58 @@ class _WorkspaceState extends State<_Workspace> {
         shape: const StadiumBorder(),
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
       );
+      final logo = _LobbyLogo(
+        logo: app.application['logo'] as String? ?? '',
+        roomsOpen: count > 0,
+      );
+      final status = Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          color: Colors.white10,
+          borderRadius: BorderRadius.circular(32),
+          border: Border.all(color: Colors.white24),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _PulsingDot(color: _lime, size: 8, active: online),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                !online
+                    ? 'Ngoại tuyến'
+                    : app.catalogFailed
+                    ? 'Chưa tải được phòng'
+                    : app.catalogLoading
+                    ? 'Đang tải…'
+                    : '$count phòng đang mở',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
       final copy = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            decoration: BoxDecoration(
-              color: Colors.white10,
-              borderRadius: BorderRadius.circular(32),
-              border: Border.all(color: Colors.white24),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
+          if (narrow)
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                _PulsingDot(color: _lime, size: 8, active: online),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Text(
-                    !online
-                        ? 'Ngoại tuyến'
-                        : app.catalogFailed
-                        ? 'Chưa tải được phòng'
-                        : app.catalogLoading
-                        ? 'Đang tải…'
-                        : '$count phòng đang mở',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
+                Flexible(child: status),
+                SizedBox(
+                  width: math.min(144.0, b.maxWidth * .34),
+                  height: 66,
+                  child: logo,
                 ),
               ],
-            ),
-          ),
-          const SizedBox(height: 16),
+            )
+          else
+            status,
+          SizedBox(height: narrow ? 4 : 16),
           const FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
@@ -920,10 +938,7 @@ class _WorkspaceState extends State<_Workspace> {
               Row(
                 children: [
                   Expanded(flex: 55, child: copy),
-                  const Expanded(
-                    flex: 45,
-                    child: SizedBox(height: 209, child: _MeetingOrbit()),
-                  ),
+                  Expanded(flex: 45, child: SizedBox(height: 209, child: logo)),
                 ],
               ),
             const SizedBox(height: 14),
@@ -2195,95 +2210,6 @@ class _Ended extends StatelessWidget {
       ),
     );
   }
-}
-
-class _MeetingOrbit extends StatelessWidget {
-  const _MeetingOrbit();
-  @override
-  Widget build(BuildContext context) => ExcludeSemantics(
-    child: _IdleMotion(
-      builder: (motion) => FittedBox(
-        child: SizedBox(
-          width: 360,
-          height: 304,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              for (final width in [326.0, 244.0])
-                Transform.rotate(
-                  angle: -.32,
-                  child: Container(
-                    width: width,
-                    height: width * .71,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.all(
-                        Radius.elliptical(width / 2, width * .355),
-                      ),
-                      border: Border.all(color: _lime.withValues(alpha: .52)),
-                    ),
-                  ),
-                ),
-              Container(
-                width: 106,
-                height: 106,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: _lime,
-                  border: Border.all(color: Colors.white, width: 2),
-                  boxShadow: const [
-                    BoxShadow(color: Color(0x99d5f28c), blurRadius: 28),
-                  ],
-                ),
-                child: const Icon(
-                  Icons.videocam_rounded,
-                  size: 56,
-                  color: _ink,
-                ),
-              ),
-              for (var i = 0; i < 6; i++)
-                AnimatedBuilder(
-                  animation: motion,
-                  builder: (context, child) {
-                    final angle = i * math.pi / 3 - math.pi / 2;
-                    return Transform.translate(
-                      offset: Offset(
-                        155 * math.cos(angle),
-                        117 * math.sin(angle) +
-                            4 *
-                                math.sin(2 * math.pi * motion.value) *
-                                (i.isEven ? 1 : -1),
-                      ),
-                      child: child,
-                    );
-                  },
-                  child: Container(
-                    width: 60,
-                    height: 60,
-                    padding: const EdgeInsets.all(2),
-                    decoration: const BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Colors.white,
-                    ),
-                    child: ClipOval(
-                      child: FittedBox(
-                        fit: BoxFit.none,
-                        alignment: Alignment(i % 3 - 1.0, i < 3 ? -1 : 1),
-                        child: Image.asset(
-                          'assets/orbit.png',
-                          width: 168,
-                          height: 112,
-                          cacheWidth: 504,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
 }
 
 class _RecentRoomsDialog extends StatefulWidget {
