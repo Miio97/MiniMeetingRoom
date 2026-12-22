@@ -159,7 +159,10 @@ public final class SettingsScreen extends Workspace {
         } else loadAudioDevices();
         main.getChildren().addAll(Ui.label("Cài đặt", "title"), columns(left, right, 36));
         if (manager.usesSignalingRooms()) {
-            var support = new TitledPane("Trợ giúp và phản hồi", null);
+            var support = new TitledPane();
+            support.getStyleClass().addAll("sheet", "settings-support");
+            support.setGraphic(Ui.label("Trợ giúp và phản hồi", "section-title"));
+            support.setAccessibleText("Trợ giúp và phản hồi");
             support.setExpanded(false);
             support.expandedProperty().addListener((obs, before, expanded) -> {
                 if (expanded && support.getContent() == null)

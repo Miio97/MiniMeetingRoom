@@ -129,7 +129,7 @@ public final class SignalingServer implements AutoCloseable {
                     "SCREEN_AUDIO_STOP");
     private static final java.util.Set<String> RAM_ROOM_ACTIONS =
             java.util.Set.of("CHAT_SEND", "CHAT_HISTORY", "CHAT_STATUS",
-                    "STAGE_WATCH", "SPEECH_STATE", "FILES_WATCH",
+                    "WB_CURSOR", "STAGE_WATCH", "SPEECH_STATE", "FILES_WATCH",
                     "HAND_SET", "HAND_LOWER", "REACTION_SEND",
                     "GAME_OPEN", "GAME_START", "GAME_CLOSE",
                     "WB_STROKE", "WB_UNDO", "WB_ERASE", "WB_CLEAR", "WB_PERMISSION", "WB_TEXT_UPDATE", "DOC_GET", "DOC_SAVE", "INTERACTION_SYNC",

@@ -16,6 +16,18 @@ public final class RoomValidation {
         return pin == null || !pin.matches("[0-9]{4,6}") ? "PIN phòng phải gồm 4–6 chữ số." : null;
     }
 
+    public static String invitationCode(String input) {
+        String value = input.strip().toUpperCase(Locale.ROOT);
+        if (!value.startsWith("HTTPS://") && !value.startsWith("HTTP://")) return value;
+        try {
+            var uri = java.net.URI.create(value);
+            if (uri.getHost() == null || uri.getQuery() == null) return "";
+            for (String pair : uri.getQuery().split("&"))
+                if (pair.startsWith("ROOM=")) return pair.substring(5);
+        } catch (IllegalArgumentException ignored) { }
+        return "";
+    }
+
     public static String codeError(String code) {
         if (code == null || code.isBlank()) return "Vui lòng nhập mã phòng.";
         return code.strip().toUpperCase(Locale.ROOT).matches("MMR-[A-Z0-9]{4,16}")

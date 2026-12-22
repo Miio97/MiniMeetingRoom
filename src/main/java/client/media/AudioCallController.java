@@ -107,6 +107,11 @@ public final class AudioCallController implements AutoCloseable {
         if (sub != null) sub.peer().volume(clamped);
     }
 
+    public boolean receivingAudio() {
+        return !background && controlConnected && subscriptions.entrySet().stream().anyMatch(entry ->
+                personVolume(entry.getKey()) > 0 && !entry.getValue().peer().presentationPaused());
+    }
+
     public double personVolume(String participantId) {
         if (participantId == null) return 1.0;
         return personVolume.getOrDefault(participantId, 1.0);
@@ -379,6 +384,7 @@ public final class AudioCallController implements AutoCloseable {
     public void controlConnected(boolean connected) {
         controlConnected = connected;
         if (!connected) {
+            resumeMic = false;
             pushedSources = null;
             receiveEpoch.incrementAndGet();
             voiceEvidence = AdaptiveVideoPolicy.Evidence.UNKNOWN;
@@ -391,7 +397,41 @@ public final class AudioCallController implements AutoCloseable {
                     });
     }
 
+    private volatile boolean background;
+    private volatile boolean resumeMic;
+
+    void hostStopped() {
+        resumeMic = false;
+        microphone.resetOff();
+        submit(() -> {
+            stop(false);
+            return null;
+        }).exceptionally(failure -> { report(failure); return null; });
+    }
+
+    CompletableFuture<Void> roomFocus(boolean focused) {
+        // A previous release may have failed while the native queue was full.
+        // Re-submit a stop on retry, preserving the user's original intent.
+        if (focused && !background) return CompletableFuture.completedFuture(null);
+        // The FX property can lag a mute, host stop, or capture failure by a pulse.
+        if (!focused && !background) resumeMic = microphone.suspendForTab() && controlConnected;
+        background = !focused;
+        if (background) subscriptions.values().forEach(s -> s.peer().pausePresentation(true));
+        if (!DirectMedia.enabled(signaling)) receiveEpoch.incrementAndGet();
+        if (entered) scheduleReceive();
+        if (!focused) {
+            return submit(() -> {
+                if (active || publisher != null || capture != null) stop(entered && controlConnected);
+                return null;
+            });
+        }
+        boolean start = resumeMic;
+        resumeMic = false;
+        return start && controlConnected && !active ? toggle() : CompletableFuture.completedFuture(null);
+    }
+
     public CompletableFuture<Void> toggle() {
+        if (background) return CompletableFuture.failedFuture(new CancellationException());
         return microphone.toggle(
                 active,
                 () ->
@@ -425,7 +465,7 @@ public final class AudioCallController implements AutoCloseable {
     }
 
     private void wanted() {
-        if (!microphone.wanted() || closed.get()) throw new CancellationException();
+        if (background || !microphone.wanted() || closed.get()) throw new CancellationException();
     }
 
     private void start() throws Exception {
@@ -671,7 +711,7 @@ public final class AudioCallController implements AutoCloseable {
     }
 
     private void synchronize() throws Exception {
-        if (!controlConnected) return;
+        if (!controlConnected || background && !DirectMedia.enabled(signaling)) return;
         RoomSnapshot snapshot = room.get();
         if (snapshot == null) {
             disconnect();
@@ -774,7 +814,7 @@ public final class AudioCallController implements AutoCloseable {
         if (receiveReset.getAndSet(false)) disposeReceived();
         if (!controlConnected || closed.get()) return;
         RoomSnapshot snapshot = room.get();
-        if (snapshot == null) {
+        if (snapshot == null || background && !DirectMedia.enabled(signaling)) {
             disposeReceived();
             return;
         }
@@ -791,7 +831,7 @@ public final class AudioCallController implements AutoCloseable {
         for (String target : new ArrayList<>(subscriptions.keySet())) {
             Subscription s = subscriptions.get(target);
             boolean retained = sourceState.retained(target, s.publication());
-            s.peer().pausePresentation(retained);
+            s.peer().pausePresentation(background || retained);
             if ((!sources.has(target) && !retained)
                     || sources.has(target)
                             && !s.publication().equals(sources.get(target).getAsString())
@@ -819,7 +859,7 @@ public final class AudioCallController implements AutoCloseable {
                                 currentParticipants.stream()
                                         .noneMatch(p -> p.participantId().equals(id)));
         for (var source : sources.entrySet()) {
-            if (closed.get()) return;
+            if (closed.get() || epoch != receiveEpoch.get()) return;
             if (subscriptions.containsKey(source.getKey())
                     || source.getKey().equals(self.get())
                     || self.get() == null) continue;
@@ -851,6 +891,7 @@ public final class AudioCallController implements AutoCloseable {
                 body.addProperty("sdp", body.get("publication").getAsString().startsWith("d_") ? "direct" : peer.offer());
                 JsonObject answer = command("AUDIO_SUBSCRIBE", body);
                 transport = answer.get("transport").getAsString();
+                peer.pausePresentation(background);
                 DirectMedia.received(signaling, peer, body, answer);
                 var ready = new Subscription(source.getValue().getAsString(), transport, peer);
                 if (closed.get()
@@ -866,6 +907,7 @@ public final class AudioCallController implements AutoCloseable {
                     continue;
                 }
                 subscriptions.put(source.getKey(), ready);
+                peer.pausePresentation(background);
                 peer.volume(personVolume.getOrDefault(source.getKey(), 1.0));
             } catch (Exception | Error failure) {
                 if (transport != null)

@@ -43,7 +43,8 @@ class MeetingSettingsDesignTest {
                     new MicrophoneConsentStore(temp.resolve("microphone.properties")));
             owner.setScene(new Scene(new StackPane(), 1000, 900));
             owner.setTitle("Kiểm tra giao diện cài đặt"); owner.show();
-            dialog = new CameraSettingsDialog(owner, video, state(false, true), host, change);
+            dialog = new CameraSettingsDialog(owner, video, state(false, true), host, change,
+                    new client.UI.dialogs.RoomDetails("MMR-123", "https://localhost:9443/?room=MMR-123"));
             dialog.show();
             dialog.getDialogPane().applyCss(); dialog.getDialogPane().layout();
         }
@@ -96,6 +97,8 @@ class MeetingSettingsDesignTest {
         fx(() -> {
             try (var f = new Fixture(false, (a, b) -> { fail("Member cannot change room"); return null; })) {
                 var management = f.dialog.getDialogPane().lookup("#room-settings-section");
+                assertNotNull(f.dialog.getDialogPane().lookup("#copy-room-link"));
+                assertNotNull(f.dialog.getDialogPane().lookup("#copy-room-code"));
                 assertFalse(management.isVisible()); assertFalse(management.isManaged());
                 f.owner.setWidth(620); f.owner.setHeight(650);
                 f.dialog.close();

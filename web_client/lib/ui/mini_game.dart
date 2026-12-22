@@ -189,6 +189,24 @@ class _MiniGameState extends State<_MiniGame> {
                 ),
               ],
             ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                for (final duration in [5, 10, 20, 30])
+                  Expanded(
+                    child: TextButton(
+                      style: TextButton.styleFrom(
+                        backgroundColor: seconds.text == '$duration'
+                            ? Theme.of(context).colorScheme.primaryContainer
+                            : null,
+                        padding: EdgeInsets.zero,
+                      ),
+                      onPressed: () => setState(() => seconds.text = '$duration'),
+                      child: Text('${duration}s'),
+                    ),
+                  ),
+              ],
+            ),
             Row(
               children: [
                 Expanded(
@@ -254,12 +272,17 @@ class _MiniGameState extends State<_MiniGame> {
     );
     return LayoutBuilder(
       builder: (context, box) {
-        if (box.maxHeight < 272) {
+        if (box.maxHeight < 340) {
           return SingleChildScrollView(
-            child: SizedBox(height: 360, child: config),
+            child: SizedBox(height: 400, child: config),
           );
         }
-        if (box.maxWidth < 740) return config;
+        if (box.maxWidth < 740) {
+          return Center(child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: config,
+          ));
+        }
         return Row(
           children: [
             Expanded(

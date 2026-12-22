@@ -1,5 +1,5 @@
 .workspace .workspace-background { -fx-background-color: -canvas; }
-.workspace {
+.workspace, .admin {
     -primary: #12664f; -primary-hover: #218467; -accent: #99eabe;
     -bg-main: #10251f; -bg-surface: #1b342d; -bg-elevated: #26453c;
     -bg-hover: #30584b; -border: #406255; -text-main: #f0faf6; -text-muted: #bad0c7;
@@ -7,7 +7,7 @@
     -canvas: #0D1C17;
     -fx-font-family: "Segoe UI"; -fx-font-size: 14px;
 }
-.workspace.light-mode {
+.workspace.light-mode, .admin.light-mode {
     -canvas: #E9EFEA;
     -bg-main: #f6f7f3; -bg-surface: white; -bg-elevated: #f2f6f2;
     -bg-hover: #daeee3; -border: #dce6df; -text-main: #182e29; -text-muted: #526b61;
@@ -16,7 +16,7 @@
 .workspace .wash { -fx-background-color: -wash; }
 .workspace .page { -fx-padding: 20 54 24 54; }
 .workspace .scroll-pane, .workspace .scroll-pane > .viewport { -fx-background-color: transparent; -fx-padding: 0; }
-.workspace .topbar { -fx-background-color: transparent; -fx-padding: 12 32; }
+.workspace .topbar { -fx-background-color: transparent; -fx-padding: 6 32; }
 .workspace .brand-text { -fx-font-size: 20px; -fx-font-weight: bold; }
 .workspace .wordmark { -fx-padding: 2; }
 .workspace .sheet {
@@ -143,6 +143,22 @@
 .workspace .devices .button { -fx-background-radius: 22; -fx-border-radius: 22; }
 
 .workspace .section-title { -fx-font-size: 18; -fx-font-weight: bold; }
+.workspace .settings-support.sheet { -fx-padding: 0; }
+.workspace .settings-support > .title {
+    -fx-background-color: transparent; -fx-background-insets: 0; -fx-background-radius: 22;
+    -fx-padding: 16 20; -fx-cursor: hand; -fx-font-size: 14px; -fx-font-weight: normal;
+}
+.workspace .settings-support > .title:hover { -fx-background-color: -bg-hover; }
+.workspace .settings-support:focused { -fx-border-color: -accent; }
+.workspace .settings-support > .title > .arrow-button { -fx-padding: 0 12 0 0; }
+.workspace .settings-support > .title > .arrow-button > .arrow {
+    -fx-background-color: -accent; -fx-background-insets: 0; -fx-effect: null;
+    -fx-shape: "M0 0 L5 5 L10 0 L10 2.5 L5 7.5 L0 2.5 Z";
+    -fx-padding: 4 5;
+}
+.workspace .settings-support > .content {
+    -fx-background-color: transparent; -fx-border-width: 0; -fx-padding: 0 20 20 20;
+}
 .workspace .month .icon-button { -fx-padding: 6; -fx-background-radius: 30; -fx-border-radius: 30; }
 .workspace .day { -fx-padding: 2; -fx-background-radius: 14; -fx-border-radius: 14; }
 .workspace .day.outside { -fx-opacity: .48; }
@@ -167,3 +183,16 @@
 .workspace .inbox .read-entry:hover, .workspace .inbox .unread-entry:hover { -fx-background-color: -bg-hover; }
 .workspace .week-card .week-day.has-events:focus-visible { -fx-border-color: -accent; }
 .workspace .topbar .inbox-bell { -fx-text-fill: -accent; }
+
+.workspace #workspace-add-room { -fx-padding: 0; -fx-font-size: 18px; -fx-background-radius: 10; -fx-border-radius: 10; }
+
+/* Align the navigation and account with the workspace content below. */
+.workspace .topbar.desktop-nav { -fx-padding: 9 54 0; }
+.workspace:compact .topbar.desktop-nav { -fx-padding: 8 22 0; }
+.workspace .desktop-nav .tab-link { -fx-padding: 6 14; -fx-background-radius: 10; -fx-border-radius: 10; }
+.workspace:compact .desktop-nav .tab-link { -fx-padding: 6 9; }
+.workspace .desktop-nav .tab-link.current {
+    -fx-background-color: -primary; -fx-effect: null; -fx-border-color: transparent;
+}
+.workspace .desktop-nav .tab-link.current:hover { -fx-background-color: -primary-hover; }
+.workspace .desktop-nav .tab-link:focus-visible { -fx-border-color: #55bb8f; }

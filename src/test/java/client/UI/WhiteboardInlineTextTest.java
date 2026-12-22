@@ -78,6 +78,8 @@ class WhiteboardInlineTextTest {
                 assertEquals(1, f.session.interaction().strokes().size());
                 var text = f.session.interaction().strokes().getFirst();
                 assertEquals("TEXT", text.kind);
+                assertEquals(24, text.width);
+                assertEquals("#000000", text.color);
                 assertEquals("Ghi chú trực tiếp\nDòng thứ hai", text.text);
                 assertEquals(1, text.points.size());
                 f.tool("Bút");
@@ -151,7 +153,9 @@ class WhiteboardInlineTextTest {
             try (var f = fixture[0]) {
                 assertNull(f.editor());
                 assertTrue(f.session.interaction().strokes().isEmpty());
-                assertEquals(Cursor.DEFAULT, f.canvas.getCursor());
+                assertEquals(Cursor.OPEN_HAND, f.canvas.getCursor());
+                assertTrue(f.board.lookupAll(".toggle-button").stream()
+                        .filter(javafx.scene.Node::isVisible).allMatch(n -> "Di chuyển".equals(n.getAccessibleText())));
             }
         });
     }
@@ -179,6 +183,55 @@ class WhiteboardInlineTextTest {
                     assertEquals(x, point[0], .001);
                     assertEquals(y, point[1], .001);
                 }
+            }
+        });
+    }
+
+    @Test void spacePansWithoutDrawingAndFitFindsOffscreenObjects() throws Exception {
+        fx(() -> {
+            try (var f = new Fixture()) {
+                f.canvas.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, " ", " ", KeyCode.SPACE, false, false, false, false));
+                assertEquals(Cursor.OPEN_HAND, f.canvas.getCursor());
+                f.click(.2, .2);
+                assertTrue(f.session.interaction().strokes().isEmpty());
+                f.canvas.fireEvent(new KeyEvent(KeyEvent.KEY_RELEASED, " ", " ", KeyCode.SPACE, false, false, false, false));
+                assertEquals(Cursor.DEFAULT, f.canvas.getCursor());
+                f.board.foreground(false);
+                f.session.interaction().append("hidden", "peer", "#12664f", 3, false,
+                        List.of(new double[]{0, 0}, new double[]{1, 1}));
+                f.board.foreground(true);
+                var fit = f.board.lookupAll(".button").stream()
+                        .filter(n -> "Vừa nội dung".equals(n.getAccessibleText())).findFirst().orElseThrow();
+                ((Button)fit).fire();
+                assertTrue(f.board.lookupAll(".button").stream().anyMatch(n -> n instanceof Button b && "50%".equals(b.getText())));
+            }
+        });
+    }
+
+    @Test void eraserDoesNotOpenPalette() throws Exception {
+        fx(() -> {
+            try (var f = new Fixture()) {
+                var options = f.board.lookup(".board-properties");
+                var size = (Button) f.board.lookupAll(".button").stream()
+                        .filter(n -> "Độ dày nét".equals(n.getAccessibleText())).findFirst().orElseThrow();
+                var color = (Button) f.board.lookupAll(".button").stream()
+                        .filter(n -> "Màu nét".equals(n.getAccessibleText())).findFirst().orElseThrow();
+                f.tool("Chữ nhật");
+                assertFalse(options.isVisible());
+                color.fire();
+                assertEquals(5, options.lookupAll(".board-swatch").size());
+                assertNotNull(options.lookup(".check-box"));
+                assertNull(options.lookup(".combo-box"));
+                size.fire();
+                assertNotNull(options.lookup(".combo-box"));
+                assertNull(options.lookup(".check-box"));
+                assertTrue(options.lookupAll(".board-swatch").isEmpty());
+                assertTrue(options.isVisible());
+                f.tool("Tẩy");
+                assertFalse(options.isVisible());
+                size.fire();
+                assertTrue(options.isVisible());
+                assertTrue(options.lookupAll(".board-swatch").stream().noneMatch(javafx.scene.Node::isVisible));
             }
         });
     }

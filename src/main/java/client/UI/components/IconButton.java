@@ -49,6 +49,7 @@ public class IconButton extends Button {
                                 + " L8.368 4.872 Z M15.3 12 A3.3 3.3 0 1 0 8.7 12 A3.3 3.3 0 1 0"
                                 + " 15.3 12 Z"),
                     Map.entry("phone", "M3 15v-4q9-8 18 0v4h-5v-4q-4-2-8 0v4z"),
+                    Map.entry("link", "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71 M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"),
                     Map.entry("copy", "M8 8h13v13H8z M16 4V2H2v14h2"),
                     Map.entry("send", "M2 3l20 9-20 9 4-9z M6 12h16"),
                     Map.entry("file", "M5 2h9l5 5v15H5z M14 2v6h5 M8 13h8 M8 17h8"),
@@ -56,6 +57,7 @@ public class IconButton extends Button {
                             "volume",
                             "M11 5L6 9H2v6h4l5 4z M15.5 8.5a5 5 0 0 1 0 7 M18.5 6a8.5 8.5 0 0 1 0"
                                     + " 12"),
+                    Map.entry("volume-off", "M11 5L6 9H2v6h4l5 4z M16 9l6 6 M22 9l-6 6"),
                     Map.entry("close", "M5 5l14 14 M19 5L5 19"),
                     Map.entry("plus", "M12 3v18 M3 12h18"),
                     Map.entry("arrow", "M5 12h14 M13 6l6 6-6 6"),

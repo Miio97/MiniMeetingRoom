@@ -57,7 +57,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
     private final Runnable removePeerFileRoomListener;
     private final Runnable removeConnectionListener;
     private static final java.util.Set<String> INTERACTIONS = java.util.Set.of(
-            "STAGE_WATCH", "SPEECH_STATE", "HAND_SET", "HAND_LOWER", "REACTION_SEND",
+            "WB_CURSOR", "STAGE_WATCH", "SPEECH_STATE", "HAND_SET", "HAND_LOWER", "REACTION_SEND",
             "GAME_OPEN", "GAME_START", "GAME_CLOSE",
             "WB_STROKE", "WB_UNDO", "WB_ERASE", "WB_CLEAR", "WB_PERMISSION", "WB_TEXT_UPDATE", "DOC_GET", "DOC_SAVE", "INTERACTION_SYNC");
     private final MeetingStage stage = new MeetingStage();
@@ -787,6 +787,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
     public void disconnected(SignalingServer.Connection connection, String reason) {
         admin.discardUpload(connection.id());
         boardViews.remove(connection.id());
+        cursorTimes.remove(connection.id());
         catalog.unsubscribe(connection.id());
         catalog.invalidate();
         chatLimits.remove(connection.id());
@@ -842,6 +843,8 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
     }
     private final java.util.concurrent.ConcurrentHashMap<String, MeetingStage.View> stageViews = new java.util.concurrent.ConcurrentHashMap<>();
 
+    private final java.util.concurrent.ConcurrentMap<String, Long> cursorTimes = new java.util.concurrent.ConcurrentHashMap<>();
+
     private void boardView(SignalingServer.Connection connection, JsonObject body) throws SignalException {
         if (!body.has("watchBoard")) return;
         var view = new BoardView(integer(body, "boardViewVersion"), bool(body, "watchBoard", true));
@@ -868,6 +871,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
         for (String target : rooms.roomConnections(roomId)) {
             if (target.equals(exceptConnection)) continue;
             var view = boardViews.get(target);
+            if ("WB_CURSOR".equals(type) && view != null && !view.watching()) continue;
             if (notice != null && view != null && !view.watching())
                 s.event(target, "WB_CHANGED", roomId, null, notice);
             else s.event(target, type, roomId, null, body);
@@ -970,6 +974,26 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                         e.addProperty("participantId", me);
                         e.addProperty("kind", kind);
                         push(roomId, connection.id(), "REACTION", e);
+                    }
+                    case "WB_CURSOR" -> {
+                        // Transient presence never enters board history or advances its revision.
+                        if (!interactions.canDraw(roomId, me, host)) throw new SignalException("WB_FORBIDDEN");
+                        long now = System.nanoTime();
+                        Long previous = cursorTimes.get(connection.id());
+                        if (previous != null && now - previous < 80_000_000L) break;
+                        var cursor = new JsonObject();
+                        for (String axis : java.util.List.of("x", "y")) {
+                            var value = body.get(axis);
+                            if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber())
+                                throw new SignalException("INVALID_REQUEST");
+                            double coordinate = value.getAsDouble();
+                            if (!Double.isFinite(coordinate) || coordinate < 0 || coordinate > 1)
+                                throw new SignalException("INVALID_REQUEST");
+                            cursor.addProperty(axis, coordinate);
+                        }
+                        cursorTimes.put(connection.id(), now);
+                        cursor.addProperty("participantId", me);
+                        push(roomId, connection.id(), "WB_CURSOR", cursor);
                     }
                     case "WB_STROKE" -> {
                         if (!interactions.canDraw(roomId, me, host)) throw new SignalException("WB_FORBIDDEN");

@@ -97,12 +97,9 @@ final class Glass {
                     case "exit" -> "M10 3H4V21H10 M9 12H22L17 7 M22 12L17 17";
                     case "reload" -> "M21 5V11H15 M21 11A9 9 0 1 0 19 18";
                     case "bell" -> "M3 18H21L19 15V10A7 7 0 0 0 5 10V15Z M10 21Q12 23 14 21";
-                    case "history" -> "M22 12A10 10 0 1 0 2 12A10 10 0 1 0 22 12 M12 6V12L16 14";
-                    case "calendar" -> "M3 5H21V21H3Z M3 10H21 M8 2V7 M16 2V7";
-                    case "user" ->
-                            "M16 7A4 4 0 1 0 8 7A4 4 0 1 0 16 7 M4 21V19Q4 14 12 14Q20 14 20 19V21";
+                    case "collapse" -> "M2 4H22V20H2Z M9 4V20 M17 9L14 12L17 15";
+                    case "expand" -> "M2 4H22V20H2Z M9 4V20 M14 9L17 12L14 15";
                     case "server" -> "M2 3H22V10H2Z M2 14H22V21H2Z M6 6H8 M6 17H8";
-                    case "live" -> "M1 12H7L10 3L14 21L17 12H23";
                     case "search" -> "M17 10A7 7 0 1 1 3 10A7 7 0 1 1 17 10 M15 15L22 22";
                     default -> "M3 5H15V19H3Z M15 10L22 6V18L15 14";
                 });
@@ -128,8 +125,15 @@ final class Glass {
         return b;
     }
 
+    static void styleDialog(Dialog<?> dialog) {
+        var pane = dialog.getDialogPane();
+        pane.getStyleClass().add("admin-dialog");
+        pane.getStylesheets().add(Glass.class.getResource("/styles/admin.css").toExternalForm());
+    }
+
     static boolean confirm(Node node, String title, String detail) {
         var a = new Alert(Alert.AlertType.CONFIRMATION, detail, ButtonType.CANCEL, ButtonType.OK);
+        styleDialog(a);
         a.setHeaderText(title);
         a.setTitle("Xác nhận");
         a.initOwner(node.getScene().getWindow());

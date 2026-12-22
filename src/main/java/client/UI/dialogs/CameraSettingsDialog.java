@@ -29,6 +29,11 @@ public final class CameraSettingsDialog extends Dialog<Void> {
 
     public CameraSettingsDialog(Window owner, VideoCallController video, RoomResponse state,
             boolean host, BiFunction<Boolean, Boolean, CompletableFuture<RoomResponse>> change) {
+        this(owner, video, state, host, change, null);
+    }
+
+    public CameraSettingsDialog(Window owner, VideoCallController video, RoomResponse state,
+            boolean host, BiFunction<Boolean, Boolean, CompletableFuture<RoomResponse>> change, VBox details) {
         if (owner != null) initOwner(owner);
         setTitle("Cài đặt cuộc họp");
         var pane = getDialogPane();
@@ -83,6 +88,7 @@ public final class CameraSettingsDialog extends Dialog<Void> {
                         Ui.label("Chế độ hiển thị phòng họp", "settings-subtitle")),
                 Ui.spacer(), ThemeManager.selector());
         var content = Ui.column(20, management, audio, new Separator(), cameraSection, new Separator(), appearance);
+        if (details != null) content.getChildren().addFirst(details);
         content.getStyleClass().add("settings-body");
         content.setMinWidth(0);
         var scroll = Ui.scroll(content);

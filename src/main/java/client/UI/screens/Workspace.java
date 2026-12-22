@@ -91,10 +91,35 @@ public abstract class Workspace extends StackPane {
         if (manager.usesSignalingRooms() && manager.sessionToken() != null)
             right.getChildren().addFirst(InboxView.dropdown(manager, this));
         right.setAlignment(Pos.CENTER_RIGHT);
-        var brand = Ui.row(10, logo, Sidebar.brandLabel(manager, logo, "brand-text"));
-        right.setPrefWidth(194);
-        brand.setPrefWidth(194);
-        var bar = Ui.row(8, brand, Ui.spacer(), tabs, Ui.spacer(), right);
+        var name = Sidebar.brandLabel(manager, logo, "brand-text");
+        name.setWrapText(false);
+        name.setMinWidth(0);
+        name.setTextOverrun(javafx.scene.control.OverrunStyle.ELLIPSIS);
+        var brand = Ui.row(8, logo, name);
+        boolean custom = client.UI.WindowChrome.custom(manager.stage());
+        if (!custom && manager.usesSignalingRooms()) {
+            var addRoom = new javafx.scene.control.Button("+");
+            addRoom.setId("workspace-add-room");
+            addRoom.setMinSize(34, 34);
+            addRoom.setPrefSize(34, 34);
+            addRoom.setMaxSize(34, 34);
+            addRoom.setTooltip(new javafx.scene.control.Tooltip("Thêm phòng"));
+            addRoom.setOnAction(e -> manager.addRoomMenu(addRoom));
+            addRoom.setVisible(!manager.hasOpenRooms());
+            addRoom.managedProperty().bind(addRoom.visibleProperty());
+            brand.getChildren().add(addRoom);
+        }
+        HBox bar;
+        if (custom) {
+            brand.setPrefWidth(190);
+            right.setPrefWidth(190);
+            bar = Ui.row(6, brand, Ui.spacer(), tabs, Ui.spacer(), right);
+            bar.getStyleClass().add("desktop-nav");
+        } else {
+            right.setPrefWidth(244);
+            brand.setPrefWidth(244);
+            bar = Ui.row(8, brand, Ui.spacer(), tabs, Ui.spacer(), right);
+        }
         bar.getStyleClass().add("topbar");
         body.setTop(bar);
         // Fade the blurred wallpaper into the page without obscuring controls or adding a solid bar.

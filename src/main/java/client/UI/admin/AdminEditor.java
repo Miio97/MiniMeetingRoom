@@ -284,8 +284,9 @@ final class AdminEditor {
                     list("ADMIN_FEEDBACK", 0);
                 };
         keyword.setOnAction(e -> find.run());
-        body.getChildren()
-                .addAll(card(row(keyword, type, state, button("Lọc", "ink", find))), rows, next);
+        var filters = row(keyword, type, state, button("Lọc", "ink", find));
+        filters.getStyleClass().add("feedback-filters");
+        body.getChildren().addAll(card(filters), rows, next);
         list("ADMIN_FEEDBACK", 0);
         screen.load(
                 "APP_PROFILE",
@@ -481,6 +482,7 @@ final class AdminEditor {
                                                     id,
                                                     r -> {
                                                         var dialog = new Dialog<Void>();
+                                                        styleDialog(dialog);
                                                         dialog.initOwner(
                                                                 screen.getScene().getWindow());
                                                         dialog.setTitle("Ảnh đính kèm");

@@ -141,27 +141,41 @@
     -fx-background-radius: 12; -fx-padding: 3 9; -fx-font-size: 11;
 }
 .meeting-screen .video-tile .pin-action { -fx-min-width: 28; -fx-min-height: 28; -fx-padding: 2; }
-.meeting-screen .whiteboard-tools {
-    -fx-background-color: -bg-surface; -fx-padding: 8;
-    -fx-border-color: -border; -fx-border-radius: 12; -fx-background-radius: 12;
+/* Keep the shared paper white. Only the controls follow the room theme. */
+.meeting-screen .board-heading {
+    -fx-background-color: -glass; -fx-background-radius: 14 14 0 0;
+    -fx-border-color: -border; -fx-border-radius: 14 14 0 0;
 }
-.meeting-screen .whiteboard-tools .flow-pane { -fx-padding: 0; }
-.meeting-screen .whiteboard-tools .button,
-.meeting-screen .whiteboard-tools .toggle-button,
-.meeting-screen .whiteboard-tools .menu-button {
-    -fx-padding: 5 10; -fx-font-size: 11; -fx-min-height: 30;
-    -fx-background-radius: 8; -fx-border-radius: 8;
+.meeting-screen .board-heading .board-title { -fx-text-fill: -text-main; -fx-font-size: 16px; -fx-font-weight: bold; }
+.meeting-screen .board-heading .menu-button, .meeting-screen #board-reset, .meeting-screen .board-properties .combo-box {
+    -fx-background-color: -bg-elevated; -fx-text-fill: -text-main; -fx-background-radius: 9;
+    -fx-border-color: -border; -fx-border-radius: 9; -fx-padding: 0 6; -fx-min-height: 32; -fx-cursor: hand;
 }
-.meeting-screen .whiteboard-tools .combo-box { -fx-pref-width: 64; -fx-padding: 0 4; -fx-min-height: 30; }
-.meeting-screen .whiteboard-tools .board-color {
-    -fx-min-width: 28; -fx-pref-width: 28; -fx-max-width: 28;
-    -fx-min-height: 28; -fx-pref-height: 28; -fx-max-height: 28;
-    -fx-padding: 4; -fx-background-radius: 28; -fx-border-radius: 28;
+.meeting-screen .board-heading .menu-button:hover, .meeting-screen #board-reset:hover { -fx-background-color: -bg-hover; }
+.meeting-screen .whiteboard-holder { -fx-background-radius: 0; -fx-border-width: 0; }
+.meeting-screen .whiteboard-pane .board-palette, .meeting-screen .whiteboard-pane .board-clear {
+    -fx-background-color: -glass; -fx-border-color: -border; -fx-background-radius: 13;
+    -fx-border-radius: 13; -fx-padding: 3;
 }
-.meeting-screen .board-color:selected { -fx-border-color: -primary; -fx-border-width: 2; }
-.meeting-screen .whiteboard-holder {
-    -fx-background-color: -bg-elevated; -fx-border-color: -border; -fx-border-radius: 12;
+.meeting-screen .board-palette > .viewport { -fx-background-color: transparent; }
+.meeting-screen .whiteboard-pane .board-properties { -fx-padding: 6 9; }
+.meeting-screen .board-heading .label, .meeting-screen .board-palette .label,
+.meeting-screen .board-properties .check-box, .meeting-screen .board-properties .combo-box .list-cell {
+    -fx-text-fill: -text-main;
 }
+.meeting-screen .whiteboard-pane .board-icon { -fx-stroke: -text-main; }
+.meeting-screen .whiteboard-pane .board-tool {
+    -fx-background-color: transparent; -fx-text-fill: -text-main; -fx-border-color: transparent;
+    -fx-background-radius: 9; -fx-border-radius: 9; -fx-cursor: hand; -fx-padding: 3;
+}
+.meeting-screen .whiteboard-pane .board-tool:hover { -fx-background-color: -bg-hover; }
+.meeting-screen .whiteboard-pane .board-tool:selected { -fx-background-color: -primary; }
+.meeting-screen .whiteboard-pane .board-tool:selected .board-icon { -fx-stroke: white; }
+.meeting-screen .whiteboard-pane .board-tool:focus-visible { -fx-border-color: -accent; }
+.meeting-screen .whiteboard-pane .board-clear { -fx-text-fill: #ffaca8; -fx-cursor: hand; }
+.meeting-screen.light-mode .whiteboard-pane .board-clear { -fx-text-fill: #b52839; }
+.meeting-screen .whiteboard-pane .board-clear .board-icon { -fx-stroke: -fx-text-fill; }
+.meeting-screen .whiteboard-pane .board-clear:hover { -fx-background-color: -bg-hover; }
 
 .meeting-screen .meeting-panel {
     -fx-background-color: -glass;
@@ -173,7 +187,7 @@
     -fx-padding: 0 0 12 0;
 }
 .meeting-screen #meeting-tabs .tab-header-background {
-    -fx-background-color: -bg-subtle;
+    -fx-background-color: -bg-elevated;
     -fx-background-radius: 12;
 }
 .meeting-screen #meeting-tabs .headers-region {

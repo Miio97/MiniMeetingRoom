@@ -39,6 +39,133 @@ import java.util.function.Consumer;
 
 /** Điều hướng và dừng animation của màn hình cũ, tránh Timeline chạy ngầm. */
 public final class SceneManager {
+    RoomTabs tabs;
+    Parent tabView;
+    String tabTitle, tabCode;
+    int unread;
+    private boolean roomTab;
+
+    public Parent currentView() {
+        return tabView != null ? tabView : WindowChrome.content(stage.getScene().getRoot());
+    }
+
+    public boolean hasRoomTabs() { return roomTab; }
+    public boolean hasOpenRooms() { return tabs != null && !tabs.empty(); }
+    public void addRoomMenu(javafx.scene.Node anchor) { if (tabs != null) tabs.menu(anchor); }
+    public void updateRoomBar() { if (roomTab && !closing && tabs.selected(this)) tabs.layoutBar(); }
+
+    public boolean focusExistingRoom(String code) {
+        return tabs != null && tabs.existing(code);
+    }
+
+    private SceneManager detachRoom(String title, String code) {
+        // Move the admitted connection, including its room ticket, without a second JOIN.
+        var child = new SceneManager(stage, authClient, new FileTransferClient(), meetingFactory,
+                applicationExit, sessionStore, false);
+        child.roomTab = true;
+        child.tabs = tabs;
+        child.tabTitle = title;
+        child.tabCode = code;
+        child.authenticatedUser = authenticatedUser;
+        child.sessionToken = sessionToken;
+        child.sessionExpiresAt = sessionExpiresAt;
+        child.emailVerified.set(emailVerified.get());
+        child.lobbyCache = lobbyCache;
+        child.pictures = pictures;
+        child.preferences.putAll(preferences);
+        child.appProfile.set(appProfile.get());
+        child.sfuSession = sfuSession;
+        child.sfuSession.roomProperty().removeListener(meetingListener);
+        child.sfuSession.roomProperty().addListener(child.meetingListener);
+        child.usingSfuRoom = usingSfuRoom;
+        child.roomJoined = roomJoined;
+        if (roomInfo != null) child.updateRoom(roomInfo);
+        child.mic = child.camera = false;
+        sfuSession = null;
+        roomJoined = usingSfuRoom = false;
+        roomInfo = null;
+        pendingRoomId = -1;
+        lobby();
+        var video = child.sfuSession.video();
+        video.audio().requestedProperty().addListener(o -> child.refreshTabs());
+        video.screen().requestedProperty().addListener(o -> child.refreshTabs());
+        return child;
+    }
+
+    public void refreshTabs() { if (!closing && tabs != null) tabs.refresh(this); }
+
+    RoomType tabType = RoomType.MEETING;
+
+    RoomType tabKind() {
+        var snapshot = sfuSession == null ? null : sfuSession.snapshot();
+        return snapshot != null && snapshot.roomType() != null ? snapshot.roomType() : tabType;
+    }
+
+    boolean tabListening() {
+        if (closing || !tabs.selected(this) || !hasVideoRoom() || !(tabView instanceof MeetingScreen)) return false;
+        var video = sfuSession.video();
+        return video.audio().receivingAudio() || video.screen().receivingAudio();
+    }
+
+    boolean tabMic() {
+        return !closing && sfuSession != null && sfuSession.video().audio().requestedProperty().get()
+                && tabs.selected(this);
+    }
+
+    boolean tabSharing() {
+        return !closing && sfuSession != null && sfuSession.video().screen().requestedProperty().get();
+    }
+
+    public boolean tabSelected() { return tabs == null || tabs.selected(this); }
+
+    public boolean backgroundMessage() {
+        if (!roomTab || tabs.selected(this)) return false;
+        unread++;
+        refreshTabs();
+        return true;
+    }
+
+    java.util.concurrent.CompletableFuture<Void> tabFocus(boolean focused) {
+        if (!roomTab || sfuSession == null) return java.util.concurrent.CompletableFuture.completedFuture(null);
+        if (tabView instanceof MeetingScreen meeting) meeting.tabActive(focused);
+        return sfuSession.video().roomFocus(focused);
+    }
+
+    void tabWarning(String message) {
+        if (!closing && tabs.selected(this)) notices().warning(message);
+    }
+
+    void closeTab() {
+        if (leavingSfuRoom || closing) return;
+        if (roomJoined && sfuSession != null && !sfuSession.isHost()) {
+            var dialog = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.CONFIRMATION);
+            dialog.initOwner(stage);
+            dialog.setHeaderText("Rời phòng “" + tabTitle + "”?");
+            if (dialog.showAndWait().orElse(null) != javafx.scene.control.ButtonType.OK) return;
+        }
+        leaveRoom(() -> tabs.remove(this), message -> { if (!message.isBlank()) tabWarning(message); });
+    }
+
+    java.util.concurrent.CompletableFuture<Void> departTab() {
+        if (sfuSession == null) return java.util.concurrent.CompletableFuture.completedFuture(null);
+        return sfuSession.leaveForApplicationClose();
+    }
+
+    void releaseTab() {
+        closing = true;
+        dispose();
+        tabView = null;
+        var session = sfuSession;
+        if (session != null) {
+            session.roomProperty().removeListener(meetingListener);
+            session.leaveForApplicationClose().whenComplete((unused, error) -> session.close());
+        }
+        authWorker.shutdownNow();
+        roomReadWorker.shutdownNow();
+        cacheWorker.shutdown();
+        fileTransferClient.close();
+    }
+
     private boolean legacyMeetingUi;
     private boolean sidebarCollapsed;
 
@@ -376,13 +503,19 @@ public final class SceneManager {
                     meetingFactory,
             Runnable applicationExit,
             DeviceSessionStore sessionStore) {
+        this(stage, authClient, fileTransferClient, meetingFactory, applicationExit, sessionStore, true);
+    }
+
+    private SceneManager(Stage stage, AuthClient authClient, FileTransferClient fileTransferClient,
+            java.util.function.BiFunction<String, java.time.Instant, client.meeting.MeetingSession> meetingFactory,
+            Runnable applicationExit, DeviceSessionStore sessionStore, boolean windowOwner) {
         this.stage = java.util.Objects.requireNonNull(stage);
         this.authClient = java.util.Objects.requireNonNull(authClient);
         this.fileTransferClient = java.util.Objects.requireNonNull(fileTransferClient);
         this.meetingFactory = meetingFactory;
         this.applicationExit = java.util.Objects.requireNonNull(applicationExit);
         this.sessionStore = java.util.Objects.requireNonNull(sessionStore);
-        stage.addEventHandler(
+        if (windowOwner) stage.addEventHandler(
                 javafx.stage.WindowEvent.WINDOW_SHOWN,
                 event -> Platform.runLater(() -> placeWindow.run()));
     }
@@ -535,7 +668,7 @@ public final class SceneManager {
                 return;
             }
             leavingSfuRoom = true;
-            Parent leavingView = stage.getScene().getRoot();
+            Parent leavingView = currentView();
             if (leavingView instanceof MeetingScreen meeting) meeting.pauseFileTransfers();
             var leaving =
                     choice == null
@@ -563,7 +696,7 @@ public final class SceneManager {
         }
         String token = sessionToken;
         long id = roomInfo.id();
-        Parent leavingView = stage.getScene().getRoot();
+        Parent leavingView = currentView();
         if (leavingView instanceof MeetingScreen meeting) meeting.pauseFileTransfers();
         runAuthRequest(
                 () -> authClient.leaveRoom(token, id),
@@ -585,7 +718,7 @@ public final class SceneManager {
     }
 
     private void restoreRoomFiles(Parent view) {
-        if (stage.getScene().getRoot() == view
+        if (currentView() == view
                 && view instanceof MeetingScreen meeting
                 && roomJoined) meeting.restoreFileTransfers();
     }
@@ -791,6 +924,7 @@ public final class SceneManager {
                 case "SCHEDULE_TOO_EARLY" -> "Phòng sẽ mở từ giờ bắt đầu đã đặt.";
                 case "SCHEDULE_EXPIRED" -> "Đã hết thời hạn mở lịch hẹn. Hãy đặt lịch mới.";
                 case "SCHEDULE_ALREADY_OPENED" -> "Phòng này đã được mở. Hãy xem trong lịch sử phòng.";
+                case "ROOM_TAB_LIMIT" -> "Bạn có thể mở tối đa 5 phòng.";
                 case "ROOM_FULL" -> "Phòng đã đủ số người tham gia.";
                 case "ROOM_LOCKED" -> "Phòng đang khóa.";
                 case "ROOM_NOT_FOUND" -> "Không tìm thấy phòng đang hoạt động.";
@@ -883,7 +1017,7 @@ public final class SceneManager {
     private void openPasswordReset() {
         if (!closing
                 && stage.getScene() != null
-                && stage.getScene().getRoot() instanceof AuthScreen screen)
+                && currentView() instanceof AuthScreen screen)
             screen.showPasswordReset();
     }
 
@@ -897,7 +1031,7 @@ public final class SceneManager {
         boolean videoWasOpen = hasVideoRoom();
         closeSfuSession();
         logoutPending.set(true);
-        stage.getScene().getRoot().setDisable(true);
+        currentView().setDisable(true);
         String token = sessionToken;
         long joinedId = roomJoined && roomInfo != null ? roomInfo.id() : -1;
         java.util.concurrent.atomic.AtomicBoolean leftRoom =
@@ -916,7 +1050,7 @@ public final class SceneManager {
                 },
                 response -> {
                     logoutPending.set(false);
-                    stage.getScene().getRoot().setDisable(false);
+                    currentView().setDisable(false);
                     if (leftRoom.get()) {
                         roomJoined = false;
                         pendingRoomId = -1;
@@ -933,7 +1067,7 @@ public final class SceneManager {
                 },
                 error -> {
                     logoutPending.set(false);
-                    stage.getScene().getRoot().setDisable(false);
+                    currentView().setDisable(false);
                     if (leftRoom.get()) {
                         roomJoined = false;
                         pendingRoomId = -1;
@@ -948,7 +1082,7 @@ public final class SceneManager {
             lobby();
             return;
         }
-        Parent current = stage.getScene().getRoot();
+        Parent current = currentView();
         if (current instanceof MeetingScreen && roomJoined) meeting();
         else if (current instanceof PreJoinScreen && roomJoined) preJoin(roomInfo);
         else if (current instanceof LobbyScreen) lobby();
@@ -962,6 +1096,11 @@ public final class SceneManager {
     }
 
     private void clearSession() {
+        if (tabs != null && !roomTab) {
+            tabs.shutdown();
+            tabs = null;
+            tabView = null;
+        }
         appProfile.set(new com.google.gson.JsonObject());
         client.UI.admin.ApplicationProfile.clear();
         stage.setTitle("Mini Meeting Room");
@@ -994,14 +1133,16 @@ public final class SceneManager {
         long joinedId = roomJoined && roomInfo != null ? roomInfo.id() : -1;
         RoomResponse legacyState = meetingState;
         boolean signalingRoom = usingSfuRoom || sfuSession != null && sfuSession.snapshot() != null;
-        var departure =
+        var homeDeparture =
                 sfuSession == null
                         ? java.util.concurrent.CompletableFuture.<Void>completedFuture(null)
                         : sfuSession.leaveForApplicationClose();
+        var departure = tabs == null ? homeDeparture
+                : java.util.concurrent.CompletableFuture.allOf(homeDeparture, tabs.leaveAll());
         dispose();
         if (stage.getScene() != null) {
-            stage.getScene().getRoot().setDisable(true);
-            if (stage.getScene().getRoot() instanceof AuthScreen auth) auth.clearSecrets();
+            currentView().setDisable(true);
+            if (currentView() instanceof AuthScreen auth) auth.clearSecrets();
         }
         // A dead server must not keep a window alive indefinitely. Normal closure waits for the
         // ROOM_LEFT reply.
@@ -1137,7 +1278,7 @@ public final class SceneManager {
                                         Platform.runLater(
                                                 () -> {
                                                     if (!closing
-                                                            && stage.getScene().getRoot() == view)
+                                                            && currentView() == view)
                                                         view.resumeSavedSession(saved);
                                                 }));
             } catch (IOException failure) {
@@ -1169,9 +1310,9 @@ public final class SceneManager {
             if (session != sfuSession || closing || !hasSession()) return;
             appProfile.set(update);
             client.UI.admin.ApplicationProfile.apply(update, stage, session.snapshot() != null);
-            if (stage.getScene().getRoot() instanceof client.UI.admin.AdminScreen admin) admin.settingsChanged(update);
+            if (currentView() instanceof client.UI.admin.AdminScreen admin) admin.settingsChanged(update);
         });
-        stage.getScene().getRoot().setDisable(true);
+        currentView().setDisable(true);
         fetchProfile(session);
     }
 
@@ -1180,7 +1321,7 @@ public final class SceneManager {
                 .orTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
                 .whenComplete((p, failure) -> javafx.application.Platform.runLater(() -> {
                     if (closing || session != sfuSession || !hasSession()) return;
-                    stage.getScene().getRoot().setDisable(false);
+                    currentView().setDisable(false);
                     boolean adminOnly = "admin".equals(System.getProperty("mmr.desktop"));
                     boolean isAdmin = failure == null && p.has("admin") && p.get("admin").getAsBoolean();
                     if (adminOnly && !isAdmin) {
@@ -1203,6 +1344,7 @@ public final class SceneManager {
     }
 
     public void lobby() {
+        if (roomTab) { tabs.remove(this); return; }
         if (!hasSession()) return;
         if (legacyMeetingUi) {
             LegacyLobbyScreen view = new LegacyLobbyScreen(this);
@@ -1221,12 +1363,15 @@ public final class SceneManager {
                             ? new client.meeting.MeetingSession(sessionToken, sessionExpiresAt)
                             : meetingFactory.apply(sessionToken, sessionExpiresAt);
             sfuSession.roomProperty().addListener(meetingListener);
+            var owner = sfuSession;
             sfuSession.inboxProperty().addListener((o, old, data) -> {
+                if (owner != sfuSession) return;
                 if (data.has("avatarVersion") && authenticatedUser != null)
                     pictures().syncSelf(data.get("avatarVersion").getAsString());
             });
-            sfuSession.incomingProperty().addListener((o, old, detail) ->
-                    client.UI.components.InboxView.incoming(this, detail));
+            sfuSession.incomingProperty().addListener((o, old, detail) -> {
+                if (owner == sfuSession) client.UI.components.InboxView.incoming(this, detail);
+            });
         }
         return sfuSession;
     }
@@ -1257,6 +1402,12 @@ public final class SceneManager {
         leavingSfuRoom = false;
     }
 
+    private boolean atRoomLimit(Consumer<Throwable> failure) {
+        if (roomTab || tabs == null || !tabs.full()) return false;
+        failure.accept(new common.signaling.SignalException("ROOM_TAB_LIMIT"));
+        return true;
+    }
+
     public void requestCreateRoom(
             String name,
             String pin,
@@ -1268,6 +1419,7 @@ public final class SceneManager {
 
     public void requestCreateRoom(String name, String pin, boolean locked,
             String roomType, Consumer<RoomInfo> success, Consumer<Throwable> failure) {
+        if (atRoomLimit(failure)) return;
         String token = sessionToken;
         if (meetingFactory == null) {
             legacyRoomRequest(
@@ -1284,6 +1436,7 @@ public final class SceneManager {
 
     public void requestOpenSchedule(
             String code, String pin, Consumer<RoomInfo> success, Consumer<Throwable> failure) {
+        if (atRoomLimit(failure)) return;
         var session = sfuSession();
         invalidateSchedule();
         deliverMeetingRoom(
@@ -1296,6 +1449,7 @@ public final class SceneManager {
             String pin,
             Consumer<RoomInfo> success,
             Consumer<Throwable> failure) {
+        if (atRoomLimit(failure)) return;
         String token = sessionToken;
         if (meetingFactory == null) {
             legacyRoomRequest(() -> authClient.joinRoom(token, identifier, pin), success, failure);
@@ -1320,7 +1474,7 @@ public final class SceneManager {
 
     public void requestReopenRoom(
             long roomId, Consumer<RoomInfo> success, Consumer<Throwable> failure) {
-        if (closing || sessionToken == null) return;
+        if (closing || sessionToken == null || atRoomLimit(failure)) return;
         if (roomJoined) {
             failure.accept(new IOException("Hãy rời phòng hiện tại trước khi mở lại phòng."));
             return;
@@ -1492,22 +1646,27 @@ public final class SceneManager {
     }
 
     public void previewInvitation(String code, String invitation) {
-        if (!hasSession() || roomJoined || stage.getScene().getRoot() instanceof PreJoinScreen) {
+        if (!hasSession() || roomJoined || currentView() instanceof PreJoinScreen) {
             notices().warning("Hãy rời phòng hiện tại trước khi tham gia phòng khác.");
             return;
         }
-        var original = stage.getScene().getRoot();
+        if (focusExistingRoom(code)) return;
+        if (tabs != null && tabs.full()) { notices().warning("Tối đa 5 phòng."); return; }
+        var original = currentView();
         original.setDisable(true);
         var session = sfuSession();
         session.lookup(code, "", invitation).whenComplete((preview, failure) -> Platform.runLater(() -> {
             original.setDisable(false);
-            if (session != sfuSession || original != stage.getScene().getRoot()) return;
+            if (session != sfuSession || original != currentView()) return;
             if (failure != null) {
                 notices().error(connectionError(unwrap(failure)));
                 return;
             }
-            var view = new PreJoinScreen(this, preview);
-            show(view, 1100, 700, true, view::dispose);
+            var owner = tabs == null ? this : detachRoom(preview.name(), preview.joinCode());
+            if (preview.roomType() != null) owner.tabType = preview.roomType();
+            var view = new PreJoinScreen(owner, preview);
+            owner.show(view, 1100, 700, true, view::dispose);
+            if (owner != this) tabs.open(owner);
         }));
     }
 
@@ -1520,6 +1679,12 @@ public final class SceneManager {
         if (!hasSession()) return;
         updateRoom(next);
         roomJoined = true;
+        if (!roomTab && tabs != null && hasVideoRoom()) {
+            var child = detachRoom(next.name(), next.code());
+            child.preJoin(next);
+            tabs.open(child);
+            return;
+        }
         PreJoinScreen view = new PreJoinScreen(this);
         show(view, 1100, 700, true, view::dispose);
     }
@@ -1536,7 +1701,7 @@ public final class SceneManager {
             return;
         }
         if (hasVideoRoom()) {
-            if (!(stage.getScene().getRoot() instanceof PreJoinScreen waiting)) return;
+            if (!(currentView() instanceof PreJoinScreen waiting)) return;
             if (!waiting.cameraPermissionGranted()) {
                 waiting.requireCameraPermission();
                 return;
@@ -1553,6 +1718,7 @@ public final class SceneManager {
     }
 
     public void ended(long seconds, int count) {
+        if (roomTab && !roomJoined) { tabs.remove(this); return; }
         if (!hasSession()) return;
         if (roomJoined) {
             leaveRoom(() -> ended(seconds, count), this::roomError);
@@ -1565,7 +1731,7 @@ public final class SceneManager {
     /** Existing entry points use the same room authority as the visible forms. */
     public void createRoom(String name, String pin, boolean locked) {
         if (!hasSession()) return;
-        Parent original = stage.getScene().getRoot();
+        Parent original = currentView();
         original.setDisable(true);
         requestCreateRoom(
                 name,
@@ -1583,7 +1749,7 @@ public final class SceneManager {
 
     public void joinRoom(String code, String pin) {
         if (!hasSession()) return;
-        Parent original = stage.getScene().getRoot();
+        Parent original = currentView();
         original.setDisable(true);
         requestJoinRoom(
                 code,
@@ -1599,7 +1765,7 @@ public final class SceneManager {
     }
 
     public ToastLayer notices() {
-        return ToastLayer.on((javafx.scene.layout.Pane) stage.getScene().getRoot());
+        return ToastLayer.on((javafx.scene.layout.Pane) currentView());
     }
 
     private void roomError(String message) {
@@ -1609,8 +1775,25 @@ public final class SceneManager {
     private void show(Parent root, int width, int height, boolean resize, Runnable onDispose) {
         dispose();
         cleanup = onDispose;
+        if (roomTab || root instanceof Workspace && usesSignalingRooms() && !legacyMeetingUi) {
+            tabView = root;
+            ThemeManager.attach(root);
+            if (tabs == null) tabs = new RoomTabs(this);
+            if (roomTab || stage.getScene() != null && stage.getScene().getRoot() == tabs) {
+                tabs.render();
+                return;
+            }
+            tabs.render();
+            showWindow(tabs, width, height, resize);
+            return;
+        }
+        tabView = null;
+        showWindow(root, width, height, resize);
+    }
+
+    private void showWindow(Parent root, int width, int height, boolean resize) {
         boolean keepWindow = stage.isShowing() && !roomWindowExpanded
-                && (root instanceof Workspace || root instanceof AuthScreen);
+                && (root instanceof Workspace || root instanceof RoomTabs || root instanceof AuthScreen);
         var area = WindowPlacement.visualArea(stage);
         var bounds = WindowPlacement.centered(area, width, height);
         boolean roomView =
@@ -1635,9 +1818,15 @@ public final class SceneManager {
         // Screen roots follow the preference even before they belong to a Scene.
         root.getStyleClass().remove("theme-dark");
         ThemeManager.attach(root);
+        Parent window = WindowChrome.custom(stage) && !(root instanceof RoomTabs)
+                ? new WindowChrome.Frame(stage, root) : root;
+        if (window != root) ThemeManager.attach(window);
         if (scene == null) {
-            scene = new Scene(root, width, height, ThemeManager.backgroundColor());
-            ThemeManager.attachScene(scene);
+            scene = new Scene(window, width, height, ThemeManager.backgroundColor());
+            if (WindowChrome.custom(stage)) WindowChrome.installResize(stage, scene);
+            if (stage.getStyle() == javafx.stage.StageStyle.TRANSPARENT)
+                scene.setFill(javafx.scene.paint.Color.TRANSPARENT);
+            else ThemeManager.attachScene(scene);
             scene.getStylesheets()
                     .add(SceneManager.class.getResource("/styles/app.css").toExternalForm());
             scene.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, event -> {
@@ -1648,8 +1837,10 @@ public final class SceneManager {
             });
             stage.setScene(scene);
         } else {
-            ThemeManager.attachScene(scene);
-            scene.setRoot(root);
+            if (stage.getStyle() == javafx.stage.StageStyle.TRANSPARENT)
+                scene.setFill(javafx.scene.paint.Color.TRANSPARENT);
+            else ThemeManager.attachScene(scene);
+            scene.setRoot(window);
         }
         double minWidth = roomView && root instanceof PreJoinScreen ? 560 : resize ? 1000 : 0;
         double minHeight = roomView && root instanceof PreJoinScreen ? 480 : resize ? 650 : 0;
@@ -1662,7 +1853,7 @@ public final class SceneManager {
         }
         placeWindow =
                 () -> {
-                    if (closing || stage.getScene().getRoot() != root) return;
+                    if (closing || stage.getScene().getRoot() != window) return;
                     if (roomView && !stage.isFullScreen()) {
                         stage.setMaximized(true);
                         return;

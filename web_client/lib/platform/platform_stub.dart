@@ -119,3 +119,10 @@ Future<bool> requestNotices() async => false;
 void desktopNotice(String title, String detail) {}
 
 VoidCallback listenNoteDrop(void Function(PickedFile) onDrop) => () {};
+
+bool get meetingFullscreen => false;
+
+JsonMap? takeRoomLaunch() => null;
+void Function(JsonMap)? get openBrowserRoom => null;
+void bindBrowserRoom(Future<void> Function(bool) focus) {}
+void setRoomTabName(String? code) {}

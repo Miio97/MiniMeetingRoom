@@ -59,6 +59,20 @@ public final class ScreenCallController implements AutoCloseable {
         submit(() -> { if (publisher != null) publisher.layers(demandedLayers); return null; });
     }
     private final AtomicBoolean sourcesQueued = new AtomicBoolean();
+    private volatile boolean background;
+
+    public boolean receivingAudio() { return systemAudio.receivingAudio(); }
+
+    void roomFocus(boolean focused) {
+        background = !focused;
+        if (background) subscriptions.values().forEach(s -> s.peer().pausePresentation(true));
+        systemAudio.roomFocus(focused);
+        // A source refresh already in flight may have read the previous focus state.
+        if (entered) submit(() -> {
+            synchronize();
+            return null;
+        }).exceptionally(failure -> { failedReceive(failure); return null; });
+    }
 
     void mediaSources(JsonObject activeSources, JsonObject pausedSources) {
         var next = new MediaSourceState(activeSources, pausedSources);
@@ -647,6 +661,17 @@ public final class ScreenCallController implements AutoCloseable {
             }
             failed(failure);
         }
+        if (background && !DirectMedia.enabled(signaling)) {
+            subscriptions.values().forEach(this::retire);
+            subscriptions.clear();
+            receivedLayers.clear();
+            flushUnsubscribes();
+            if (!active && !prepared && nativeSession != null) {
+                nativeSession.close();
+                nativeSession = null;
+            }
+            if (!active) return;
+        }
         MediaSourceState sourceState = pushedSources;
         // The first outgoing RTP must be confirmed before voice priority can pause this
         // publication.
@@ -663,10 +688,11 @@ public final class ScreenCallController implements AutoCloseable {
                                 state.getAsJsonObject("pausedSources"));
         }
         applyNetworkPause();
+        if (networkPaused || background && !DirectMedia.enabled(signaling)) return;
         JsonObject sources = sourceState.sources();
-        if (networkPaused) return;
         for (String target : new ArrayList<>(subscriptions.keySet())) {
             var subscription = subscriptions.get(target);
+            subscription.peer().pausePresentation(background);
             if (!sources.has(target)
                     || !subscription.publication().equals(sources.get(target).getAsString())
                     || subscription.peer().failed()) {
@@ -686,7 +712,7 @@ public final class ScreenCallController implements AutoCloseable {
         }
         receivedLayers.keySet().retainAll(subscriptions.keySet());
         for (var source : sources.entrySet()) {
-            if (closed.get()) return;
+            if (closed.get() || background && !DirectMedia.enabled(signaling)) return;
             String target = source.getKey();
             if (target.equals(self.get()) || subscriptions.containsKey(target)) continue;
             ensureNative();
@@ -700,9 +726,11 @@ public final class ScreenCallController implements AutoCloseable {
                 body.addProperty("sdp", body.get("publication").getAsString().startsWith("d_") ? "direct" : peer.offer());
                 var reply = command("SCREEN_SUBSCRIBE", body, transport);
                 transport = reply.get("transport").getAsString();
+                peer.pausePresentation(background);
                 DirectMedia.received(signaling, peer, body, reply);
                 subscriptions.put(
                         target, new Subscription(source.getValue().getAsString(), transport, peer));
+                peer.pausePresentation(background);
                 receivedLayers.put(target, receiveLayer);
                 show("");
             } catch (Exception | LinkageError failure) {

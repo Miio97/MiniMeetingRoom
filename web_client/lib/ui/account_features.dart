@@ -402,9 +402,7 @@ Future<void> _openInbox(
       },
     );
     if (context.mounted) {
-      await showDialog<void>(
-        context: context,
-        builder: (_) => _Prejoin(
+      await _openPreview(context, _Prejoin(
           app: app,
           code: code,
           pin: '',

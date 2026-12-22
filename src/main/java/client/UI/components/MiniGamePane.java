@@ -108,7 +108,7 @@ public final class MiniGamePane extends BorderPane implements AutoCloseable {
         setBottom(footer);
         art.show(game.kind(), game.players(), game.winner());
         frame();
-        if (game.running(clock.getAsLong())) timer.start();
+        if (tabActive && game.running(clock.getAsLong())) timer.start();
     }
 
     private void header(String title) {
@@ -138,6 +138,7 @@ public final class MiniGamePane extends BorderPane implements AutoCloseable {
             var field = new TextField(aliases.getOrDefault(id, name));
             field.setId("game-name-" + id);
             field.setPromptText(name);
+            field.setMinWidth(0);
             field.setTextFormatter(new TextFormatter<>(change -> change.getControlNewText().length() <= 100 ? change : null));
             field.disableProperty().bind(choice.selectedProperty().not());
             field.textProperty().addListener((o, a, b) -> { aliases.put(id, b); validate(); });
@@ -155,17 +156,34 @@ public final class MiniGamePane extends BorderPane implements AutoCloseable {
         HBox.setHgrow(kind, Priority.ALWAYS);
         var unit = Ui.label("giây", "caption");
         unit.setMinWidth(Region.USE_PREF_SIZE);
-        var config = Ui.column(12, Ui.row(8, kind, seconds, unit),
+        var presets = Ui.row(6);
+        for (int duration : List.of(5, 10, 20, 30)) {
+            var preset = Ui.button(duration + "s", "small-button",
+                    () -> seconds.setText(String.valueOf(duration)));
+            preset.setAccessibleText(duration + " giây");
+            preset.setMaxWidth(Double.MAX_VALUE);
+            HBox.setHgrow(preset, Priority.ALWAYS);
+            preset.disableProperty().bind(seconds.textProperty().isEqualTo(String.valueOf(duration)));
+            presets.getChildren().add(preset);
+        }
+        var config = Ui.column(8, Ui.row(8, kind, seconds, unit), presets,
                 Ui.row(8, count, Ui.spacer(), selectAll), scroll, hint, start);
         config.setPrefWidth(360);
-        config.setMinWidth(310);
+        config.setMinWidth(0);
+        config.setMaxWidth(430);
+        HBox.setHgrow(config, Priority.SOMETIMES);
+        hint.setWrapText(true);
         config.getStyleClass().add("prejoin-settings");
         HBox.setHgrow(preview, Priority.ALWAYS);
         var content = new HBox(16, preview, config);
         preview.visibleProperty().bind(widthProperty().greaterThanOrEqualTo(730));
         preview.managedProperty().bind(preview.visibleProperty());
         content.setAlignment(javafx.geometry.Pos.CENTER);
-        setCenter(content);
+        var viewport = Ui.scroll(content);
+        viewport.setFitToWidth(true);
+        viewport.setFitToHeight(true);
+        viewport.setMinSize(0, 0);
+        setCenter(viewport);
         validate();
     }
 
@@ -216,6 +234,16 @@ public final class MiniGamePane extends BorderPane implements AutoCloseable {
             long left = (round.startsAt() + round.seconds() * 1000L - now + 999) / 1000;
             status.setText(round.players().size() + " người chơi  ·  " +
                     (now < round.startsAt() ? "Sẵn sàng" : "Còn " + left + " giây"));
+        }
+    }
+
+    private boolean tabActive = true;
+    public void tabActive(boolean active) {
+        tabActive = active;
+        timer.stop();
+        if (active && round != null && !editing && round.kind() != null) {
+            frame();
+            if (round.running(clock.getAsLong())) timer.start();
         }
     }
 

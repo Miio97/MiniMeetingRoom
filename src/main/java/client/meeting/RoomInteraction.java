@@ -41,6 +41,7 @@ public final class RoomInteraction {
         default void hands(Set<String> ids) {}
         default void reaction(String participantId, String kind) {}
         default void stroke(Stroke stroke, int fromIndex) {}
+        default void cursor(String participant, double x, double y) {}
         default void permissions(boolean open, Set<String> editors) {}
         default void redraw() {}
         default void document(JsonObject document) {}
@@ -244,6 +245,8 @@ public final class RoomInteraction {
                 case "HAND_CHANGED" -> setHands(b.getAsJsonArray("raised"));
                 case "REACTION" -> listeners.forEach(l ->
                         l.reaction(b.get("participantId").getAsString(), b.get("kind").getAsString()));
+                case "WB_CURSOR" -> listeners.forEach(l -> l.cursor(b.get("participantId").getAsString(),
+                        b.get("x").getAsDouble(), b.get("y").getAsDouble()));
                 case "WB_STROKE" -> append(
                         b.get("id").getAsString(),
                         b.get("owner").getAsString(),

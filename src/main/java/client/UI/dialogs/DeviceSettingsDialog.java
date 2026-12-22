@@ -9,6 +9,15 @@ import javafx.scene.layout.VBox;
 import javafx.stage.Window;
 
 public final class DeviceSettingsDialog extends Dialog<Void> {
+    public DeviceSettingsDialog(Window owner, VBox details) {
+        this(owner);
+        var content = (VBox) getDialogPane().getContent();
+        content.getChildren().addFirst(details);
+        var scroll = Ui.scroll(content);
+        scroll.setPrefViewportHeight(Math.min(560, Math.max(200, owner.getHeight() - 210)));
+        getDialogPane().setContent(scroll);
+    }
+
     public DeviceSettingsDialog(Window owner) {
         this(owner, null, null, null, null);
     }

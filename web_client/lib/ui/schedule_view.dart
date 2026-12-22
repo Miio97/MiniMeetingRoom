@@ -124,7 +124,9 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
                 setState(() => failure = 'Nhập PIN phòng gồm 4–6 chữ số.');
                 return;
               }
-              await app.openSchedule(value, needsPin ? openingPin : '');
+              await app.launchRoom({
+                'action': 'schedule', 'code': value, 'pin': needsPin ? openingPin : '',
+              });
               if (mounted) Navigator.pop(context);
             }),
       child: Text(m['reserved'] == false ? 'Vào phòng' : 'Mở phòng'),

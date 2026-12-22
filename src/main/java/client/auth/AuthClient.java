@@ -62,6 +62,17 @@ public final class AuthClient {
         fixedTls = tls;
     }
 
+    public String roomLink(String code) throws IOException {
+        Settings settings = fixedSettings != null ? fixedSettings : Settings.load();
+        int port = Integer.parseInt(System.getenv().getOrDefault("MMR_WEB_PORT", "9443"));
+        if (port < 1 || port > 65535) throw new IllegalArgumentException("Invalid web port");
+        try {
+            return new java.net.URI("https", null, settings.host(), port, "/", "room=" + code, null).toASCIIString();
+        } catch (java.net.URISyntaxException ex) {
+            throw new IOException(ex);
+        }
+    }
+
     public String cacheServer() throws IOException {
         Settings settings = fixedSettings != null ? fixedSettings : Settings.load();
         return settings.host() + ":" + settings.port();

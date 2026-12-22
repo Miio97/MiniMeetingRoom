@@ -55,8 +55,13 @@ public final class RoomService implements AutoCloseable {
     private final PasswordHasher pins = new PasswordHasher();
     private final SecureRandom random = new SecureRandom();
     private final Map<String, LiveRoom> rooms = new LinkedHashMap<>();
+    private LocalDate peakDate;
+    private int peakRooms;
     private final Map<String, Member> connections = new LinkedHashMap<>();
-    private final java.util.Set<Long> joiningUsers = new java.util.HashSet<>();
+    private static final int MAX_ROOM_TABS = 5;
+    // Reserve a room slot while the database transaction runs outside the room lock.
+    private record Joining(long userId, long sessionId, String roomId) {}
+    private final Map<String, Joining> joining = new LinkedHashMap<>();
     private final Map<String, PendingHistory> pendingHistory =
             new java.util.concurrent.ConcurrentHashMap<>();
     private final ArrayDeque<List<RoomEvent>> outbound = new ArrayDeque<>();
@@ -200,6 +205,30 @@ public final class RoomService implements AutoCloseable {
         }
     }
 
+    public record RoomActivity(int open, int peak, long waiting) {}
+
+    public RoomActivity roomActivity() {
+        synchronized (lock) {
+            recordRoomPeak();
+            long waiting = rooms.values().stream().flatMap(room -> room.waiting.values().stream())
+                    .filter(w -> !w.approved && !w.rejected).count();
+            return new RoomActivity(rooms.size(), peakRooms, waiting);
+        }
+    }
+
+    // Called under lock on opening and before removal, including rooms spanning midnight.
+    private void recordRoomPeak() {
+        var today = LocalDate.ofInstant(clock.instant(), java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
+        peakRooms = today.equals(peakDate) ? Math.max(peakRooms, rooms.size()) : rooms.size();
+        peakDate = today;
+    }
+
+    private RoomSnapshot registerRoom(RoomRepository.StoredRoom stored) {
+        var live = rooms.computeIfAbsent(stored.roomId(), ignored -> new LiveRoom(stored, clock.instant()));
+        recordRoomPeak();
+        return snapshot(live);
+    }
+
     private static void requireAdmission() {
         if (server.admin.AdminPolicy.maintenance()) throw new RoomException("MAINTENANCE");
     }
@@ -290,9 +319,7 @@ public final class RoomService implements AutoCloseable {
                 if (stored.status() == RoomStatus.CLOSED || !epoch.equals(stored.epoch()))
                     return snapshot(new LiveRoom(stored, clock.instant()));
                 opening.commit(stored.roomId());
-                return snapshot(
-                        rooms.computeIfAbsent(
-                                stored.roomId(), ignored -> new LiveRoom(stored, clock.instant())));
+                return registerRoom(stored);
             }
         } finally {
             synchronized (lock) {
@@ -397,8 +424,7 @@ public final class RoomService implements AutoCloseable {
                     hash -> matchesPin(suppliedPin, hash), reserved, opening, clock.instant());
             synchronized (lock) {
                 opening.commit(room.roomId());
-                return snapshot(rooms.computeIfAbsent(
-                        room.roomId(), ignored -> new LiveRoom(room, clock.instant())));
+                return registerRoom(room);
             }
         } finally {
             synchronized (lock) {
@@ -452,7 +478,7 @@ public final class RoomService implements AutoCloseable {
                     room.stored.status(),
                     room.stored.locked(),
                     room.stored.capacity(),
-                    room.members.size());
+                    room.members.size(), room.stored.roomType());
         }
     }
 
@@ -493,9 +519,7 @@ public final class RoomService implements AutoCloseable {
             synchronized (lock) {
                 RoomRepository.StoredRoom stored = result.room();
                 opening.commit(stored.roomId());
-                return snapshot(
-                        rooms.computeIfAbsent(
-                                stored.roomId(), ignored -> new LiveRoom(stored, clock.instant())));
+                return registerRoom(stored);
             }
         } finally {
             synchronized (lock) {
@@ -568,22 +592,6 @@ public final class RoomService implements AutoCloseable {
                                 ? replaceableMember(principal, connectionId, stored.roomId())
                                 : null;
                 if (current == null && replaced == null) fleet.requireJoin(room.stored.roomId());
-                if (current == null) {
-                    for (LiveRoom other : rooms.values()) {
-                        pruneWaiting(other);
-                        Waiting waiting = other.waiting.get(principal.userId());
-                        if (waiting != null
-                                && (!other.stored.roomId().equals(stored.roomId())
-                                        || !waiting.connectionId.equals(connectionId))) {
-                            if (!other.stored.roomId().equals(stored.roomId())
-                                    || principal.sessionId() <= waiting.principal.sessionId())
-                                throw new RoomException(
-                                        principal.sessionId() < waiting.principal.sessionId()
-                                                ? "DEVICE_REPLACED"
-                                                : "ALREADY_IN_ROOM");
-                        }
-                    }
-                }
                 if (current == null
                         && replaced == null
                         && invitation == null && room.approval
@@ -678,11 +686,17 @@ public final class RoomService implements AutoCloseable {
                     && admitted.principal.sessionId() == principal.sessionId()
                     && admitted.principal.tokenHash().equals(principal.tokenHash()))
                 return new RoomJoinReply(admitted.participantId, snapshot(room));
+            if (admitted != null) throw new RoomException("ALREADY_IN_ROOM");
             Waiting waiting = room.waiting.get(principal.userId());
             if (waiting == null) throw new RoomException("ADMISSION_EXPIRED");
             if (waiting.principal.sessionId() != principal.sessionId()
                     || !waiting.principal.tokenHash().equals(principal.tokenHash()))
                 throw new RoomException("ADMISSION_FORBIDDEN");
+            requireFreeTransport(principal, connectionId, roomId);
+            if (waiting.connectionId.equals(connectionId)
+                    ? waiting.generation != generation
+                    : generation <= waiting.generation)
+                throw new RoomException("STALE_CONNECTION");
             waiting.connectionId = connectionId;
             waiting.generation = generation;
             if (waiting.rejected) {
@@ -727,13 +741,16 @@ public final class RoomService implements AutoCloseable {
             stored = room.stored;
             if (room.exit != null) throw new RoomException("SERVER_BUSY");
             if (!connections.containsKey(connectionId)) requireAdmission();
-            if (joiningUsers.contains(principal.userId())) throw new RoomException("SERVER_BUSY");
+            Member current = connections.get(connectionId);
+            if (current != null && (!current.roomId.equals(roomId) || current.generation != generation
+                    || current.principal.sessionId() != principal.sessionId()))
+                throw new RoomException("ALREADY_IN_ROOM");
             if (pendingHistory.size() >= HISTORY_BACKLOG
                     && connections.get(connectionId) == null)
                 throw new RoomException("HISTORY_UNAVAILABLE");
             replaced = replaceableMember(principal, connectionId, roomId);
             if (replaced == null && connections.get(connectionId) == null) fleet.requireJoin(roomId);
-            joiningUsers.add(principal.userId());
+            joining.put(connectionId, new Joining(principal.userId(), principal.sessionId(), roomId));
         }
         RoomRepository.JoinResult result = null;
         boolean installed = false;
@@ -845,7 +862,7 @@ public final class RoomService implements AutoCloseable {
             }
         } finally {
             synchronized (lock) {
-                joiningUsers.remove(principal.userId());
+                joining.remove(connectionId);
             }
             if (replaced == null && result != null && !result.replay() && !installed) {
                 persist(
@@ -862,17 +879,61 @@ public final class RoomService implements AutoCloseable {
 
     private Member replaceableMember(
             SessionPrincipal principal, String connectionId, String roomId) {
+        // An approved request may be both waiting and joining during the same transaction.
+        var otherRooms = new java.util.HashSet<String>();
+        Member replacement = null;
+        if (joining.containsKey(connectionId)) throw new RoomException("SERVER_BUSY");
+        for (Joining reservation : joining.values()) {
+            if (reservation.userId() != principal.userId()) continue;
+            if (reservation.roomId().equals(roomId) || reservation.sessionId() != principal.sessionId())
+                throw new RoomException("SERVER_BUSY");
+            otherRooms.add(reservation.roomId());
+        }
+        for (LiveRoom other : rooms.values()) {
+            if (!other.waiting.containsKey(principal.userId())) continue;
+            pruneWaiting(other);
+            Waiting pending = other.waiting.get(principal.userId());
+            if (pending == null) continue;
+            if (principal.sessionId() < pending.principal.sessionId())
+                throw new RoomException("DEVICE_REPLACED");
+            if (other.stored.roomId().equals(roomId)) {
+                if (pending.principal.sessionId() == principal.sessionId()
+                        && !pending.connectionId.equals(connectionId)) throw new RoomException("ALREADY_IN_ROOM");
+                continue;
+            }
+            if (pending.connectionId.equals(connectionId)
+                    || pending.principal.sessionId() != principal.sessionId())
+                throw new RoomException("ALREADY_IN_ROOM");
+            if (!pending.rejected) otherRooms.add(other.stored.roomId());
+        }
         for (Member existing : connections.values()) {
             if (existing.principal.userId() != principal.userId()
                     || existing.connectionId.equals(connectionId)) continue;
             if (principal.sessionId() < existing.principal.sessionId())
                 throw new RoomException("DEVICE_REPLACED");
-            if (!existing.roomId.equals(roomId)) throw new RoomException("ALREADY_IN_ROOM");
+            if (!existing.roomId.equals(roomId)) {
+                if (principal.sessionId() != existing.principal.sessionId())
+                    throw new RoomException("ALREADY_IN_ROOM");
+                otherRooms.add(existing.roomId);
+                continue;
+            }
             if (principal.sessionId() == existing.principal.sessionId())
                 throw new RoomException("ALREADY_JOINED");
-            return existing;
+            replacement = existing;
         }
-        return null;
+        if (otherRooms.size() >= MAX_ROOM_TABS) throw new RoomException("ROOM_TAB_LIMIT");
+        return replacement;
+    }
+
+    // Recovery may move a tab to a fresh transport, never onto a sibling's pending request.
+    private void requireFreeTransport(SessionPrincipal principal, String connectionId, String roomId) {
+        if (joining.containsKey(connectionId)) throw new RoomException("SERVER_BUSY");
+        for (LiveRoom other : rooms.values()) {
+            if (roomId.equals(other.stored.roomId())) continue;
+            Waiting pending = other.waiting.get(principal.userId());
+            if (pending != null && pending.connectionId.equals(connectionId))
+                throw new RoomException("ALREADY_IN_ROOM");
+        }
     }
 
     /** Cancel only the waiting request owned by this authenticated transport. */
@@ -1410,6 +1471,7 @@ public final class RoomService implements AutoCloseable {
                 Member existing = connections.get(connectionId);
                 if (existing != null && existing != member)
                     throw new RoomException("ALREADY_IN_ROOM");
+                requireFreeTransport(principal, connectionId, roomId);
                 String previous = member.connectionId;
                 if (previous.equals(connectionId)
                         ? member.generation != generation
@@ -1791,6 +1853,7 @@ public final class RoomService implements AutoCloseable {
             for (Member other : room.members.values()) connections.remove(other.connectionId);
             room.members.clear();
             room.waiting.clear();
+            recordRoomPeak();
             rooms.remove(member.roomId);
             fleet.release(member.roomId);
             chatRoomClosed(member.roomId);
@@ -1892,6 +1955,7 @@ public final class RoomService implements AutoCloseable {
             }
             for (LiveRoom room : new ArrayList<>(rooms.values())) {
                 if (room.stored.status() == RoomStatus.READY && !room.readyDeadline.isAfter(now)) {
+                    recordRoomPeak();
                     rooms.remove(room.stored.roomId());
                     fleet.release(room.stored.roomId());
                     persist(

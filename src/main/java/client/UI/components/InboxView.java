@@ -63,7 +63,7 @@ public final class InboxView {
 
     public static void open(SceneManager manager, boolean manage) {
         var scene = manager.stage().getScene();
-        if (scene != null && scene.getRoot() instanceof Workspace workspace) {
+        if (scene != null && manager.currentView() instanceof Workspace workspace) {
             var source = manage ? scene.getFocusOwner() : workspace.lookup(".inbox-bell");
             showInbox(manager, workspace, source == null ? workspace : source, manage, () -> {});
             return;
