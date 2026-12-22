@@ -532,17 +532,35 @@ void main() {
       expect(view.value, initial);
       await tap(find.byTooltip('Bút vẽ'));
       await tester.pumpAndSettle();
+      expect(find.text('4 px'), findsNothing);
+      await tap(find.byTooltip('Màu nét'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('#000000'), findsOneWidget);
+      expect(find.text('4 px'), findsNothing);
+      await tap(find.byTooltip('Độ dày nét'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('#000000'), findsNothing);
       await tap(find.text('4 px'));
       await tester.pumpAndSettle();
       await tap(find.text('8 px').last);
       await tester.pumpAndSettle();
       await tap(find.byTooltip('Văn bản'));
       await tester.pumpAndSettle();
+      await tap(find.byTooltip('Cỡ chữ'));
+      await tester.pumpAndSettle();
       await tap(find.text('24 px'));
       await tester.pumpAndSettle();
       await tap(find.text('36 px').last);
       await tester.pumpAndSettle();
       await tap(find.byTooltip('Bút vẽ'));
+      await tester.pumpAndSettle();
+      await tap(find.byTooltip('Tẩy'));
+      await tester.pumpAndSettle();
+      expect(find.text('8 px'), findsNothing);
+      expect(find.byTooltip('#000000'), findsNothing);
+      await tap(find.byTooltip('Bút vẽ'));
+      await tester.pumpAndSettle();
+      await tap(find.byTooltip('Độ dày nét'));
       await tester.pumpAndSettle();
       expect(find.text('8 px'), findsOneWidget);
       await tester.drag(
@@ -583,6 +601,8 @@ void main() {
       await tap(find.text('50%'));
       await tester.pumpAndSettle();
       await tap(find.byTooltip('Văn bản'));
+      await tester.pumpAndSettle();
+      await tap(find.byTooltip('Cỡ chữ'));
       await tester.pumpAndSettle();
       expect(find.text('36 px'), findsOneWidget);
       final editor = find.byKey(const ValueKey('whiteboard-text-editor'));
@@ -637,6 +657,8 @@ void main() {
       app.strokes.add(imageStroke);
       await tap(find.byTooltip('Chọn và di chuyển chữ hoặc ảnh'));
       await tester.pumpAndSettle();
+      // The footer may auto-hide while settling after the drag.
+      final area = tester.getSize(board);
       await tester.drag(
         board,
         const Offset(100, 50),
@@ -648,7 +670,6 @@ void main() {
       expect(move['text'], '42');
       expect(move['w'], closeTo(.1, .0001));
       expect(move['h'], closeTo(.1, .0001));
-      final area = tester.getSize(board);
       expect(move['x'], closeTo(.45 + 100 / (area.width * 2.5), .001));
       expect(move['y'], closeTo(.45 + 50 / (area.height * 2.5), .001));
       await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
@@ -658,32 +679,10 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.delete);
       expect(app.erased, ['img']);
       app.strokes.remove(imageStroke);
-      await tap(find.byTooltip('Tài liệu'));
-      await tester.pumpAndSettle();
-      expect(find.text('✓ Đã lưu'), findsOneWidget);
-      await tester.enterText(
-        find.byType(TextField).last,
-        'Thống nhất giao diện mới và các bước tiếp theo.',
-      );
-      await tap(find.byTooltip('Tài liệu'));
-      await tester.pumpAndSettle();
-      await tap(find.byTooltip('Tài liệu'));
-      await tester.pumpAndSettle();
-      expect(
-        find.text('Thống nhất giao diện mới và các bước tiếp theo.'),
-        findsOneWidget,
-      );
-      await render('document-mobile', const Size(390, 844));
-      await tester.enterText(
-        find.byType(TextField).last,
-        '# Biên bản\n- [ ] Phân công **thiết kế**',
-      );
-      await tester.pumpAndSettle();
-      expect(app.documentDraft?['text'], contains('- [ ] Phân công'));
-      await render('notes-preview', const Size(390, 844));
-      await tap(find.byTooltip('Bảng trắng'));
-      await tester.pumpAndSettle();
+      expect(find.byTooltip('Tài liệu'), findsNothing);
       await render('whiteboard-mobile', const Size(390, 844));
+      expect(find.byTooltip('Vừa nội dung'), findsOneWidget);
+      expect(find.byTooltip('Đóng bảng'), findsOneWidget);
       app.darkMode = true;
       await render('whiteboard-dark', const Size(1440, 900));
       await tap(find.byTooltip('Bảng trắng'));

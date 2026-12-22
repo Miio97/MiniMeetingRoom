@@ -307,6 +307,28 @@ Future<String> gatherOffer(
   return peer.localDescription!.sdp;
 }
 
+void _releaseStream(String kind, web.MediaStream? stream) {
+  if (stream == null) return;
+  if (kind == 'VIDEO') _stopEffects(stream);
+  for (final track in stream.getTracks().toDart) {
+    track.stop();
+  }
+}
+
+// A permission prompt, effects initialization, or ICE gathering can outlive
+// the tab switch. Own any captured tracks even before the offer is accepted.
+class _PendingPublisher {
+  final String kind;
+  web.MediaStream? stream;
+  web.RTCPeerConnection? connection;
+  _PendingPublisher(this.kind);
+
+  void close() {
+    connection?.close();
+    _releaseStream(kind, stream);
+  }
+}
+
 class _Peer {
   final web.RTCPeerConnection connection;
   final String transport;
@@ -332,10 +354,14 @@ class _Peer {
     monitor?.callAsFunction();
     monitor = null;
     connection.close();
-    if (kind == 'VIDEO' && stream != null) _stopEffects(stream!);
-    for (final track
-        in stream?.getTracks().toDart ?? <web.MediaStreamTrack>[]) {
-      track.stop();
+    _releaseStream(kind, stream);
+  }
+
+  // Direct peers share one SDP offer for the lifetime of a publication.
+  // Recreating a receiver would send a second answer to a stable peer.
+  void receiving(bool enabled) {
+    for (final track in stream?.getTracks().toDart ?? <web.MediaStreamTrack>[]) {
+      track.enabled = enabled;
     }
   }
 }
@@ -453,7 +479,7 @@ class BrowserMedia extends MeetingMedia {
   JsonMap? _desiredSources;
   Timer? _subscriptionRetry;
   int _retryAttempt = 0;
-  bool _reconciling = false;
+  int? _reconciling;
   int _epoch = 0;
   String? _notice;
   bool _disposed = false;
@@ -618,6 +644,7 @@ class BrowserMedia extends MeetingMedia {
   @override
   void dispose() {
     _disposed = true;
+    _closePending();
     _stopAutoVideo?.callAsFunction();
     _stopAutoVideo = null;
     _watchdog?.cancel();
@@ -659,9 +686,85 @@ class BrowserMedia extends MeetingMedia {
     );
   }
 
+  bool _foreground = true;
+  int _focusEpoch = 0;
+  final _resumeKinds = <String>{};
+  final _opening = <String, _PendingPublisher>{};
+  _Peer? _pendingReceiver;
+
+  void _closePending() {
+    for (final pending in _opening.values) {
+      pending.close();
+    }
+    _opening.clear();
+    _pendingReceiver?.close();
+    _pendingReceiver = null;
+  }
+
+  void _unsubscribe(String kind, List<String> transports) {
+    if (!signal.connected) return;
+    unawaited(
+      signal
+          .request('${kind}_UNSUBSCRIBE', {'transports': transports})
+          .catchError((Object _) => <String, dynamic>{}),
+    );
+  }
+
+  @override
+  Future<void> roomFocus(bool active) async {
+    if (_disposed || _foreground == active) return;
+    _foreground = active;
+    final focus = ++_focusEpoch;
+    final epoch = _epoch;
+    final pending = _pendingReceiver;
+    if (pending != null) {
+      if (pending.direct) {
+        pending.receiving(active);
+      } else if (!active) {
+        pending.close();
+        _feeds.remove('${pending.kind}-${pending.participant}');
+      }
+    }
+    for (final peer in _subscribers.values.where((p) => p.direct)) {
+      peer.receiving(active);
+    }
+    if (!active) {
+      // Detach capture synchronously before any signaling awaits. Screen share
+      // and its system-audio track remain owned by their original room.
+      for (final kind in ['AUDIO', 'VIDEO']) {
+        _opening.remove(kind)?.close();
+      }
+      _resumeKinds
+        ..clear()
+        ..addAll(_publishers.keys.where((k) => k == 'AUDIO' || k == 'VIDEO'));
+      final stops = [for (final kind in _resumeKinds.toList()) stop(kind)];
+      _subscriptionRetry?.cancel();
+      final retired = <String, List<String>>{};
+      _subscribers.removeWhere((key, peer) {
+        if (peer.direct) return false;
+        peer.close();
+        _feeds.remove(key);
+        (retired[peer.kind] ??= []).add(peer.transport);
+        return true;
+      });
+      retired.forEach(_unsubscribe);
+      notifyListeners();
+      await Future.wait(stops);
+    } else {
+      if (_desiredSources != null) unawaited(_reconcile(_desiredSources!));
+      for (final kind in _resumeKinds.toList()) {
+        if (focus != _focusEpoch || epoch != _epoch || !signal.connected) break;
+        // The host can revoke one device while the other is starting.
+        if (_resumeKinds.remove(kind) && !_publishers.containsKey(kind)) {
+          await toggle(kind);
+        }
+      }
+    }
+  }
+
   @override
   Future<void> toggle(String kind) async {
-    if (!_toggling.add(kind)) return;
+    if (_disposed || !_foreground || !_toggling.add(kind)) return;
     try {
       if (_publishers.containsKey(kind)) {
         await stop(kind);
@@ -675,6 +778,15 @@ class BrowserMedia extends MeetingMedia {
 
   Future<void> _publish(String kind, web.MediaStream? retained) async {
     final epoch = _epoch;
+    final focus = _focusEpoch;
+    if (_disposed || (!_foreground && (kind != 'SCREEN' || retained == null))) {
+      _releaseStream(kind, retained);
+      return;
+    }
+    final pending = _PendingPublisher(kind);
+    _opening[kind] = pending;
+    bool cancelled() => epoch != _epoch || _opening[kind] != pending ||
+        (kind != 'SCREEN' && focus != _focusEpoch);
     web.MediaStream? stream;
     web.RTCPeerConnection? peer;
     bool attempted = false, simulcast = false;
@@ -718,11 +830,16 @@ class BrowserMedia extends MeetingMedia {
                       ),
                     )
                     .toDart);
+      pending.stream = stream;
+      if (cancelled()) throw const MeetingException('MEDIA_CLOSED');
       if (kind == 'VIDEO' && retained == null) {
         stream = await _cameraWithEffects(stream).toDart;
+        pending.stream = stream;
       }
-      if (epoch != _epoch) throw const MeetingException('MEDIA_CLOSED');
+      if (cancelled()) throw const MeetingException('MEDIA_CLOSED');
       peer = await _createPeer();
+      pending.connection = peer;
+      if (cancelled()) throw const MeetingException('MEDIA_CLOSED');
       for (final track
           in (kind == 'SCREEN' ? stream.getVideoTracks() : stream.getTracks())
               .toDart) {
@@ -734,14 +851,14 @@ class BrowserMedia extends MeetingMedia {
       }
       final id = newId();
       final sdp = await gatherOffer(peer);
-      if (epoch != _epoch) throw const MeetingException('MEDIA_CLOSED');
+      if (cancelled()) throw const MeetingException('MEDIA_CLOSED');
       attempted = true;
       final answer = await signal.request('${kind}_PUBLISH', {
         'sdp': sdp,
         if (simulcast) 'simulcast': true,
         if (_personal) 'direct': true,
       }, id: id);
-      if (epoch != _epoch) throw const MeetingException('MEDIA_CLOSED');
+      if (cancelled()) throw const MeetingException('MEDIA_CLOSED');
       if (answer['direct'] != true) {
         await peer
             .setRemoteDescription(
@@ -752,6 +869,7 @@ class BrowserMedia extends MeetingMedia {
             )
             .toDart;
       }
+      if (cancelled()) throw const MeetingException('MEDIA_CLOSED');
       final transport = answer['transport'] as String? ?? id;
       final owned = _Peer(peer, transport, transport, 'self', kind, stream);
       owned.simulcast = simulcast;
@@ -789,8 +907,11 @@ class BrowserMedia extends MeetingMedia {
         try {
           await _shareAudio(stream, owned, epoch);
         } catch (_) {
-          _notice = 'Đang chia sẻ hình. Chưa kết nối được âm thanh màn hình.';
+          if (_publishers[kind] == owned) {
+            _notice = 'Đang chia sẻ hình. Chưa kết nối được âm thanh màn hình.';
+          }
         }
+        if (cancelled() || _publishers[kind] != owned) return;
       }
       peer.onconnectionstatechange = ((web.Event _) {
         if (owned.connection.connectionState == 'failed' &&
@@ -820,18 +941,21 @@ class BrowserMedia extends MeetingMedia {
       }
       notifyListeners();
     } catch (error) {
-      peer?.close();
-      if (kind == 'VIDEO' && stream != null) _stopEffects(stream);
-      for (final track
-          in stream?.getTracks().toDart ?? <web.MediaStreamTrack>[]) {
-        track.stop();
+      pending.close();
+      if (peer != null && _publishers[kind]?.connection == peer) {
+        _publishers.remove(kind)?.close();
+        _feeds.remove('local-$kind');
       }
-      if (attempted && signal.connected && epoch == _epoch) {
+      if (attempted && signal.connected && epoch == _epoch &&
+          !_publishers.containsKey(kind) &&
+          (_opening[kind] == pending || !_opening.containsKey(kind))) {
         try {
           await signal.request('${kind}_STOP', {});
         } catch (_) {}
       }
-      throw MeetingException('MEDIA_FAILED', _captureError(error));
+      if (!cancelled()) throw MeetingException('MEDIA_FAILED', _captureError(error));
+    } finally {
+      if (_opening[kind] == pending) _opening.remove(kind);
     }
   }
 
@@ -892,17 +1016,19 @@ class BrowserMedia extends MeetingMedia {
 
   @override
   Future<void> stop(String kind, {bool notifyServer = true}) async {
+    if (!notifyServer) _resumeKinds.remove(kind);
+    _opening.remove(kind)?.close();
     if (kind == 'VIDEO') {
       _stopAutoVideo?.callAsFunction();
       _stopAutoVideo = null;
       _network = null;
     }
-    if (kind == 'SCREEN') {
-      await stop('SCREEN_AUDIO', notifyServer: notifyServer);
-    }
     _publishers.remove(kind)?.close();
     _feeds.remove('local-$kind');
     notifyListeners();
+    if (kind == 'SCREEN') {
+      await stop('SCREEN_AUDIO', notifyServer: notifyServer);
+    }
     if (notifyServer && signal.connected) {
       await signal.request('${kind}_STOP', {});
     }
@@ -918,6 +1044,7 @@ class BrowserMedia extends MeetingMedia {
 
   void _retrySubscriptions(int epoch) {
     if (epoch != _epoch ||
+        (!_foreground && !_personal) ||
         !signal.connected ||
         _subscriptionRetry?.isActive == true) {
       return;
@@ -932,17 +1059,26 @@ class BrowserMedia extends MeetingMedia {
   }
 
   Future<void> _reconcile(JsonMap sources) async {
+    // Keep only the latest SFU snapshot while hidden. Direct calls must still
+    // answer new offers so the sending peer does not report an ICE failure.
+    if (_disposed || (!_foreground && !_personal)) return;
     _latest = sources;
-    if (_reconciling) return;
-    _reconciling = true;
+    // A slow ICE offer from the last visit must not block the current visit.
+    // A personal call has a single continuous negotiation across visits.
+    final cycle = _personal ? -1 : _focusEpoch;
+    if (_reconciling == cycle) return;
+    _reconciling = cycle;
     final epoch = _epoch;
+    bool current() => epoch == _epoch && (cycle == -1 || cycle == _focusEpoch);
     try {
-      while (_latest != null && epoch == _epoch) {
+      while (_latest != null && current()) {
+        final focus = _focusEpoch;
         final latest = _latest!;
         _latest = null;
         final wanted =
             <String, ({String participant, String publication, String kind})>{};
         for (final kind in ['AUDIO', 'SCREEN_AUDIO', 'SCREEN', 'VIDEO']) {
+          if (!_foreground && !_personal) break;
           final entries = (latest[kind] as JsonMap? ?? {}).entries;
           for (final entry
               in (kind == 'VIDEO'
@@ -960,6 +1096,7 @@ class BrowserMedia extends MeetingMedia {
           }
         }
         for (final key in _subscribers.keys.toList()) {
+          if (!_subscribers.containsKey(key)) continue;
           if (_subscribers[key]!.publication == wanted[key]?.publication) {
             final peer = _subscribers[key]!;
             if (peer.direct) continue;
@@ -975,10 +1112,11 @@ class BrowserMedia extends MeetingMedia {
                   'layer': layer,
                 });
               } catch (_) {
+                if (!current()) break;
                 _retrySubscriptions(epoch);
                 continue;
               }
-              if (epoch != _epoch) break;
+              if (epoch != _epoch || focus != _focusEpoch) break;
               peer.layer = layer;
               peer.monitor = _receiveQuality(
                 peer.connection,
@@ -998,27 +1136,28 @@ class BrowserMedia extends MeetingMedia {
           final old = _subscribers.remove(key)!;
           old.close();
           _feeds.remove(key);
-          try {
-            await signal.request('${old.kind}_UNSUBSCRIBE', {
-              'transports': [old.transport],
-            });
-          } catch (_) {}
+          if (!old.direct) _unsubscribe(old.kind, [old.transport]);
         }
         for (final entry in wanted.entries) {
-          if (_subscribers.containsKey(entry.key) || epoch != _epoch) continue;
+          if (!current()) break;
+          if (_subscribers.containsKey(entry.key)) continue;
           final target = entry.value;
+          final direct = target.publication.startsWith('d_');
+          bool stale() => epoch != _epoch ||
+              (!direct && (!_foreground || focus != _focusEpoch));
+          if (stale()) break;
           final layer = target.kind == 'VIDEO' && target.participant != _focus
               ? _galleryLayer
               : 'high';
           web.RTCPeerConnection? peer;
           final id = newId();
+          bool attempted = false;
           try {
             peer = await _createPeer();
-            if (epoch != _epoch) {
+            if (stale()) {
               peer.close();
               break;
             }
-            final direct = target.publication.startsWith('d_');
             if (!direct) {
               peer.addTransceiver(
                 (['AUDIO', 'SCREEN_AUDIO'].contains(target.kind)
@@ -1035,6 +1174,7 @@ class BrowserMedia extends MeetingMedia {
               target.participant,
               target.kind,
             );
+            _pendingReceiver = owned;
             peer.onconnectionstatechange = ((web.Event _) {
               if (owned.connection.connectionState == 'failed' &&
                   _subscribers[entry.key] == owned) {
@@ -1056,10 +1196,11 @@ class BrowserMedia extends MeetingMedia {
               }
             }).toJS;
             peer.ontrack = ((web.RTCTrackEvent event) {
-              if (epoch != _epoch) {
+              if (stale() || (_pendingReceiver != owned && _subscribers[entry.key] != owned)) {
                 event.track.stop();
                 return;
               }
+              event.track.enabled = _foreground;
               final stream = web.MediaStream([event.track].toJS);
               owned.stream = stream;
               _feeds[entry.key] = MediaFeed(
@@ -1074,20 +1215,18 @@ class BrowserMedia extends MeetingMedia {
               notifyListeners();
             }).toJS;
             final sdp = direct ? 'direct' : await gatherOffer(peer);
-            if (epoch != _epoch) {
+            if (stale()) {
               peer.close();
               break;
             }
+            attempted = true;
             final answer = await signal.request('${target.kind}_SUBSCRIBE', {
               'source': target.participant,
               'publication': target.publication,
               'layer': layer,
               'sdp': sdp,
             }, id: id);
-            if (epoch != _epoch) {
-              peer.close();
-              break;
-            }
+            if (stale()) throw const MeetingException('MEDIA_CLOSED');
             await peer
                 .setRemoteDescription(
                   web.RTCSessionDescriptionInit(
@@ -1096,10 +1235,7 @@ class BrowserMedia extends MeetingMedia {
                   ),
                 )
                 .toDart;
-            if (epoch != _epoch) {
-              owned.close();
-              break;
-            }
+            if (stale()) throw const MeetingException('MEDIA_CLOSED');
             if (direct) {
               final response = await gatherOffer(peer, answering: true);
               if (epoch != _epoch) {
@@ -1136,14 +1272,9 @@ class BrowserMedia extends MeetingMedia {
           } catch (failure) {
             peer?.close();
             if (epoch != _epoch) break;
+            if (attempted && !direct) _unsubscribe(target.kind, [id]);
+            if (stale()) break;
             _feeds.remove(entry.key);
-            if (epoch == _epoch && signal.connected) {
-              try {
-                await signal.request('${target.kind}_UNSUBSCRIBE', {
-                  'transports': [id],
-                });
-              } catch (_) {}
-            }
             if (failure is! MeetingException ||
                 const {
                   'MEDIA_BUSY',
@@ -1158,12 +1289,14 @@ class BrowserMedia extends MeetingMedia {
               _retrySubscriptions(epoch);
             }
             _notice = 'Một luồng media chưa kết nối được. Đang chờ cập nhật để thử lại.';
+          } finally {
+            if (_pendingReceiver?.connection == peer) _pendingReceiver = null;
           }
         }
-        notifyListeners();
+        if (current()) notifyListeners();
       }
     } finally {
-      if (epoch == _epoch) _reconciling = false;
+      if (epoch == _epoch && _reconciling == cycle) _reconciling = null;
     }
   }
 
@@ -1181,9 +1314,11 @@ class BrowserMedia extends MeetingMedia {
     _visible = null;
     _focus = null;
     _epoch++;
+    _resumeKinds.clear();
+    _closePending();
     _subscriptionRetry?.cancel();
     _desiredSources = null;
-    _reconciling = false;
+    _reconciling = null;
     _latest = null;
     for (final peer in [..._publishers.values, ..._subscribers.values]) {
       peer.close();
@@ -1326,4 +1461,53 @@ void desktopNotice(String title, String detail) {
       web.Notification(title, web.NotificationOptions(body: detail));
     }
   } catch (_) {}
+}
+
+bool get meetingFullscreen => web.document.fullscreenElement != null ||
+    web.window.matchMedia('(display-mode: fullscreen)').matches;
+
+const _launchKey = 'minimeeting-room-launch';
+
+JsonMap? takeRoomLaunch() {
+  try {
+    final storage = web.window.sessionStorage;
+    final raw = storage.getItem(_launchKey);
+    if (raw == null) return null;
+    storage.removeItem(_launchKey);
+    return jsonDecode(raw) as JsonMap;
+  } catch (_) {
+    return null;
+  }
+}
+
+void openBrowserRoom(JsonMap request) {
+  final code = request['code'];
+  final target = code == null ? '_blank' : 'minimeeting-room-$code';
+  final child = web.window.open('', target);
+  if (child == null) {
+    throw const MeetingException('POPUP_BLOCKED',
+        'Hãy cho phép MiniMeeting mở tab mới rồi thử lại.');
+  }
+  if (child.location.href != 'about:blank') {
+    child.focus();
+    return;
+  }
+  try {
+    // Only the new tab receives the one-shot request. Keep PINs out of URLs.
+    child.sessionStorage.setItem(_launchKey, jsonEncode(request));
+    child.location.replace('${Uri.base.origin}${Uri.base.path}');
+  } catch (_) {
+    child.close();
+    throw const MeetingException('TAB_FAILED', 'Không thể mở phòng trong tab mới.');
+  }
+}
+
+void setRoomTabName(String? code) {
+  web.window.name = code == null ? '' : 'minimeeting-room-$code';
+}
+
+void bindBrowserRoom(Future<void> Function(bool) focus) {
+  void update() => unawaited(focus(!web.document.hidden));
+  web.document.addEventListener('visibilitychange', update.toJS);
+  if (web.document.hidden) update();
 }

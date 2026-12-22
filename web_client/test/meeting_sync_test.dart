@@ -5,7 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart'
-    show FilledButton, Icons, ListTile;
+    show FilledButton, ListTile;
 import 'package:minimeeting_web/core/api_client.dart';
 import 'package:minimeeting_web/media/meeting_media.dart';
 
@@ -214,6 +214,49 @@ void main() {
           )
           ..config = {'signalingUrl': 'wss://meeting.test'}
           ..user = {'id': 1, 'displayName': 'self'};
+  });
+
+  Future<void> tap(WidgetTester tester, String title) async {
+    await tester.tap(find.text(title).first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+  }
+
+  Future<void> open(WidgetTester tester, String code) async {
+    await tester.enterText(find.byType(EditableText).first, code);
+    await tap(tester, 'Tham gia');
+  }
+
+  testWidgets('Browser launch leaves the lobby in place for codes and links', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final requests = <JsonMap>[];
+    app.openRoomTab = requests.add;
+    await tester.pumpWidget(MeetingApp(controller: app));
+    for (final input in ['MMR-ABCDEFGHJKLMNPQR', 'https://meeting.test/?room=MMR-ABCDEFGHJKLMNPQS']) {
+      await open(tester, input);
+      await tap(tester, 'Vào phòng họp');
+      expect(app.room, isNull);
+      expect(find.byKey(const ValueKey('room-tab-strip')), findsNothing);
+      expect(find.text('Tham gia'), findsWidgets);
+    }
+    expect(requests.map((r) => r['code']), ['MMR-ABCDEFGHJKLMNPQR', 'MMR-ABCDEFGHJKLMNPQS']);
+    expect(requests.every((r) => r['account'] == 1 && r['action'] == 'join'), isTrue);
+    expect(signal.sent('JOIN_ROOM'), isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  test('A tab cannot join with another account', () async {
+    await expectLater(app.enterRoom({'action': 'join', 'account': 2}),
+        throwsA(isA<MeetingException>()));
+    expect(signal.sent('JOIN_ROOM'), isEmpty);
+  });
+
+  test('Tab visibility controls the foreground media state', () async {
+    await app.focusRoom(false);
+    expect(app.roomForeground, isFalse);
+    await app.focusRoom(true);
+    expect(app.roomForeground, isTrue);
   });
 
   test('Reload restores the saved session and logout clears it', () async {
@@ -593,6 +636,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(clipboard, 'CODE');
       expect(find.text('Đã sao chép mã phòng'), findsOneWidget);
+      await tester.tap(find.byTooltip('Sao chép liên kết mời'));
+      await tester.pumpAndSettle();
+      expect(clipboard, 'https://meeting.test/?room=CODE');
       expect(find.byTooltip('Đóng thông báo'), findsNWidgets(3));
       await tester.pump(const Duration(seconds: 7));
       expect(find.byTooltip('Đóng thông báo'), findsOneWidget);
@@ -1011,6 +1057,15 @@ void main() {
     final board = Completer<JsonMap>();
     signal.replies['INTERACTION_SYNC'] = (_) => board.future;
     final opening = app.setBoardOpen(true);
+    signal.push('WB_CURSOR', {'participantId': 'peer', 'x': .25, 'y': .75});
+    await Future<void>.delayed(Duration.zero);
+    expect(app.boardCursor.value?['x'], .25);
+    expect(app.strokes, isEmpty);
+    app.roomForeground = false;
+    signal.push('WB_CURSOR', {'participantId': 'peer', 'x': .8, 'y': .75});
+    await Future<void>.delayed(Duration.zero);
+    expect(app.boardCursor.value?['x'], .25);
+    app.roomForeground = true;
     final chunk = {
       'id': 'p',
       'kind': 'PEN',
@@ -1276,7 +1331,7 @@ void main() {
   );
 
   testWidgets(
-    'Compact rails center real participants and layout selector stays in footer',
+    'Compact rails center participants without manual layout or document tools',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(1200, 800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -1293,7 +1348,8 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(find.byKey(const ValueKey('meeting-recording')), findsNothing);
         final selector = find.byKey(const ValueKey('meeting-layout'));
-        expect(selector, layout == 'MEETING' ? findsOneWidget : findsNothing);
+        expect(selector, findsNothing);
+        expect(find.byTooltip('Tài liệu'), findsNothing);
         final thumbnail = find.byKey(const ValueKey('thumbnail-guest'));
         if (layout == 'MEETING') {
           expect(media.focus, 'self');

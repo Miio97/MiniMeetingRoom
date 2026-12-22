@@ -1890,6 +1890,20 @@ public final class MeetingSession implements AutoCloseable {
         String expectedRoom =
                 active != null ? active.roomId() : preview == null ? null : preview.roomId();
         if (!Objects.equals(expectedRoom, message.roomId())) return;
+        if (active != null && "PUBLISH_STOPPED".equals(message.type())) {
+            var body = message.body();
+            var controller = video;
+            if (controller != null && body.has("participantId") && body.has("kind")
+                    && body.has("reason") && "HOST_STOP".equals(body.get("reason").getAsString())
+                    && body.get("participantId").getAsString().equals(self)) {
+                String kind = body.get("kind").getAsString();
+                if ("AUDIO".equals(kind) || "VIDEO".equals(kind)) {
+                    javafx.application.Platform.runLater(() -> {
+                        if (video == controller) controller.hostStopped(kind);
+                    });
+                }
+            }
+        }
         if ("ADMISSION_CHANGED".equals(message.type())) {
             acceptAdmission(connection, message.body());
             return;

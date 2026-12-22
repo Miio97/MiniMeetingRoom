@@ -7,4 +7,9 @@ public record RoomPreview(
         RoomStatus status,
         boolean locked,
         int capacity,
-        int participantCount) {}
+        int participantCount, RoomType roomType) {
+    public RoomPreview(String id, String code, String name, RoomStatus status,
+            boolean locked, int capacity, int count) {
+        this(id, code, name, status, locked, capacity, count, RoomType.MEETING);
+    }
+}

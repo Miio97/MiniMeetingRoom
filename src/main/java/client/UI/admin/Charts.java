@@ -21,8 +21,9 @@ final class Charts extends Region {
         this.data = data;
         this.unit = unit;
         getChildren().add(canvas);
-        setMinSize(100, 170);
-        setPrefHeight(195);
+        if (data != null) getStyleClass().add("growth-chart");
+        setMinSize(100, data == null ? 115 : 82);
+        setPrefHeight(145);
     }
 
     void update(int count, int capacity) {
@@ -40,23 +41,25 @@ final class Charts extends Region {
         g.clearRect(0, 0, w, h);
         g.setTextAlign(TextAlignment.CENTER);
         g.setFont(Font.font("Segoe UI", 12));
-        if (data == null) gauge(g, w, h);
-        else if (data.size() > 1) growth(g, w, h);
+        boolean light = getScene() != null && getScene().getRoot().getStyleClass().contains("light-mode");
+        if (data == null) gauge(g, w, h, light);
+        else if (data.size() > 1) growth(g, w, h, light);
     }
 
-    private void growth(GraphicsContext g, double w, double h) {
-        double top = 16, bottom = h - 30;
-        int max = 4;
+    private void growth(GraphicsContext g, double w, double h, boolean light) {
+        double top = 20, bottom = h - 25;
+        int max = 1;
         for (var e : data) max = Math.max(max, e.getAsJsonObject().get("count").getAsInt());
-        max = (int) Math.ceil(max / 4.0) * 4;
+        int intervals = Math.min(4, max);
+        max = (int) Math.ceil((double) max / intervals) * intervals;
         g.setLineWidth(1);
         g.setLineDashes(3, 5);
-        g.setStroke(Color.web("#5f756c", .27));
-        g.setFill(Color.web("#405950"));
-        for (int i = 0; i <= 4; i++) {
-            double y = bottom - (bottom - top) * i / 4;
+        g.setStroke(Color.web(light ? "#5f756c" : "#bad0c7", .27));
+        g.setFill(Color.web(light ? "#405950" : "#bad0c7"));
+        for (int i = 0; i <= intervals; i++) {
+            double y = bottom - (bottom - top) * i / intervals;
             g.strokeLine(39, y, w - 18, y);
-            int v = i * max / 4;
+            int v = i * (max / intervals);
             g.fillText(v >= 10000 ? v / 1000 + "k" : "" + v, 16, y + 4);
         }
         g.setLineDashes();
@@ -85,7 +88,7 @@ final class Charts extends Region {
             double x = 39 + dx * i;
             g.bezierCurveTo(x - dx * .53, yy[i - 1], x - dx * .47, yy[i], x, yy[i]);
         }
-        g.setStroke(Color.web("#168367"));
+        g.setStroke(Color.web(light ? "#168367" : "#6adeb1"));
         g.setLineWidth(2.8);
         g.stroke();
         g.lineTo(w - 21, bottom);
@@ -108,27 +111,29 @@ final class Charts extends Region {
             g.fillOval(x - 5, yy[i] - 5, 10, 10);
             g.setFill(Color.web("#18735f"));
             g.fillOval(x - 3, yy[i] - 3, 6, 6);
+            g.setFill(Color.web(light ? "#18735f" : "#99eabe"));
             if (yy[i] < bottom)
                 g.fillText(data.get(i).getAsJsonObject().get("count").getAsString(), x, yy[i] - 9);
         }
     }
 
-    private void gauge(GraphicsContext g, double w, double h) {
-        double r = Math.min(w / 2 - 24, h - 76), x = w / 2, y = (h + r - 39) / 2;
+    private void gauge(GraphicsContext g, double w, double h, boolean light) {
+        boolean small = h < 155;
+        double r = Math.min(w / 2 - 24, h - (small ? 58 : 74)), x = w / 2, y = (h + r - (small ? 18 : 26)) / 2;
         double ratio = limit > 0 ? Math.min(1, (double) used / limit) : 0;
-        g.setStroke(Color.web("#49635a", .65));
+        g.setStroke(Color.web(light ? "#49635a" : "#bad0c7", .65));
         g.setLineWidth(1.2);
         for (int i = 0; i <= 20; i++) {
             double a = Math.PI * i / 20,
                     dx = Math.cos(a),
                     dy = -Math.sin(a),
-                    len = i % 5 == 0 ? 21 : 16;
+                    len = (i % 5 == 0 ? 21 : 16) - (small ? 4 : 0);
             g.strokeLine(
-                    x + dx * (r + 12), y + dy * (r + 12), x + dx * (r + len), y + dy * (r + len));
+                    x + dx * (r + 9), y + dy * (r + 9), x + dx * (r + len), y + dy * (r + len));
         }
         g.setLineCap(StrokeLineCap.ROUND);
-        g.setLineWidth(15);
-        g.setStroke(Color.web("#ffffff", .78));
+        g.setLineWidth(small ? 11 : 15);
+        g.setStroke(Color.web(light ? "#dfeae5" : "#426459"));
         g.strokeArc(x - r, y - r, r * 2, r * 2, 0, 180, ArcType.OPEN);
         g.setStroke(
                 new LinearGradient(
@@ -142,17 +147,17 @@ final class Charts extends Region {
                         new Stop(.65, Color.web("#2b9567")),
                         new Stop(1, Color.web("#e09756"))));
         if (ratio > 0) g.strokeArc(x - r, y - r, r * 2, r * 2, 180, -180 * ratio, ArcType.OPEN);
-        g.setFill(Color.web("#121c1a"));
+        g.setFill(Color.web(light ? "#121c1a" : "#f0faf6"));
         g.save();
         g.translate(x, y);
         g.rotate(ratio * 180 - 90);
         g.fillPolygon(new double[] {-5, 0, 5}, new double[] {0, -r * .82, 0}, 3);
         g.restore();
         g.setLineWidth(3);
-        g.setStroke(Color.WHITE);
+        g.setStroke(Color.web(light ? "#ffffff" : "#1b342d"));
         g.fillOval(x - 9, y - 9, 18, 18);
         g.strokeOval(x - 9, y - 9, 18, 18);
-        g.setFont(Font.font("Segoe UI", FontWeight.BOLD, 28));
-        g.fillText(limit == 0 ? "—" : Math.round(ratio * 100) + "%", x, y + 41);
+        g.setFont(Font.font("Segoe UI", FontWeight.BOLD, small ? 22 : 28));
+        g.fillText(limit == 0 ? "—" : Math.round(ratio * 100) + "%", x, y + (small ? 32 : 41));
     }
 }

@@ -33,12 +33,12 @@ class _MeetingState extends State<_Meeting> {
       watchingGame = inGame ? 0 : app.gameSession;
       if (inGame) {
         showPanel = false;
-        whiteboard = document = false;
+        whiteboard = false;
       }
     });
   }
 
-  bool showPanel = false, whiteboard = false, document = false, controls = true;
+  bool showPanel = false, whiteboard = false, controls = true;
   final chat = TextEditingController();
   final chatScroll = ScrollController();
   Timer? timer;
@@ -118,7 +118,7 @@ class _MeetingState extends State<_Meeting> {
       if (chatScroll.position.extentAfter < 80) app.loadOlderMessages();
     });
     timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() {});
+      if (mounted && app.roomForeground) setState(() {});
     });
   }
 
@@ -223,7 +223,7 @@ class _MeetingState extends State<_Meeting> {
           panel == 0 &&
           chatScroll.hasClients &&
           chatScroll.position.extentBefore < 40;
-      if (showPanel && panel == 0 && app.unreadChat > 0) {
+      if (app.roomForeground && showPanel && panel == 0 && app.unreadChat > 0) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted &&
               showPanel &&
@@ -236,7 +236,7 @@ class _MeetingState extends State<_Meeting> {
           }
         });
       }
-      final screen = inGame || whiteboard || document ? null : _screen;
+      final screen = inGame || whiteboard ? null : _screen;
       final shareInHeader = screen != null && c.maxWidth >= 1100;
       final recording = app.recordingIds('active').isNotEmpty ||
           app.recordingIds('paused').isNotEmpty;
@@ -282,7 +282,7 @@ class _MeetingState extends State<_Meeting> {
                             child: RepaintBoundary(
                               child: inGame
                                   ? Padding(
-                                      padding: const EdgeInsets.only(top: 76),
+                                      padding: EdgeInsets.only(top: 76),
                                       child: _MiniGame(
                                         app: app,
                                         key: ValueKey(app.game!['revision']),
@@ -293,12 +293,6 @@ class _MeetingState extends State<_Meeting> {
                                       app: app,
                                       onClose: () =>
                                           setState(() => whiteboard = false),
-                                    )
-                                  : document
-                                  ? _DocumentEditor(
-                                      app: app,
-                                      onClose: () =>
-                                          setState(() => document = false),
                                     )
                                   : _stage(shareInHeader),
                             ),
@@ -412,7 +406,7 @@ class _MeetingState extends State<_Meeting> {
                 left: 0,
                 right: 0,
                 bottom: 0,
-                height: 48,
+                height: whiteboard ? 8 : 48,
                 child: MouseRegion(
                   opaque: false,
                   onEnter: (_) => revealFooter(),
@@ -425,6 +419,7 @@ class _MeetingState extends State<_Meeting> {
                   ),
                 ),
               ),
+            if (!whiteboard && !showPanel)
             Positioned(
               top: 0,
               left: 0,
@@ -524,7 +519,7 @@ class _MeetingState extends State<_Meeting> {
                                                                     30,
                                                                     c.maxWidth -
                                                                         (narrow
-                                                                            ? 140
+                                                                            ? 188
                                                                             : 380),
                                                                   ),
                                                           ),
@@ -546,6 +541,27 @@ class _MeetingState extends State<_Meeting> {
                                               ),
                                             ),
                                           ),
+                                        ),
+                                        IconButton(
+                                          tooltip: 'Sao chép liên kết mời',
+                                          icon: const Icon(Icons.link_rounded, size: 20),
+                                          onPressed: () async {
+                                            final base = Uri.base;
+                                            final link = Uri.parse(
+                                              base.isScheme('https') || base.isScheme('http')
+                                                  ? base.origin
+                                                  : app.api.base.origin,
+                                            ).replace(
+                                              path: '/',
+                                              queryParameters: {'room': app.room!['joinCode'] as String},
+                                            );
+                                            try {
+                                              await Clipboard.setData(ClipboardData(text: link.toString()));
+                                              notifications.currentState?.linkCopied();
+                                            } catch (_) {
+                                              notifications.currentState?.copyFailed();
+                                            }
+                                          },
                                         ),
                                         if (shareInHeader)
                                           Expanded(
@@ -658,6 +674,7 @@ class _MeetingState extends State<_Meeting> {
               ),
             ),
             if (!shown) ...[
+              if (!whiteboard && !showPanel)
               Positioned(
                 top: 0,
                 left: 0,
@@ -1419,56 +1436,15 @@ class _MeetingState extends State<_Meeting> {
             tool: true,
           ),
         ),
-        if (app.roomType == 'MEETING')
-          Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              color: _elevated(context),
-              shape: BoxShape.circle,
-              border: Border.all(color: _line(context)),
-            ),
-            child: PopupMenuButton<String>(
-              key: const ValueKey('meeting-layout'),
-              tooltip: 'Bố cục',
-              padding: EdgeInsets.zero,
-              initialValue: app.meetingLayout,
-              onSelected: app.setMeetingLayout,
-              itemBuilder: (_) => [
-                for (final item in [
-                  ('left', 'Trái · 3 ô'),
-                  ('right', 'Phải · 3 ô'),
-                  ('top', 'Trên · 5 ô'),
-                  ('bottom', 'Dưới · 5 ô'),
-                  ('float', 'Nổi · 1 ô'),
-                ])
-                  PopupMenuItem(value: item.$1, child: Text(item.$2)),
-              ],
-              icon: const Icon(Icons.grid_view_outlined, size: 19),
-            ),
-          ),
         _button(
           'Bảng trắng',
           Icons.draw_outlined,
           () => setState(() {
             whiteboard = !whiteboard;
             watchingGame = 0;
-            document = false;
             if (width < 900) showPanel = false;
           }),
           selected: whiteboard,
-          tool: true,
-        ),
-        _button(
-          'Tài liệu',
-          Icons.description_outlined,
-          () => setState(() {
-            document = !document;
-            watchingGame = 0;
-            whiteboard = false;
-            if (width < 900) showPanel = false;
-          }),
-          selected: document,
           tool: true,
         ),
         if (app.host || app.gameSession != 0) _gameControl(),
@@ -1626,7 +1602,6 @@ class _MeetingState extends State<_Meeting> {
                       1 => 'Thành viên (${app.participants.length})',
                       2 => 'Tệp trong phòng',
                       3 => 'Chờ duyệt',
-                      4 => 'Tài liệu chung',
                       _ => 'Trong cuộc họp',
                     },
                     style: const TextStyle(
@@ -1671,7 +1646,6 @@ class _MeetingState extends State<_Meeting> {
               1 => _people(),
               2 => _files(),
               3 => _admission(),
-              4 => _DocumentEditor(app: app),
               _ => _chat(),
             },
           ),
@@ -1690,7 +1664,7 @@ class _MeetingState extends State<_Meeting> {
     final successor = await _glass<String>(
       context: context,
       builder: (context) => SimpleDialog(
-        title: const Text('Rời cuộc họp'),
+        title: Text('Rời cuộc họp'),
         children: [
           const Padding(
             padding: EdgeInsets.all(16),

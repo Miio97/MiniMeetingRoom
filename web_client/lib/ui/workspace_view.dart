@@ -13,6 +13,18 @@ class _WorkspaceState extends State<_Workspace> {
 
   int page = 0;
 
+  @override
+  void initState() {
+    super.initState();
+    final invitation = Uri.base.queryParameters['room'];
+    if (invitation != null) {
+      code.text = invitation.trim().toUpperCase();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) pinFocus.requestFocus();
+      });
+    }
+  }
+
   String? codeError, pinError;
   final code = TextEditingController(),
       pin = TextEditingController(),
@@ -112,8 +124,8 @@ class _WorkspaceState extends State<_Workspace> {
       const items = {0: 'Sảnh chính', 5: 'Khám phá', 4: 'Lịch', 2: 'Cài đặt'};
       void open(int id) => navigate(id);
 
-      return _LobbyPhotoBackdrop(
-        showPhoto: items.containsKey(page),
+      return _WorkspaceBackdrop(
+        showBackdrop: items.containsKey(page),
         child: Column(
           children: [
             Material(
@@ -121,7 +133,7 @@ class _WorkspaceState extends State<_Workspace> {
                   ? Theme.of(context).colorScheme.surface
                   : Colors.transparent,
               child: SizedBox(
-                height: compact ? 62 : 72,
+                height: compact ? 54 : 56,
                 child: Padding(
                   padding: EdgeInsets.symmetric(
                     horizontal: compact
@@ -1119,9 +1131,7 @@ class _WorkspaceState extends State<_Workspace> {
     final label = cleaning ? 'Đang dọn…' : 'Mở lại';
     final VoidCallback? reopen = cleaning || !online || app.busy
         ? null
-        : () => showDialog<void>(
-            context: context,
-            builder: (_) => _Prejoin(
+        : () => _openPreview(context, _Prejoin(
               app: app,
               code: room['code'] as String,
               pin: '',
@@ -1235,9 +1245,7 @@ class _WorkspaceState extends State<_Workspace> {
     );
     if (!mounted || selected == null) return;
     if (_closed(selected) && _owned(selected)) {
-      await showDialog<void>(
-        context: context,
-        builder: (_) => _Prejoin(
+      await _openPreview(context, _Prejoin(
           app: app,
           code: selected['code'] as String,
           pin: '',
@@ -1565,22 +1573,17 @@ class _WorkspaceState extends State<_Workspace> {
     final roomName = name.text.trim(),
         secret = protected ? roomPin.text : '',
         invitees = emails.text;
-    // Wait until the dialog route has released its text fields.
-    await Future<void>.delayed(const Duration(milliseconds: 250));
-    name.dispose();
-    roomPin.dispose();
-    emails.dispose();
+    // Open synchronously while the submit click still grants popup permission.
+    Timer(const Duration(milliseconds: 250), () {
+      name.dispose();
+      roomPin.dispose();
+      emails.dispose();
+    });
     if (accepted == true && mounted && online) {
-      app.startMic = false;
-      app.startCamera = false;
-      await app.perform(
-        () => app.createRoom(
-          roomName,
-          secret,
-          roomType: type.code,
-          emails: invitees,
-        ),
-      );
+      await app.perform(() => app.launchRoom({
+        'action': 'create', 'name': roomName, 'pin': secret,
+        'roomType': type.code, 'emails': invitees,
+      }));
     }
   }
 
@@ -1591,6 +1594,7 @@ class _WorkspaceState extends State<_Workspace> {
         ? RegExp(r'\bMMR-[A-HJ-NP-Z2-9]{16}\b').firstMatch(input)?.group(0) ??
               input
         : input;
+
     final secret = pin.text;
     setState(() {
       codeError = roomCode.isEmpty
@@ -1620,10 +1624,7 @@ class _WorkspaceState extends State<_Workspace> {
               as JsonMap;
     });
     if (!mounted || preview == null) return;
-    await showDialog<void>(
-      context: context,
-      builder: (_) =>
-          _Prejoin(app: app, code: roomCode, pin: secret, preview: preview!),
+    await _openPreview(context, _Prejoin(app: app, code: roomCode, pin: secret, preview: preview!),
     );
   }
 
@@ -1818,6 +1819,9 @@ class _Status extends StatelessWidget {
     ),
   );
 }
+
+Future<void> _openPreview(BuildContext context, _Prejoin preview) =>
+    showDialog<void>(context: context, builder: (_) => preview);
 
 class _Prejoin extends StatefulWidget {
   final AppController app;
@@ -2053,30 +2057,34 @@ class _PrejoinState extends State<_Prejoin> {
                           ? null
                           : () async {
                               setState(() => working = true);
-                              widget.app.startMic = preview.microphone;
-                              widget.app.startCamera = preview.feed != null;
+                              final app = widget.app;
+                              final request = {
+                                'action': widget.reopen ? 'reopen' : 'join',
+                                'code': widget.code,
+                                'pin': widget.pin,
+                                'invitationId': ?widget.invitationId,
+                                'mic': preview.microphone,
+                                'camera': preview.feed != null,
+                              };
                               try {
+                                if (app.openRoomTab != null) {
+                                  await app.launchRoom(request);
+                                }
                                 await preview.close();
                               } catch (e) {
                                 if (mounted) {
                                   setState(() {
                                     working = false;
-                                    error = widget.app.describe(e);
+                                    error = app.describe(e);
                                   });
                                 }
                                 return;
                               }
                               if (!context.mounted) return;
                               Navigator.pop(context);
-                              await widget.app.perform(
-                                () => widget.reopen
-                                    ? widget.app.reopenRoom(widget.code)
-                                    : widget.app.joinRoom(
-                                        widget.code,
-                                        widget.pin,
-                                        invitationId: widget.invitationId,
-                                      ),
-                              );
+                              if (app.openRoomTab == null) {
+                                await app.perform(() => app.launchRoom(request));
+                              }
                             },
                       child: Row(
                         mainAxisSize: MainAxisSize.min,

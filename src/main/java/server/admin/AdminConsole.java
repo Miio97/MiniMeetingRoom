@@ -174,7 +174,10 @@ ON DUPLICATE KEY UPDATE Seen_At=UTC_TIMESTAMP()
                 }
                 out.addProperty("online", server.onlineUsers().size());
                 out.addProperty("meeting", rooms.onlineParticipants());
-                out.addProperty("activeRooms", rooms.roomCount());
+                var activity = rooms.roomActivity();
+                out.addProperty("activeRooms", activity.open());
+                out.addProperty("peakRooms", activity.peak());
+                out.addProperty("waiting", activity.waiting());
                 out.add("hosts", rooms.fleet().status());
             }
             case "ADMIN_ADMISSION" -> {

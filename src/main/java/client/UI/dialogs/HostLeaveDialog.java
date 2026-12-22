@@ -14,7 +14,7 @@ public final class HostLeaveDialog extends Dialog<HostLeaveDialog.Choice> {
     public HostLeaveDialog(Window owner, RoomSnapshot room, String self) {
         initOwner(owner);
         setTitle("Rời phòng họp");
-        setHeaderText("Chọn cách rời phòng của chủ phòng");
+        setHeaderText("Rời phòng “" + room.name() + "” · " + room.joinCode());
         Ui.style(this);
         ComboBox<ParticipantView> people = new ComboBox<>();
         people.setId("host-successor");

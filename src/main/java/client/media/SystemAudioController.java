@@ -31,7 +31,7 @@ final class SystemAudioController implements AutoCloseable {
     private final AtomicBoolean closed = new AtomicBoolean();
     private final Set<CompletableFuture<?>> jobs = ConcurrentHashMap.newKeySet();
     private final Semaphore admission = new Semaphore(16);
-    private final Map<String, Subscription> subscriptions = new HashMap<>();
+    private final Map<String, Subscription> subscriptions = new ConcurrentHashMap<>();
     private final Set<String> retiring = new LinkedHashSet<>();
     private final Map<String, AtomicLong> received = new ConcurrentHashMap<>();
     private final ReadOnlyBooleanWrapper enabled = new ReadOnlyBooleanWrapper(),
@@ -262,6 +262,22 @@ final class SystemAudioController implements AutoCloseable {
         }
     }
 
+    private volatile boolean background;
+
+    boolean receivingAudio() {
+        return !background && !paused && connected && subscriptions.values().stream()
+                .anyMatch(s -> !s.peer().presentationPaused());
+    }
+
+    void roomFocus(boolean focused) {
+        background = !focused;
+        subscriptions.values().forEach(s -> s.peer().pausePresentation(background || paused));
+        if (entered && connected) submit(() -> {
+            synchronize();
+            return null;
+        }).exceptionally(failure -> { report(failure); return null; });
+    }
+
     private void synchronize() throws Exception {
         var snapshot = room.get();
         if (snapshot == null) {
@@ -280,7 +296,7 @@ final class SystemAudioController implements AutoCloseable {
             report(new IllegalStateException("SYSTEM_AUDIO_FAILED"));
         }
         reconcile();
-        if (paused) {
+        if (paused || background && !DirectMedia.enabled(signaling)) {
             closeReceivers();
             return;
         }
@@ -308,6 +324,7 @@ final class SystemAudioController implements AutoCloseable {
             receive = null;
         }
         for (var source : sources.entrySet()) {
+            if (paused || background && !DirectMedia.enabled(signaling)) return;
             String target = source.getKey();
             if (target.equals(self.get()) || subscriptions.containsKey(target) || closed.get())
                 continue;
@@ -328,9 +345,11 @@ final class SystemAudioController implements AutoCloseable {
                 body.addProperty("sdp", body.get("publication").getAsString().startsWith("d_") ? "direct" : peer.offer());
                 var answer = command("SCREEN_AUDIO_SUBSCRIBE", body, transport);
                 transport = answer.get("transport").getAsString();
+                peer.pausePresentation(background || paused);
                 DirectMedia.received(signaling, peer, body, answer);
                 subscriptions.put(
                         target, new Subscription(source.getValue().getAsString(), transport, peer));
+                peer.pausePresentation(background || paused);
             } catch (Exception | Error failure) {
                 retiring.add(transport);
                 peer.close();

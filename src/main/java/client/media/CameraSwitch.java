@@ -124,6 +124,13 @@ final class CameraSwitch implements AutoCloseable {
         changed.run();
     }
 
+    /** Save the latest user target and cancel an in-flight start in the same critical section. */
+    synchronized boolean suspendForTab() {
+        boolean resume = !closed && wanted && (applied || pending);
+        resetOff();
+        return resume;
+    }
+
     @Override
     public synchronized void close() {
         closed = true;

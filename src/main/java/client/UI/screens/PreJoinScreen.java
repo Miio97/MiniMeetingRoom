@@ -264,11 +264,12 @@ public final class PreJoinScreen extends BorderPane {
         back.setId("cancel-prejoin");
         for (Button button : new Button[] {enter, back}) {
             button.getStyleClass().add("prejoin-action");
-            button.setMinWidth(Region.USE_PREF_SIZE);
+            button.setMinWidth(0);
+            button.setPrefWidth(0);
+            button.setMaxWidth(Double.MAX_VALUE);
+            HBox.setHgrow(button, Priority.ALWAYS);
         }
-        enter.setMaxWidth(Double.MAX_VALUE);
-        back.setMaxWidth(Double.MAX_VALUE);
-        VBox footer = Ui.column(8, entryError, enter, back);
+        VBox footer = Ui.column(8, entryError, Ui.row(10, back, enter));
         footer.setId("prejoin-footer");
         footer.getStyleClass().add("prejoin-footer");
         settings.getChildren().add(footer);

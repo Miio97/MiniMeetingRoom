@@ -167,6 +167,7 @@ if ($Role -eq 'Server') {
     }
 } else {
     $runtime = @{
+        MMR_WEB_PORT = $settings['web.port'].ToString()
         MMR_AUTH_HOST = $serverIp.ToString()
         MMR_SIGNALING_HOST = $serverIp.ToString()
         MMR_FILE_HOST = $serverIp.ToString()

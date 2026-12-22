@@ -24,6 +24,191 @@ import static org.junit.jupiter.api.Assertions.*;
 /** Browser control transport and production JavaFX signaling share real room/chat authority. */
 public class WebRoomInteropTest {
     @TempDir Path directory;
+
+    private static <T> T fx(Callable<T> action) throws Exception {
+        var task = new FutureTask<>(action);
+        javafx.application.Platform.runLater(task);
+        return task.get(12, TimeUnit.SECONDS);
+    }
+
+    @Test void desktopTabsKeepTwoLiveRoomsWhileHomeIsSelected() throws Exception {
+        String url = "jdbc:h2:mem:desktopTabs_" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_UPPER=false;DB_CLOSE_DELAY=-1";
+        ConnectionProvider connections = () -> DriverManager.getConnection(url);
+        schema(connections);
+        support.FxTestSupport.start();
+        var tls = WebTestSupport.serverTls(directory);
+        var clientTls = WebTestSupport.clientTls();
+        try (var rooms = new RoomService(new RoomRepository(connections), Clock.systemUTC(),
+                    "tabs-test", new byte[32], event -> {});
+             var handler = new MeetingHandler(rooms);
+             var signaling = new SignalingServer(tls, new InetSocketAddress("127.0.0.1", 0),
+                     new SessionValidator(connections, Clock.systemUTC()), handler, rooms.serverEpoch(), SignalingServer.Options.defaults())) {
+            rooms.start();
+            signaling.start();
+            var consent = new client.media.CameraConsentStore(directory.resolve("camera.properties"));
+            consent.access(true);
+            var manager = fx(() -> {
+                var stage = new javafx.stage.Stage();
+                stage.initStyle(javafx.stage.StageStyle.UNDECORATED);
+                stage.setOpacity(0);
+                var m = new client.UI.SceneManager(stage, new client.auth.AuthClient("localhost", 1, clientTls, 500),
+                        new client.filetransfer.FileTransferClient(),
+                        (key, expiry) -> new client.meeting.MeetingSession(key, expiry,
+                                listener -> new SignalingClient(new SignalingClient.Settings("localhost", signaling.port(),
+                                        directory.resolve("unused.cer"), SignalWire.DEFAULT_MAX_BYTES), clientTls, listener),
+                                session -> new client.media.VideoCallController(session::videoRequest,
+                                        session::snapshot, session::selfParticipantId, consent, List::of, true,
+                                        new client.media.MicrophoneConsentStore(directory.resolve("mic.properties")))),
+                        client.auth.DeviceSessionStore.noop());
+                m.acceptSession(AuthResponse.ok("OK", new common.auth.AuthUser(1, "test", "User 1", null),
+                        token(1), java.time.Instant.now().plusSeconds(120).toString()));
+                m.lobby();
+                stage.show();
+                var root = stage.getScene().getRoot();
+                root.applyCss();
+                root.layout();
+                var name = (javafx.scene.control.Button) root.lookup("#room-home");
+                assertEquals("", name.getText());
+                assertNotNull(name.getGraphic());
+                assertFalse(name.isWrapText());
+                assertTrue(name.getWidth() >= Math.floor(name.prefWidth(-1)));
+                assertEquals(1, root.lookupAll(".window-title-bar").size());
+                assertNotNull(root.lookup("#window-close"));
+                assertNull(root.lookup("#workspace-add-room"));
+                assertFalse(root.lookup("#room-add").isVisible());
+                assertFalse(root.lookup("#room-add").isManaged());
+                for (int width : List.of(960, 1280)) {
+                    root.resize(width, 760);
+                    root.layout(); // Propagate the new width before resolving :compact styles.
+                    root.applyCss();
+                    root.layout();
+                    var nav = root.lookup(".desktop-nav");
+                    var first = nav.lookup(".tab-link.current");
+                    var brand = (javafx.scene.control.Label) nav.lookup(".brand-text");
+                    assertEquals("MiniMeeting", brand.getText());
+                    assertTrue(brand.getWidth() >= Math.floor(brand.prefWidth(-1)));
+                    assertTrue(brand.localToScene(brand.getBoundsInLocal()).getMaxX()
+                            < first.localToScene(first.getBoundsInLocal()).getMinX());
+                    var account = nav.lookup(".menu-button");
+                    for (var link : nav.lookupAll(".tab-link"))
+                        assertTrue(link.localToScene(link.getBoundsInLocal()).getMaxX()
+                                < account.localToScene(account.getBoundsInLocal()).getMinX());
+                }
+                root.resize(stage.getScene().getWidth(), stage.getScene().getHeight());
+                return m;
+            });
+            try {
+                var codes = new ArrayList<String>();
+                for (String name : List.of("Room A", "Room B")) {
+                    var ready = new CompletableFuture<String>();
+                    fx(() -> {
+                        manager.requestCreateRoom(name, "", false, room -> {
+                            try {
+                                manager.preJoin(room);
+                                ready.complete(room.code());
+                            } catch (Throwable failure) { ready.completeExceptionally(failure); }
+                        }, ready::completeExceptionally);
+                        return null;
+                    });
+                    codes.add(ready.get(15, TimeUnit.SECONDS));
+                    for (int i = 0; i < 100 && !fx(() -> {
+                        var root = manager.stage().getScene().getRoot();
+                        root.applyCss();
+                        var enter = root.lookup("#enter-meeting");
+                        return enter != null && !enter.isDisabled();
+                    }); i++) Thread.sleep(50);
+                    fx(() -> {
+                        var root = manager.stage().getScene().getRoot();
+                        var enter = (javafx.scene.control.Button) root.lookup("#enter-meeting");
+                        assertFalse(enter.isDisabled());
+                        enter.fire();
+                        root.applyCss();
+                        assertNotNull(root.lookup("#meeting-video-area"));
+                        assertEquals(1, root.lookupAll(".window-title-bar").size());
+                        assertNotNull(root.lookup("#window-maximize"));
+                        assertNull(root.lookup(".meeting-top"));
+                        root.layout();
+                        assertNull(root.lookup("#copy-room-link"));
+                        ((javafx.scene.control.Button) root.lookup("#meeting-whiteboard")).fire();
+                        root.applyCss();
+                        root.layout();
+                        var bar = root.lookup(".window-title-bar");
+                        var heading = root.lookup(".board-heading");
+                        assertNotNull(heading);
+                        assertTrue(heading.localToScene(heading.getLayoutBounds()).getMinY()
+                                >= bar.localToScene(bar.getLayoutBounds()).getMaxY());
+                        assertNotNull(heading.lookup("#board-reset"));
+                        ((javafx.scene.control.Button) heading.lookup("#board-close")).fire();
+                        root.layout();
+                        assertNotNull(root.lookup("#room-tab-" + codes.getLast()));
+                        assertEquals("", ((javafx.scene.control.Button) root.lookup("#room-home")).getText());
+                        ((javafx.scene.control.Button) root.lookup("#room-home")).fire();
+                        return null;
+                    });
+                    for (int i = 0; i < 100 && !fx(() -> manager.stage().getScene().lookup("#join-room-identifier") != null); i++)
+                        Thread.sleep(50);
+                    assertTrue(fx(() -> manager.stage().getScene().lookup("#join-room-identifier") != null));
+                    fx(() -> {
+                        var scene = manager.stage().getScene();
+                        var tab = (javafx.scene.control.Button) scene.lookup("#room-tab-" + codes.getLast());
+                        var preview = (javafx.scene.image.ImageView) tab.getTooltip().getGraphic().lookup("#room-preview-image");
+                        var tip = tab.getTooltip();
+                        tip.show(tab, 100, 100);
+                        try {
+                            assertTrue(tip.isShowing());
+                            assertNotNull(preview.getImage());
+                        } finally {
+                            tip.hide();
+                        }
+                        assertTrue(preview.getImage().getWidth() <= 289);
+                        assertNotNull(scene.lookup("#join-room-identifier"));
+                        return null;
+                    });
+                }
+                assertTrue(fx(() -> manager.focusExistingRoom(codes.getFirst())));
+                fx(() -> {
+                    var root = manager.stage().getScene().getRoot();
+                    root.applyCss();
+                    assertNotNull(root.lookup("#meeting-video-area"));
+                    for (var code : codes) assertNotNull(root.lookup("#room-tab-" + code));
+                    return null;
+                });
+            } finally {
+                fx(() -> { manager.shutdown(); manager.stage().hide(); return null; });
+            }
+        }
+    }
+
+    @Test void concurrentTabsKeepIndependentRoomTicketsAndReleaseOneSlot() throws Exception {
+        String url = "jdbc:h2:mem:tabs_" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_UPPER=false;DB_CLOSE_DELAY=-1";
+        ConnectionProvider connections = () -> DriverManager.getConnection(url);
+        schema(connections);
+        var user = new SessionValidator(connections, Clock.systemUTC()).validate(token(1)).orElseThrow();
+        try (var rooms = new RoomService(new RoomRepository(connections), Clock.systemUTC(),
+                "tabs-test", new byte[32], event -> {})) {
+            rooms.start();
+            var opened = new ArrayList<common.meeting.RoomSnapshot>();
+            for (int i = 0; i < 6; i++) {
+                var room = rooms.create(user, UUID.randomUUID().toString(),
+                        new common.meeting.CreateRoomParams("Room " + i, "", 2, false, "PERSONAL"));
+                opened.add(room);
+                if (i < 5) rooms.join(user, "tab-" + i, 1, UUID.randomUUID().toString(),
+                        room.roomId(), room.joinCode(), "", false, false);
+            }
+            var first = opened.getFirst();
+            var last = opened.getLast();
+            assertEquals("ALREADY_JOINED", assertThrows(RoomException.class, () -> rooms.join(user,
+                    "duplicate", 1, UUID.randomUUID().toString(), first.roomId(), first.joinCode(), "", false, false)).code());
+            assertEquals("ROOM_TAB_LIMIT", assertThrows(RoomException.class, () -> rooms.join(user,
+                    "tab-5", 1, UUID.randomUUID().toString(), last.roomId(), last.joinCode(), "", false, false)).code());
+            assertThrows(RoomException.class, () -> rooms.assertMember("tab-1", first.roomId()));
+            rooms.leave("tab-2", "TU_ROI");
+            rooms.join(user, "tab-5", 1, UUID.randomUUID().toString(),
+                    last.roomId(), last.joinCode(), "", false, false);
+            rooms.assertMember("tab-0", first.roomId());
+            rooms.assertMember("tab-5", last.roomId());
+        }
+    }
     private static final Gson JSON = new Gson();
 
     @Test void sfuPagesRequireCurrentAdminRightsAndDesktopTransport() throws Exception {
@@ -281,6 +466,12 @@ public class WebRoomInteropTest {
                 var board = host.request("INTERACTION_SYNC", roomId, obj("boardOnly", true,
                         "watchBoard", true, "boardViewVersion", 2));
                 assertEquals(1, board.getAsJsonArray("strokes").size());
+                desktop.request("WB_CURSOR", roomId, obj("x", .25, "y", .75, "participantId", "fake"))
+                        .get(8, TimeUnit.SECONDS);
+                var pointer = host.nextBoardEvent("WB_CURSOR");
+                assertEquals(guestId, pointer.get("participantId").getAsString());
+                assertEquals(.25, pointer.get("x").getAsDouble());
+                assertFalse(pointer.has("boardRevision"));
                 // A delayed close from the previous view must not cancel the new subscription.
                 host.request("INTERACTION_SYNC", roomId, obj("boardOnly", true, "includeBoard", false,
                         "watchBoard", false, "boardViewVersion", 1));

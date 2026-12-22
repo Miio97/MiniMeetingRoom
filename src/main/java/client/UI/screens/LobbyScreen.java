@@ -228,8 +228,8 @@ public final class LobbyScreen extends Workspace {
         VBox join = new VBox(6);
         join.getStyleClass().add("join-strip");
         code.setText(initialCode);
-        code.setPromptText("Mã phòng");
-        code.setAccessibleText("Mã phòng");
+        code.setPromptText("Mã phòng hoặc liên kết");
+        code.setAccessibleText("Mã phòng hoặc liên kết");
         code.setId("join-room-identifier");
         pin.setPromptText("PIN (nếu có)");
         pin.setAccessibleText("PIN (nếu có)");
@@ -261,10 +261,11 @@ public final class LobbyScreen extends Workspace {
                         "primary",
                         () -> {
                             if (joining || reopening || disposed) return;
-                            codeError.setText(RoomValidation.codeError(code.getText()));
+                            String identifier = RoomValidation.invitationCode(code.getText());
+                            codeError.setText(RoomValidation.codeError(identifier));
                             pinError.setText(pin.getText().isEmpty() && manager.usesSignalingRooms() ? null : RoomValidation.pinError(pin.getText()));
                             if (codeError.isVisible() || pinError.isVisible()) return;
-                            String identifier = code.getText(), roomPin = pin.getText();
+                            String roomPin = pin.getText();
                             if (!manager.usesSignalingRooms()) {
                                 joining = true;
                                 error.setText("Đang kiểm tra phòng…");
@@ -289,6 +290,7 @@ public final class LobbyScreen extends Workspace {
                                         });
                                 return;
                             }
+                            if (manager.focusExistingRoom(identifier)) return;
                             error.setText("Đang kiểm tra phòng…");
                             joining = true;
                             if (!manager.usesSignalingRooms()) setDisable(true);
@@ -579,7 +581,7 @@ public final class LobbyScreen extends Workspace {
     }
 
     private void reopen(RoomInfo room) {
-        if (disposed || joining || reopening) return;
+        if (disposed || joining || reopening || manager.focusExistingRoom(room.code())) return;
         reopening = true;
         setDisable(true);
         roomStatus.setText("Đang mở lại phòng…");
@@ -599,6 +601,17 @@ public final class LobbyScreen extends Workspace {
                     roomStatus.setText("");
                     ToastLayer.on(this).error(SceneManager.connectionError(cause));
                 });
+    }
+
+    public void tabAction(String label) {
+        if (label.equals("Tạo phòng mới")) { create.fire(); return; }
+        if (label.equals("Dán liên kết mời")) {
+            var link = javafx.scene.input.Clipboard.getSystemClipboard().getString();
+            if (link != null && RoomValidation.codeError(RoomValidation.invitationCode(link)) == null)
+                code.setText(link);
+        }
+        code.requestFocus();
+        code.selectAll();
     }
 
     public void dispose() {

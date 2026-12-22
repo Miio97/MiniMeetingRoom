@@ -466,31 +466,29 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets('Workspace destinations share the lobby photo', (t) async {
+  testWidgets('Workspace fills the browser without internal tabs across destinations', (t) async {
     signedIn();
-    await render(t, const Size(1440, 900));
-    final photo = find.byWidgetPredicate(
-      (widget) =>
-          widget is Image &&
-          widget.image is AssetImage &&
-          (widget.image as AssetImage).assetName == 'assets/lobby-interior.jpg',
-    );
-    expect(photo, findsOneWidget);
-    final lobbyPhotoRect = t.getRect(photo);
-    expect(lobbyPhotoRect.top, 0);
-    expect(
-      lobbyPhotoRect.contains(t.getCenter(field('brand-wordmark'))),
-      isTrue,
-    );
+    await t.binding.setSurfaceSize(const Size(1440, 900));
+    await t.pumpWidget(MeetingApp(controller: app));
+    await t.pumpWorkspace();
+    final backdrop = field('workspace-backdrop');
+    expect(backdrop, findsOneWidget);
+    final lobbyRect = t.getRect(backdrop);
+    expect(lobbyRect.top, 0);
+    expect(field('room-tab-strip'), findsNothing);
+    expect(find.byTooltip('Thêm phòng'), findsNothing);
+    expect(lobbyRect.bottom, 900);
+    expect(lobbyRect.width, 1440);
+    expect(lobbyRect.contains(t.getCenter(field('brand-wordmark'))), isTrue);
     for (final label in ['Lịch', 'Cài đặt', 'Khám phá']) {
       await tap(t, find.byTooltip(label));
-      expect(photo, findsOneWidget, reason: label);
-      expect(t.getRect(photo), lobbyPhotoRect, reason: label);
+      expect(backdrop, findsOneWidget, reason: label);
+      expect(t.getRect(backdrop), lobbyRect, reason: label);
     }
     expect(find.byKey(const ValueKey('effects-studio')), findsOneWidget);
     await tap(t, find.byTooltip('Tài khoản'));
     await tap(t, find.text('Thiết lập tài khoản').last);
-    expect(photo, findsNothing);
+    expect(backdrop, findsNothing);
     await t.pumpWidget(const SizedBox());
   });
 

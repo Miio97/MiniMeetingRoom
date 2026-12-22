@@ -8,7 +8,15 @@ import javafx.application.Platform;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.CheckBox;
+import javafx.scene.control.ContentDisplay;
+import javafx.scene.control.Label;
+import javafx.scene.control.ProgressBar;
+import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextField;
+import javafx.scene.control.ToggleButton;
+import javafx.scene.layout.GridPane;
+import javafx.scene.layout.Region;
+import javafx.scene.paint.Color;
 
 import org.junit.jupiter.api.Test;
 
@@ -30,6 +38,249 @@ class AdminScreenTest {
                 .filter(b -> b.getText().startsWith(prefix))
                 .findFirst()
                 .orElseThrow();
+    }
+
+    @Test
+    void overviewFitsFourStatsOnDesktopAndReflowsOnResize() throws Exception {
+        FxTestSupport.start();
+        var overview = JsonParser.parseString("""
+                {"users":13,"rooms":24,"schedules":11,"idleUsers":0,"idleRooms":0,"storedRooms":24,
+                 "online":1,"meeting":0,"activeRooms":0,"peakRooms":2,"waiting":0,
+                 "upcomingSchedules":2,"completedSchedules":9,
+                 "scheduleDays":[0,0,1,0,0,2,1,3,0,0,0,1,0,1],
+                 "hosts":{"backend":{"online":true,"peak":84,"ram":84,"cpu":27.9,"disk":40,"up":1.25,"down":3.4},
+                          "sfu-01":{"online":true,"peak":73,"ram":73,"cpu":14.1,"disk":32,"up":30,"down":26},
+                          "sfu-02":{"online":true,"ram":39,"cpu":9.8,"disk":25,"up":12,"down":7},
+                          "stun":{"online":false,"ram":99}}}
+                """).getAsJsonObject();
+        var nodes = JsonParser.parseString("""
+                {"items":[{"sfuId":"sfu-01","name":"SFU 01","activeRooms":0},
+                          {"sfuId":"sfu-02","name":"SFU 02","activeRooms":0}]}
+                """).getAsJsonObject();
+        var growth = new JsonArray();
+        int[] dailyCounts = {0, 1, 0, 2, 1, 0, 0, 1};
+        for (int i = 0; i < 8; i++) {
+            var day = new JsonObject();
+            day.addProperty("date", "2026-12-" + (14 + i));
+            day.addProperty("count", dailyCounts[i]);
+            growth.add(day);
+        }
+        overview.add("growth", growth);
+        var screen = fx(() -> {
+            var view = new AdminScreen((action, body) -> CompletableFuture.completedFuture(
+                    action.equals("ADMIN_SFU_LIST") ? nodes : overview),
+                    new JsonObject(), "MiniMeeting Admin", () -> {});
+            var scene = new Scene(view, 1915, 1010);
+            scene.getStylesheets().add(getClass().getResource("/styles/app.css").toExternalForm());
+            view.getStyleClass().add("light-mode");
+            return view;
+        });
+        fx(() -> {
+            try {
+                for (int[] size : new int[][] {{1915, 1010}, {1000, 650}, {1280, 720}, {1380, 860}}) {
+                    screen.resize(size[0], size[1]);
+                    screen.applyCss();
+                    screen.layout();
+                    // The grid switches columns once the scroll pane assigns its content width.
+                    screen.layout();
+                    assertEquals(Color.web("#E9EFEA"), screen.getBackground().getFills().getFirst().getFill());
+                    var stats = screen.lookupAll(".stat");
+                    assertEquals(4, stats.size());
+                    assertTrue(screen.lookupAll(".overview .pane-glass SVGPath").isEmpty());
+                    var grid = (GridPane) stats.iterator().next().getParent();
+                    assertEquals(size[0] >= 1280 ? 4 : 2, grid.getColumnCount());
+                    assertEquals(9, screen.lookupAll(".host-metrics .progress-bar").size());
+                    assertEquals(2, screen.lookupAll(".stat .progress-bar").size());
+                    assertEquals(2, screen.lookupAll(".stat Canvas").size());
+                    for (var stat : stats) {
+                        assertTrue(((Region) stat).getHeight() <= 205);
+                        assertTrue(stat.getBoundsInParent().getMaxX() <= grid.getWidth());
+                        for (var item : stat.lookupAll(".stat-pill")) {
+                            var badge = (Region) item;
+                            assertTrue(badge.getWidth() >= badge.prefWidth(-1) - 1);
+                        }
+                    }
+                    var scroll = (ScrollPane) screen.lookup(".scroll-pane");
+                    if (Boolean.getBoolean("mmr.snapshot")) {
+                        FxTestSupport.snapshot(screen, "target/admin-overview-" + size[0] + ".png");
+                        if (size[0] == 1000) {
+                            scroll.setVvalue(1);
+                            FxTestSupport.snapshot(screen, "target/admin-overview-servers.png");
+                            scroll.setVvalue(0);
+                        }
+                    }
+                    if (size[0] >= 1280) {
+                        double content = scroll.getContent().getLayoutBounds().getHeight();
+                        double viewport = scroll.getViewportBounds().getHeight();
+                        assertTrue(content <= viewport, size[0] + "px: " + content + " > " + viewport);
+                    }
+                    if (size[0] == 1280 && Boolean.getBoolean("mmr.snapshot")) {
+                        var toggle = (ToggleButton) screen.lookup(".rail-toggle");
+                        toggle.fire();
+                        FxTestSupport.snapshot(screen, "target/admin-overview-collapsed.png");
+                        toggle.fire();
+                    }
+                }
+                screen.getStyleClass().remove("light-mode");
+                screen.applyCss();
+                screen.layout();
+                assertEquals(Color.web("#0D1C17"), screen.getBackground().getFills().getFirst().getFill());
+                if (Boolean.getBoolean("mmr.snapshot"))
+                    FxTestSupport.snapshot(screen, "target/admin-overview-dark.png");
+            } finally {
+                screen.dispose();
+            }
+            return null;
+        });
+    }
+
+    @Test
+    void cardsUseDailyRegistrationsAndKeepTotalsWhenLiveCountsRefresh() throws Exception {
+        FxTestSupport.start();
+        fx(() -> {
+            var stats = new OverviewStats();
+            stats.overview(JsonParser.parseString("""
+                    {"users":20,"rooms":31,"storedRooms":28,"idleRooms":2,"idleUsers":5,
+                     "schedules":10,"upcomingSchedules":4,"completedSchedules":6,
+                     "signupDays":[{"count":0},{"count":1}],"growth":[{"count":2},{"count":7}]}
+                    """).getAsJsonObject(), "MONTH");
+            stats.live(JsonParser.parseString("""
+                    {"online":8,"activeRooms":2,"peakRooms":4,"meeting":5,"waiting":1}
+                    """).getAsJsonObject());
+            var labels = stats.lookupAll(".label").stream().map(n -> ((Label) n).getText()).toList();
+            assertTrue(labels.contains("+1 hôm nay  ·  5%"));
+            assertTrue(labels.contains("8 trực tuyến   ·   12 ngoại tuyến"));
+            assertTrue(labels.contains("Đang họp 5   ·   Chờ 1"));
+            assertTrue(labels.contains("75% tài khoản hoạt động"));
+            var progress = stats.lookupAll(".progress-bar").stream()
+                    .map(n -> ((ProgressBar) n).getProgress()).sorted().toList();
+            assertEquals(java.util.List.of(.25, .5), progress);
+            return null;
+        });
+    }
+
+    private static void assertControlHeights(AdminScreen screen) {
+        screen.applyCss();
+        screen.layout();
+        for (var selector : java.util.List.of(".text-field", ".combo-box", ".color-picker",
+                ".sheet .button", ".button.round", ".rail-toggle", ".sign-out")) {
+            for (var node : screen.lookupAll(selector)) {
+                if (!(node instanceof Region control) || !control.isManaged() || !control.isVisible()) continue;
+                assertEquals(36, control.getHeight(), 0.01, control::toString);
+                if (control.getStyleClass().contains("round"))
+                    assertEquals(36, control.getWidth(), 0.01);
+            }
+        }
+    }
+
+    @Test
+    void adminPagesShareSingleLineControlSizes() throws Exception {
+        FxTestSupport.start();
+        var screen = fx(() -> {
+            var view = new AdminScreen((action, body) -> action.equals("APP_PROFILE")
+                    ? CompletableFuture.completedFuture(new JsonObject()) : new CompletableFuture<>(),
+                    new JsonObject(), "Quản trị", () -> {});
+            var scene = new Scene(view, 1230, 800);
+            scene.getStylesheets().add(getClass().getResource("/styles/app.css").toExternalForm());
+            assertControlHeights(view);
+            button(view, "Cấu hình và cập nhật").fire();
+            return view;
+        });
+        try {
+            for (var page : java.util.List.of("Ứng dụng", "Giới hạn", "Bảo trì", "Bản cập nhật",
+                    "Nhật ký", "Khám phá", "Thùng rác", "Máy chủ")) {
+                fx(() -> { button(screen, page).fire(); return null; });
+                fx(() -> {
+                    assertControlHeights(screen);
+                    if (page.equals("Bảo trì")) {
+                        assertNotNull(screen.lookup(".combo-box"));
+                        assertTrue(((Region) screen.lookup(".text-area")).getHeight() > 36);
+                    }
+                    return null;
+                });
+            }
+        } finally {
+            fx(() -> { screen.dispose(); return null; });
+        }
+    }
+
+    @Test
+    void feedbackFiltersHaveEqualHeights() throws Exception {
+        FxTestSupport.start();
+        fx(() -> {
+            var screen = new AdminScreen((action, body) -> new CompletableFuture<>(),
+                    new JsonObject(), "Quản trị", () -> {});
+            try {
+                var scene = new Scene(screen, 1152, 760);
+                scene.getStylesheets().add(getClass().getResource("/styles/app.css").toExternalForm());
+                button(screen, "Trợ giúp và phản hồi").fire();
+                screen.applyCss();
+                screen.layout();
+                var filters = (Region) screen.lookup(".feedback-filters");
+                assertEquals(4, filters.getChildrenUnmodifiable().size());
+                for (var control : filters.getChildrenUnmodifiable()) {
+                    assertEquals(36, ((Region) control).getHeight(), 0.01);
+                }
+            } finally {
+                screen.dispose();
+            }
+            return null;
+        });
+    }
+
+    @Test
+    void collapsedSidebarKeepsNavigationAndRestoresTheActivePage() throws Exception {
+        FxTestSupport.start();
+        fx(() -> {
+            var screen = new AdminScreen((action, body) -> new CompletableFuture<>(),
+                    new JsonObject(), "Quản trị", () -> {});
+            try {
+                var scene = new Scene(screen, 1152, 760);
+                scene.getStylesheets().add(getClass().getResource("/styles/app.css").toExternalForm());
+                screen.getStyleClass().add("light-mode");
+                screen.applyCss();
+                screen.layout();
+                var rail = (Region) screen.lookup(".rail");
+                var toggle = (ToggleButton) rail.lookup(".rail-toggle");
+                var scroll = (ScrollPane) screen.lookup(".scroll-pane");
+                var signOut = button(screen, "Đăng xuất");
+                assertSame(signOut, rail.lookup(".sign-out"));
+                assertEquals(javafx.geometry.Pos.CENTER, signOut.getAlignment());
+                assertTrue(rail.lookupAll(".label").stream()
+                        .noneMatch(node -> ((Label) node).getText().contains("Cập nhật lúc")));
+                double expanded = rail.getWidth();
+                double before = scroll.getWidth();
+                toggle.fire();
+                screen.applyCss();
+                screen.layout();
+                assertTrue(rail.getWidth() < expanded);
+                assertTrue(scroll.getWidth() > before);
+                var arrow = (javafx.scene.shape.SVGPath) toggle.lookup("SVGPath");
+                assertNotEquals(toggle.getBackground().getFills().getFirst().getFill(), arrow.getStroke());
+                assertEquals("Mở rộng thanh bên", toggle.getAccessibleText());
+                for (var item : rail.lookupAll(".nav")) {
+                    var b = (Button) item;
+                    assertEquals(ContentDisplay.GRAPHIC_ONLY, b.getContentDisplay());
+                    assertEquals(b.getText(), b.getTooltip().getText());
+                    assertNotNull(b.getGraphic());
+                }
+                var servers = button(screen, "Máy chủ");
+                servers.fire();
+                assertTrue(toggle.isSelected());
+                var details = screen.lookup("#server-details");
+                assertNotNull(details);
+                toggle.fire();
+                screen.applyCss();
+                screen.layout();
+                assertEquals(expanded, rail.getWidth());
+                assertEquals(ContentDisplay.LEFT, servers.getContentDisplay());
+                assertSame(servers, rail.lookup(".chosen"));
+                assertSame(details, screen.lookup("#server-details"));
+            } finally {
+                screen.dispose();
+            }
+            return null;
+        });
     }
 
     @Test
@@ -112,6 +363,7 @@ class AdminScreenTest {
                 button(view, "+ Thêm filter").fire();
                 view.applyCss();
                 view.layout();
+                assertControlHeights(view);
                 assertEquals(13, view.lookupAll(".slider").size());
                 var name = view.lookupAll(".text-field").stream()
                         .filter(n -> n instanceof TextField f && "Tên hiệu ứng".equals(f.getPromptText()))

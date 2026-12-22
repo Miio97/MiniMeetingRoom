@@ -67,8 +67,10 @@ FROM MMR_Admin_Daily
                         daily.put(rows.getObject(1, LocalDate.class), rows.getLong(2));
                 }
                 var today = LocalDate.now(VN);
+                addSchedules(s, today, out);
                 for (String period : List.of("DAY", "WEEK", "MONTH", "YEAR"))
                     out.add(period, series(daily, today, period));
+                out.add("signupDays", out.get("DAY"));
                 cached = out;
                 lastRefresh = System.currentTimeMillis();
             }
@@ -79,6 +81,34 @@ FROM MMR_Admin_Daily
             if (period.equals(unit)) result.add("growth", points);
         }
         return result;
+    }
+
+    static void addSchedules(Statement sql, LocalDate today, JsonObject out) throws SQLException {
+        // A reservation is stored as a closed room even before it has ever opened.
+        var days = new int[14];
+        long upcoming = 0, completed = 0;
+        try (var rows = sql.executeQuery("""
+                SELECT CAST(TIMESTAMPADD(HOUR,7,l.Bat_Dau_Luc) AS DATE) AS day_vn, COUNT(*),
+                  SUM(CASE WHEN l.Bat_Dau_Luc > UTC_TIMESTAMP() THEN 1 ELSE 0 END),
+                  SUM(CASE WHEN l.Bat_Dau_Luc <= UTC_TIMESTAMP() AND p.Trang_Thai='DA_DONG'
+                           AND x.Server_Epoch <> 'reserved' THEN 1 ELSE 0 END)
+                FROM Lich_Hen l LEFT JOIN Phong_Hop p ON p.Ma_Phong=l.Ma_Phong
+                LEFT JOIN MMR_Phong_Van_Hanh x ON x.Ma_Phong=l.Ma_Phong
+                WHERE l.Ngay_Xoa IS NULL
+                GROUP BY day_vn
+                """)) {
+            while (rows.next()) {
+                long index = ChronoUnit.DAYS.between(today.minusDays(7), rows.getObject(1, LocalDate.class));
+                if (index >= 0 && index < days.length) days[(int) index] = rows.getInt(2);
+                upcoming += rows.getLong(3);
+                completed += rows.getLong(4);
+            }
+        }
+        var bars = new JsonArray();
+        for (int count : days) bars.add(count);
+        out.add("scheduleDays", bars);
+        out.addProperty("upcomingSchedules", upcoming);
+        out.addProperty("completedSchedules", completed);
     }
 
     static JsonArray series(NavigableMap<LocalDate, Long> daily, LocalDate today, String unit) {

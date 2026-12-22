@@ -250,6 +250,9 @@ class _MeetingNotificationsState extends State<_MeetingNotifications> {
   void copied(String code) => _copyResult(
     _MeetingMessage(_NoticeType.copied, 'Đã sao chép mã phòng', code),
   );
+  void linkCopied() => _copyResult(
+    _MeetingMessage(_NoticeType.copied, 'Đã sao chép liên kết mời', 'Chia sẻ PIN riêng nếu phòng yêu cầu.'),
+  );
   void copyFailed() => _copyResult(
     _MeetingMessage(
       _NoticeType.error,

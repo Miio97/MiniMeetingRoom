@@ -292,7 +292,7 @@ class MeetingApp extends StatelessWidget {
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: controller,
     builder: (context, _) => MaterialApp(
-      title: controller.applicationName,
+      title: controller.room?['name'] as String? ?? controller.applicationName,
       debugShowCheckedModeBanner: false,
       theme: _lightTheme,
       darkTheme: _darkTheme,
@@ -468,18 +468,19 @@ class _Brand extends StatelessWidget {
   );
 }
 
-class _LobbyPhotoBackdrop extends StatelessWidget {
+class _WorkspaceBackdrop extends StatelessWidget {
   final Widget child;
-  final bool showPhoto;
-  const _LobbyPhotoBackdrop({required this.child, required this.showPhoto});
+  final bool showBackdrop;
+  const _WorkspaceBackdrop({required this.child, required this.showBackdrop});
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     return Stack(
       children: [
-        if (showPhoto)
+        if (showBackdrop)
           Positioned.fill(
             child: ColoredBox(
+              key: const ValueKey('workspace-backdrop'),
               color: dark ? const Color(0xff0d1c17) : const Color(0xffe9efea),
             ),
           ),

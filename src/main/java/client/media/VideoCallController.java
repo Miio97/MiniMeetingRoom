@@ -296,6 +296,7 @@ public final class VideoCallController implements AutoCloseable {
         audio.controlConnected(connected);
         screen.controlConnected(connected);
         if (!connected) {
+            resumeCamera = false;
             pushedSources = null;
             layerPolicy = new JsonObject();
             sentLayers = Set.of();
@@ -511,7 +512,51 @@ public final class VideoCallController implements AutoCloseable {
         }
     }
 
+    private volatile boolean background;
+    private volatile boolean resumeCamera;
+
+    /** A moderator can revoke the saved intent even while this tab has no publication. */
+    public void hostStopped(String kind) {
+        if ("AUDIO".equals(kind)) audio.hostStopped();
+        if ("VIDEO".equals(kind)) {
+            resumeCamera = false;
+            cameraSwitch.resetOff();
+            submit(() -> {
+                stopLocalCamera();
+                return null;
+            }).exceptionally(failure -> { mediaFailure("host_stop", failure); return null; });
+        }
+    }
+
+    public CompletableFuture<Void> roomFocus(boolean focused) {
+        // A previous release may have failed while the native queue was full.
+        // Re-submit a stop on retry, preserving the user's original intent.
+        if (focused && !background) return CompletableFuture.completedFuture(null);
+        if (!focused && !background) resumeCamera = cameraSwitch.suspendForTab() && controlConnected;
+        background = !focused;
+        var sound = audio.roomFocus(focused);
+        screen.roomFocus(focused);
+        // One direct publication has one answer. Keep it negotiated while presentation is paused.
+        if (!DirectMedia.enabled(signaling)) receiveEpoch.incrementAndGet();
+        if (!focused) subscriptions.values().forEach(s -> s.peer().pausePresentation(true));
+        if (inMeeting || !subscriptions.isEmpty()) scheduleReceive();
+        CompletableFuture<Void> camera = CompletableFuture.completedFuture(null);
+        if (!focused) {
+            camera = stopCamera();
+        } else {
+            boolean start = resumeCamera && controlConnected && !activeCamera;
+            resumeCamera = false;
+            if (start) camera = toggleSelectedCamera(!inMeeting);
+        }
+        return CompletableFuture.allOf(sound, camera);
+    }
+
     public CompletableFuture<Void> toggleSelectedCamera() {
+        return toggleSelectedCamera(false);
+    }
+
+    private CompletableFuture<Void> toggleSelectedCamera(boolean previewOnly) {
+        if (background) return CompletableFuture.failedFuture(new CancellationException());
         return cameraSwitch.toggle(
                 activeCamera,
                 () ->
@@ -523,16 +568,18 @@ public final class VideoCallController implements AutoCloseable {
                                         (choice, devices) ->
                                                 CameraSelection.choose(
                                                         devices, choice.preferredDevice()))
-                                .thenCompose(device -> startRequestedCamera(device, false)),
+                                .thenCompose(device -> startRequestedCamera(device, previewOnly)),
                 this::stopCamera);
     }
 
     public CompletableFuture<Void> toggleCamera(VideoDevice device, boolean previewOnly) {
+        if (background) return CompletableFuture.failedFuture(new CancellationException());
         return cameraSwitch.toggle(
                 activeCamera, () -> startRequestedCamera(device, previewOnly), this::stopCamera);
     }
 
     CompletableFuture<Void> toggleInput(Supplier<VideoInput> source, boolean previewOnly) {
+        if (background) return CompletableFuture.failedFuture(new CancellationException());
         return cameraSwitch.toggle(
                 activeCamera,
                 () ->
@@ -769,7 +816,7 @@ public final class VideoCallController implements AutoCloseable {
     }
 
     private void requireWanted(java.util.function.BooleanSupplier wanted) {
-        if (!wanted.getAsBoolean()) throw new CancellationException();
+        if (background || !wanted.getAsBoolean()) throw new CancellationException();
     }
 
     public VideoFrameMailbox previewFrames() {
@@ -920,7 +967,7 @@ public final class VideoCallController implements AutoCloseable {
     }
 
     private void synchronize() throws Exception {
-        if (!controlConnected) return;
+        if (!controlConnected || background && !DirectMedia.enabled(signaling)) return;
         RoomSnapshot current = room.get();
         if (current == null) {
             stopLocalCamera();
@@ -987,6 +1034,7 @@ public final class VideoCallController implements AutoCloseable {
     private void disposeReceived() {
         subscriptions.values().forEach(s -> s.peer().close());
         subscriptions.clear();
+        receivedLayers.clear();
         if (receiveSession != null) {
             receiveSession.close();
             receiveSession = null;
@@ -999,6 +1047,17 @@ public final class VideoCallController implements AutoCloseable {
         RoomSnapshot current = room.get();
         if (current == null) {
             disposeReceived();
+            return;
+        }
+        if (background && !DirectMedia.enabled(signaling)
+                || appliedQuality == AdaptiveVideoPolicy.Profile.VOICE_PRIORITY) {
+            var stopped = new ArrayList<>(subscriptions.values());
+            try {
+                unsubscribe(stopped);
+            } finally {
+                subscriptions.clear();
+                disposeReceived();
+            }
             return;
         }
         String own = self.get();
@@ -1019,17 +1078,11 @@ public final class VideoCallController implements AutoCloseable {
             show("Kết nối nhận video gián đoạn; đang chờ đồng bộ lại.");
             throw failure;
         }
-        if (appliedQuality == AdaptiveVideoPolicy.Profile.VOICE_PRIORITY) {
-            var stopped = new ArrayList<>(subscriptions.values());
-            subscriptions.clear();
-            unsubscribe(stopped);
-            return;
-        }
         var stopped = new ArrayList<Subscription>();
         for (String target : new ArrayList<>(subscriptions.keySet())) {
             Subscription subscription = subscriptions.get(target);
             boolean retained = sourceState.retained(target, subscription.publication());
-            subscription.peer().pausePresentation(retained);
+            subscription.peer().pausePresentation(background || retained);
             if ((!sources.has(target) && !retained)
                     || viewport != null && !viewport.contains(target)
                     || sources.has(target)
@@ -1057,7 +1110,7 @@ public final class VideoCallController implements AutoCloseable {
             receiveSession = null;
         }
         for (var source : sources.entrySet()) {
-            if (closed.get()) return;
+            if (closed.get() || epoch != receiveEpoch.get()) return;
             String target = source.getKey(), publication = source.getValue().getAsString();
             if (viewport != null && !viewport.contains(target)) continue;
             if (target.equals(own)
@@ -1073,6 +1126,7 @@ public final class VideoCallController implements AutoCloseable {
                 body.addProperty("publication", publication);
                 body.addProperty("sdp", body.get("publication").getAsString().startsWith("d_") ? "direct" : peer.offer());
                 JsonObject answer = command("VIDEO_SUBSCRIBE", body);
+                peer.pausePresentation(background);
                 DirectMedia.received(signaling, peer, body, answer);
                 var ready =
                         new Subscription(publication, answer.get("transport").getAsString(), peer);
@@ -1085,6 +1139,7 @@ public final class VideoCallController implements AutoCloseable {
                     continue;
                 }
                 subscriptions.put(target, ready);
+                peer.pausePresentation(background);
                 receivedLayers.put(target, receiveLayer(target));
             } catch (Exception failure) {
                 peer.close();

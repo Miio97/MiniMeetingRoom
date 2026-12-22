@@ -10,6 +10,8 @@ import common.signaling.SignalException;
 
 import javafx.animation.*;
 import javafx.application.Platform;
+import javafx.beans.binding.Bindings;
+import javafx.css.PseudoClass;
 import javafx.geometry.*;
 import javafx.scene.*;
 import javafx.scene.control.*;
@@ -31,19 +33,17 @@ public final class AdminScreen extends HBox {
     private final ScrollPane scroll = new ScrollPane(sheet);
     private final Timeline timer;
     private final Button[] tabs = new Button[PAGES.length];
-    private final Label status = label("Đang kết nối…", "fog"), message = wrap("", "warn");
+    private final javafx.beans.property.StringProperty status =
+            new javafx.beans.property.SimpleStringProperty("Đang kết nối…");
+    private final Label message = wrap("", "warn");
     private final TextField search = field("", "Tìm mục quản trị, máy chủ, giới hạn…");
-    private final Label online = label("—", "section"),
-            meeting = label("—", "section"),
-            active = label("—", "section");
-    private int totalUsers;
+    private final OverviewStats stats = new OverviewStats();
     private final Label occupancy = label("Đang tải…", "muted");
     private final Charts gauge = new Charts(null, "");
     private final ServerPanel serverPanel = new ServerPanel(this::admission);
     private final Button alert = button("", "danger", () -> navigate(5));
-    private final VBox servers = new VBox(6);
-    private final VBox metrics = new VBox(7);
-    private final Label brand = label("", "white");
+    private final GridPane servers = new GridPane(14, 12);
+    private final Label brand = label("", "rail-name");
     private final StackPane mark = new StackPane();
     private final Label initial = label("", "white");
     private final PauseTransition dismiss = new PauseTransition(Duration.seconds(6));
@@ -51,7 +51,7 @@ public final class AdminScreen extends HBox {
     private String period = "DAY";
     private int page, generation, settingsTab;
     private boolean closed, livePending;
-    private String host = "backend";
+    private JsonObject hosts;
 
     public AdminScreen(MeetingSession session, JsonObject profile, String name, Runnable logout) {
         this(session::applicationRequest, profile, name, logout);
@@ -62,55 +62,14 @@ public final class AdminScreen extends HBox {
         this.profile = profile;
         this.name = name;
         getStyleClass().add("admin");
-        getStylesheets()
-                .add(
-                        Objects.requireNonNull(getClass().getResource("/styles/admin.css"))
-                                .toExternalForm());
+        getStylesheets().addAll(
+                getClass().getResource("/styles/workspace.css").toExternalForm(),
+                getClass().getResource("/styles/admin.css").toExternalForm());
+        // Canvas pixels need a redraw when the shared theme changes.
+        getStyleClass().addListener((javafx.beans.InvalidationListener) ignored ->
+                lookupAll(".overview Canvas").forEach(canvas -> canvas.getParent().requestLayout()));
         setSpacing(18);
-        var rail = new VBox(7);
-        rail.getStyleClass().add("rail");
-        rail.setMinWidth(238);
-        rail.setPrefWidth(238);
-        refreshBrand();
-        mark.setMinSize(40, 40);
-        mark.setStyle(
-                "-fx-background-color:#32846d;-fx-background-radius:13;-fx-border-color:#96cabc;-fx-border-radius:13;");
-
-        brand.setMaxWidth(131);
-        rail.getChildren()
-                .addAll(
-                        row(mark, new VBox(1, brand, label("Quản trị hệ thống", "fog"))),
-                        spacer(17),
-                        label("   KHÔNG GIAN LÀM VIỆC", "fog"));
-        String[] icons = {"dashboard", "settings", "explore", "help", "trash", "server"};
-        for (int i = 0; i < PAGES.length; i++) {
-            int j = i;
-            var b = button(PAGES[i], "nav", () -> navigate(j));
-            b.setWrapText(true);
-            b.setMinWidth(0);
-            b.setMaxWidth(Double.MAX_VALUE);
-            b.setGraphic(icon(icons[i], "#e3fcf3"));
-            rail.getChildren().add(tabs[i] = b);
-        }
-        var fill = new Region();
-        VBox.setVgrow(fill, Priority.ALWAYS);
-        var exit = button("Đăng xuất", "nav", logout);
-        exit.setGraphic(icon("exit", "white"));
-        exit.setMaxWidth(Double.MAX_VALUE);
-        initial.setText(name.isBlank() ? "A" : name.substring(0, 1).toUpperCase(Locale.ROOT));
-        initial.setAlignment(Pos.CENTER);
-        initial.setMinSize(38, 38);
-        initial.setStyle(
-                "-fx-background-radius:22;-fx-background-color:linear-gradient(to bottom"
-                    + " right,#56a48f,#236952);-fx-border-radius:22;-fx-border-color:#96cabc;");
-        var who = label(name, "white");
-        who.setMaxWidth(115);
-        rail.getChildren()
-                .addAll(
-                        fill,
-                        status,
-                        row(initial, new VBox(who, label("Quản trị viên", "fog"))),
-                        exit);
+        var rail = sidebar(logout);
         search.getStyleClass().add("search");
         search.setMaxWidth(460);
         search.setOnAction(e -> find());
@@ -134,6 +93,15 @@ public final class AdminScreen extends HBox {
                     message.setManaged(false);
                 });
         sheet.getStyleClass().add("sheet");
+        var compact = PseudoClass.getPseudoClass("compact");
+        heightProperty().addListener((o, old, h) -> sheet.pseudoClassStateChanged(compact, h.doubleValue() < 800));
+        gauge.prefHeightProperty().bind(Bindings.max(124, Bindings.min(250, heightProperty().subtract(680))));
+        servers.getStyleClass().add("host-metrics");
+        for (double width : new double[] {22, 17, 17, 17, 13.5, 13.5}) {
+            var column = new ColumnConstraints();
+            column.setPercentWidth(width);
+            servers.getColumnConstraints().add(column);
+        }
         scroll.setFitToWidth(true);
         scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         VBox.setVgrow(scroll, Priority.ALWAYS);
@@ -145,10 +113,77 @@ public final class AdminScreen extends HBox {
         navigate(0);
     }
 
-    private static Region spacer(int height) {
-        var r = new Region();
-        r.setMinHeight(height);
-        return r;
+    private VBox sidebar(Runnable logout) {
+        var rail = new VBox(7);
+        rail.getStyleClass().add("rail");
+        rail.setMinWidth(USE_PREF_SIZE);
+        rail.setMaxWidth(USE_PREF_SIZE);
+        refreshBrand();
+        mark.setMinSize(40, 40);
+        mark.setStyle(
+                "-fx-background-color:#32846d;-fx-background-radius:13;-fx-border-color:#96cabc;-fx-border-radius:13;");
+        var branding = grow(row(mark, new VBox(1, brand, label("Quản trị hệ thống", "fog"))));
+        branding.setMinWidth(0);
+        var toggle = new ToggleButton("", icon("collapse", "white"));
+        toggle.getStyleClass().add("rail-toggle");
+        toggle.accessibleTextProperty().bind(Bindings.when(toggle.selectedProperty())
+                .then("Mở rộng thanh bên").otherwise("Thu gọn thanh bên"));
+        var hint = new Tooltip();
+        hint.textProperty().bind(toggle.accessibleTextProperty());
+        toggle.setTooltip(hint);
+        var header = row(branding, toggle);
+        header.setAlignment(Pos.CENTER);
+        var heading = label("   KHÔNG GIAN LÀM VIỆC", "fog");
+        VBox.setMargin(heading, new Insets(24, 0, 0, 0));
+        rail.getChildren().addAll(header, heading);
+        String[] icons = {"dashboard", "settings", "explore", "help", "trash", "server"};
+        for (int i = 0; i < PAGES.length; i++) {
+            int j = i;
+            tabs[i] = navButton(PAGES[i], icons[i], () -> navigate(j), toggle);
+            rail.getChildren().add(tabs[i]);
+        }
+        var fill = new Region();
+        VBox.setVgrow(fill, Priority.ALWAYS);
+        initial.setText(name.isBlank() ? "A" : name.substring(0, 1).toUpperCase(Locale.ROOT));
+        initial.setAlignment(Pos.CENTER);
+        initial.setMinSize(38, 38);
+        initial.setStyle(
+                "-fx-background-radius:22;-fx-background-color:linear-gradient(to bottom"
+                    + " right,#56a48f,#236952);-fx-border-radius:22;-fx-border-color:#96cabc;");
+        var accountHint = new Tooltip();
+        accountHint.textProperty().bind(Bindings.concat(name, "\n", status));
+        initial.setTooltip(accountHint);
+        var identity = grow(new VBox(label(name, "rail-name"), label("Quản trị viên", "fog")));
+        identity.setMinWidth(0);
+        var account = row(initial, identity);
+        account.setAlignment(Pos.CENTER);
+        var signOut = navButton("Đăng xuất", "exit", logout, toggle);
+        signOut.getStyleClass().add("sign-out");
+        rail.getChildren().addAll(fill, account, signOut);
+
+        var expanded = toggle.selectedProperty().not();
+        for (Node node : List.of(branding, heading, identity)) {
+            node.visibleProperty().bind(expanded);
+            node.managedProperty().bind(expanded);
+        }
+        toggle.selectedProperty().addListener((o, old, collapsed) -> {
+            rail.pseudoClassStateChanged(PseudoClass.getPseudoClass("collapsed"), collapsed);
+            toggle.setGraphic(icon(collapsed ? "expand" : "collapse", "white"));
+        });
+        return rail;
+    }
+
+    private static Button navButton(String title, String symbol, Runnable action, ToggleButton toggle) {
+        var b = button(title, "nav", action);
+        b.setWrapText(true);
+        b.setMinWidth(0);
+        b.setMaxWidth(Double.MAX_VALUE);
+        b.setGraphic(icon(symbol, "#e3fcf3"));
+        b.accessibleTextProperty().bind(b.textProperty());
+        var tip = new Tooltip();
+        tip.textProperty().bind(b.textProperty());
+        b.tooltipProperty().bind(Bindings.when(toggle.selectedProperty()).then(tip).otherwise((Tooltip) null));
+        return b;
     }
 
     void notifyUser(String msg) {
@@ -208,7 +243,9 @@ public final class AdminScreen extends HBox {
         }
         scrollTop();
         sheet.getChildren().clear();
+        sheet.getStyleClass().remove("overview");
         if (page == 0) {
+            sheet.getStyleClass().add("overview");
             overview();
             return;
         }
@@ -286,7 +323,7 @@ public final class AdminScreen extends HBox {
                                                                                 + " trị.",
                                                                             "section"));
                                                 }
-                                                status.setText("●  Chưa đồng bộ");
+                                                status.set("●  Chưa đồng bộ");
                                                 notifyUser(
                                                         switch (code) {
                                                             case "STALE_EFFECT" ->
@@ -323,7 +360,7 @@ public final class AdminScreen extends HBox {
                                                                             + code;
                                                         });
                                             } else {
-                                                status.setText(
+                                                status.set(
                                                         "●  Cập nhật lúc "
                                                                 + java.time.LocalTime.now()
                                                                         .format(
@@ -341,13 +378,6 @@ public final class AdminScreen extends HBox {
         navigate(page);
     }
 
-    private VBox mini(String title, Label value) {
-        var box = new VBox(3, label(title, "muted"), value);
-        box.getStyleClass().add("thin");
-        box.setPrefWidth(1);
-        return grow(box);
-    }
-
     private void overview() {
         var hello = label("Xin chào, " + name, "head");
         hello.setMinWidth(0);
@@ -356,51 +386,34 @@ public final class AdminScreen extends HBox {
                         .format(
                                 java.time.format.DateTimeFormatter.ofPattern(
                                         "EEEE, dd MMMM yyyy", Locale.forLanguageTag("vi-VN")));
-        var intro =
-                new VBox(
-                        5,
-                        label(
-                                yes(profile, "maintenance")
-                                        ? "●  Đang bảo trì"
-                                        : "●  Theo dõi trực tiếp",
-                                yes(profile, "maintenance") ? "warn" : "tag"),
-                        hello,
-                        label(date, "muted"));
+        boolean maintenance = yes(profile, "maintenance");
+        var state = label(maintenance ? "●  Đang bảo trì" : "●  Theo dõi trực tiếp",
+                maintenance ? "warn" : "tag");
+        var intro = new VBox(3, hello, row(state, label(date, "overview-date")));
         intro.setMinWidth(0);
         sheet.getChildren()
                 .add(
                         row(
                                 grow(intro),
-                                button("Máy chủ", "soft", () -> scroll.setVvalue(1)),
+                                button("Máy chủ", "soft", () -> navigate(5)),
                                 button("Cấu hình", "ink", () -> settings(0))));
         var chart = card();
         chart.setMinWidth(0);
+        VBox.setVgrow(gauge, Priority.ALWAYS);
         var meter =
                 card(
-                        row(label("Tải cao nhất", "section"), gap(), icon("live", "#1c795b")),
-                        occupancy,
-                        gauge,
-                        row(mini("Trực tuyến", online), mini("Đang họp", meeting)));
-        meter.setMinWidth(236);
-        meter.prefWidthProperty().bind(sheet.widthProperty().multiply(.285));
-        var kpis = new GridPane();
-        kpis.setHgap(12);
-        kpis.setVgap(12);
-        for (int i = 0; i < 2; i++) {
-            var c = new ColumnConstraints();
-            c.setPercentWidth(50);
-            kpis.getColumnConstraints().add(c);
-        }
+                        row(label("Tải cao nhất", "section"), gap(), occupancy),
+                        gauge);
+        meter.setMinWidth(250);
+        meter.prefWidthProperty().bind(sheet.widthProperty().multiply(.30));
         var serverCard =
                 card(
                         row(
                                 label("Hạ tầng máy chủ", "section"),
                                 gap(),
-                                button("Máy chủ", "small", () -> navigate(5)),
                                 button("Phân bổ phòng", "small", this::allocations)),
-                        servers,
-                        metrics);
-        sheet.getChildren().addAll(row(grow(chart), meter), kpis, serverCard);
+                        servers);
+        sheet.getChildren().addAll(stats, row(grow(chart), meter), serverCard);
         var menu = row();
         menu.setSpacing(3);
         for (String unit : List.of("DAY", "WEEK", "MONTH", "YEAR")) {
@@ -421,11 +434,8 @@ public final class AdminScreen extends HBox {
                                         navigate(0);
                                     }));
         }
-        chart.getChildren()
-                .addAll(
-                        label("Tăng trưởng người dùng", "section"),
-                        menu,
-                        label("Đang tải…", "muted"));
+        var chartHeader = row(grow(wrap("Tăng trưởng người dùng", "section")), menu);
+        chart.getChildren().addAll(chartHeader, label("Đang tải…", "muted"));
         ticks = 0;
         refreshOverview =
                 () -> {
@@ -435,7 +445,7 @@ public final class AdminScreen extends HBox {
                             "ADMIN_OVERVIEW",
                             b,
                             d -> {
-                                totalUsers = num(d, "users");
+                                stats.overview(d, period);
                                 var growth = d.getAsJsonArray("growth");
                                 int now = num(growth.get(7).getAsJsonObject(), "count"),
                                         prev = num(growth.get(6).getAsJsonObject(), "count");
@@ -450,56 +460,16 @@ public final class AdminScreen extends HBox {
                                                                 "%+.1f%% so với kỳ trước",
                                                                 100.0 * (now - prev) / prev),
                                                 now < prev ? "warn" : "tag");
-                                chart.getChildren().remove(2, chart.getChildren().size());
-                                kpis.getChildren().clear();
                                 var graph = new Charts(growth, period);
                                 VBox.setVgrow(graph, Priority.ALWAYS);
                                 chart.getChildren()
-                                        .addAll(
+                                        .setAll(
+                                                chartHeader,
                                                 graph,
                                                 row(
                                                         label(now + " tài khoản mới", "strong"),
                                                         gap(),
                                                         trend));
-                                kpis.add(
-                                        stat(
-                                                "user",
-                                                "Tài khoản",
-                                                str(d, "users"),
-                                                "Đã đăng ký",
-                                                "Tổng số người dùng"),
-                                        0,
-                                        0);
-                                kpis.add(
-                                        stat(
-                                                "video",
-                                                "Phòng đang mở",
-                                                "",
-                                                str(d, "rooms") + " phòng đã tạo",
-                                                "Bao gồm lịch sử"),
-                                        1,
-                                        0);
-                                kpis.add(
-                                        stat(
-                                                "calendar",
-                                                "Lịch hẹn",
-                                                str(d, "schedules"),
-                                                "Đã tạo",
-                                                "Tất cả thời gian"),
-                                        0,
-                                        1);
-                                kpis.add(
-                                        stat(
-                                                "history",
-                                                "Không hoạt động",
-                                                str(d, "idleUsers") + " / " + str(d, "users"),
-                                                "Tài khoản trên 30 ngày",
-                                                str(d, "idleRooms")
-                                                        + " / "
-                                                        + str(d, "storedRooms")
-                                                        + " phòng đã đóng trên 30 ngày"),
-                                        1,
-                                        1);
                                 tabs[2].setText(
                                         PAGES[2]
                                                 + (num(d, "feedback") > 0
@@ -517,6 +487,7 @@ public final class AdminScreen extends HBox {
                             new JsonObject(),
                             r -> {
                                 nodes = r;
+                                if (hosts != null) updateServers();
                             });
                 };
         refreshOverview.run();
@@ -524,15 +495,6 @@ public final class AdminScreen extends HBox {
     }
 
     private Runnable refreshOverview;
-
-    private VBox stat(String icon, String title, String value, String caption, String detail) {
-        var number = icon.equals("video") ? active : label(value, "section");
-        number.setStyle("-fx-font-size:23px;");
-        return card(
-                row(Glass.icon(icon, "#1d755c"), label(title, "strong"), gap()),
-                row(number, gap(), label(caption, "muted")),
-                wrap(detail, "muted"));
-    }
 
     private void admission(JsonObject body) {
         load("ADMIN_ADMISSION", body, data -> {
@@ -589,13 +551,17 @@ public final class AdminScreen extends HBox {
     }
 
     private void update(JsonObject d) {
-        int count = num(d, "meeting");
-        online.setText(str(d, "online") + " / " + totalUsers);
-        meeting.setText("" + count);
-        active.setText(str(d, "activeRooms"));
+        stats.live(d);
         report(d);
-        var hosts = d.getAsJsonObject("hosts");
+        hosts = d.getAsJsonObject("hosts");
+        updateServers();
+    }
+
+    private void updateServers() {
         servers.getChildren().clear();
+        servers.addRow(0, label("Máy chủ", "muted"), label("CPU", "muted"),
+                label("RAM", "muted"), label("Ổ đĩa", "muted"),
+                label("Gửi (Mbps)", "muted"), label("Nhận (Mbps)", "muted"));
         var ids = new LinkedHashMap<String, String>();
         ids.put("backend", "Backend + MySQL");
         if (nodes.has("items"))
@@ -607,57 +573,42 @@ public final class AdminScreen extends HBox {
             }
         ids.put("stun", "STUN / TURN");
         for (var id : hosts.keySet()) ids.putIfAbsent(id, id);
-        var grid = new FlowPane(8, 8);
-        servers.getChildren().add(grid);
-        ids.forEach(
-                (id, title) -> {
-                    var b =
-                            button(
-                                    title,
-                                    host.equals(id) ? "ink" : "soft",
-                                    () -> {
-                                        host = id;
-                                        update(d);
-                                    });
-                    grid.getChildren().add(b);
-                });
-        metrics.getChildren().clear();
-        if (!hosts.has(host) || !yes(hosts.getAsJsonObject(host), "online")) {
-            metrics.getChildren()
-                    .add(
-                            label(
-                                    hosts.has(host)
-                                            ? "Mất kết nối"
-                                            : host.equals("backend")
-                                                    ? "Đang đo tài nguyên…"
-                                                    : "Chưa nhận dữ liệu từ máy chủ",
-                                    "muted"));
-            return;
+        int index = 0;
+        for (var entry : ids.entrySet()) {
+            String id = entry.getKey();
+            var data = hosts.getAsJsonObject(id);
+            servers.add(wrap(entry.getValue(), "strong"), 0, ++index);
+            if (data == null || !yes(data, "online")) {
+                String state = data != null ? "Mất kết nối"
+                        : id.equals("backend") ? "Đang đo tài nguyên…" : "Chưa nhận dữ liệu từ máy chủ";
+                servers.add(label(state, "muted"), 1, index, 5, 1);
+                continue;
+            }
+            servers.add(resource(data, "cpu"), 1, index);
+            servers.add(resource(data, "ram"), 2, index);
+            servers.add(resource(data, "disk"), 3, index);
+            servers.add(traffic(data, "up"), 4, index);
+            servers.add(traffic(data, "down"), 5, index);
         }
-        var data = hosts.getAsJsonObject(host);
-        for (String k : List.of("cpu", "ram", "disk")) {
-            if (!data.has(k)) continue;
-            var value = data.get(k).getAsDouble();
-            var bar = grow(new ProgressBar(value / 100));
-            var caption = label(k.equals("disk") ? "Ổ đĩa" : k.toUpperCase(Locale.ROOT), "strong");
-            caption.setMinWidth(62);
-            metrics.getChildren()
-                    .add(row(caption, bar, label(String.format("%.1f%%", value), "strong")));
-        }
-        metrics.getChildren()
-                .add(
-                        label(
-                                data.has("up") && data.has("down")
-                                        ? String.format(
-                                                "↑  %.2f Mbps gửi      ↓  %.2f Mbps nhận",
-                                                data.get("up").getAsDouble(),
-                                                data.get("down").getAsDouble())
-                                        : "Đang lấy mẫu lưu lượng…",
-                                "strong"));
+    }
+
+    private static Node resource(JsonObject data, String key) {
+        if (!data.has(key)) return label("—", "muted");
+        double value = data.get(key).getAsDouble();
+        var amount = label(String.format("%.1f%%", value), "strong");
+        amount.setMinWidth(50);
+        var bar = grow(new ProgressBar(value / 100));
+        bar.setMinWidth(0);
+        return row(amount, bar);
+    }
+
+    private static Label traffic(JsonObject data, String key) {
+        return label(data.has(key) ? String.format("%.2f", data.get(key).getAsDouble()) : "—", "strong");
     }
 
     private void allocations() {
         var dialog = new Dialog<Void>();
+        styleDialog(dialog);
         dialog.initOwner(getScene().getWindow());
         dialog.setTitle("Phân bổ phòng trên SFU");
         var list = new ListView<String>();

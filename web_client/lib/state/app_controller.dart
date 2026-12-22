@@ -40,6 +40,48 @@ class PendingUpload {
 
 class AppController extends ChangeNotifier {
   final ApiClient api;
+  bool roomForeground = true;
+  void Function(JsonMap)? openRoomTab;
+
+  Future<void> launchRoom(JsonMap request) async {
+    final open = openRoomTab;
+    if (open != null) {
+      open({...request, 'account': user!['id']});
+      return;
+    }
+    await enterRoom(request);
+  }
+
+  Future<void> enterRoom(JsonMap request) async {
+    if (user == null || (request.containsKey('account') && request['account'] != user!['id'])) {
+      throw const MeetingException('SESSION_INVALID', 'Vui lòng đăng nhập lại để vào phòng.');
+    }
+    startMic = request['mic'] == true;
+    startCamera = request['camera'] == true;
+    final pin = request['pin'] as String? ?? '';
+    switch (request['action']) {
+      case 'create':
+        await createRoom(request['name'] as String, pin,
+            roomType: request['roomType'] as String, emails: request['emails'] as String);
+      case 'schedule':
+        await openSchedule(request['code'] as String, pin);
+      case 'reopen':
+        await reopenRoom(request['code'] as String);
+      case 'join':
+        await joinRoom(request['code'] as String, pin,
+            invitationId: request['invitationId'] as String?);
+      default:
+        throw const MeetingException('INVALID_ROOM_ACTION');
+    }
+  }
+
+  Future<void> focusRoom(bool active) async {
+    roomForeground = active;
+    if (active && room != null) _updateEffects();
+    await media.roomFocus(active);
+    if (active && boardOpen) _notify();
+  }
+
   final SignalingClient signal;
   late final MeetingMedia media;
 
@@ -166,11 +208,10 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  String meetingLayout = readPreference('meetingLayout') ?? 'right';
+  String meetingLayout = 'right';
   void setMeetingLayout(String value) {
     if (!['left', 'right', 'top', 'bottom', 'float'].contains(value)) return;
     meetingLayout = value;
-    writePreference('meetingLayout', value);
     _applyViewport();
     _notify();
   }
@@ -497,6 +538,8 @@ class AppController extends ChangeNotifier {
   String? get reaction => reactions.isEmpty
       ? null
       : '${reactions.last.name}  ${reactions.last.emoji}';
+  final boardCursor = ValueNotifier<JsonMap?>(null);
+  int get boardRevision => _boardRevision;
   bool boardOpen = false, _loadingBoard = false;
   int _boardEpoch = 0, _boardRevision = -1, _boardNotice = -1;
   int _pendingBoardActions = 0;
@@ -659,7 +702,7 @@ class AppController extends ChangeNotifier {
     _boardEvents[revision] = (type, body);
     if (_loadingBoard) return;
     _drainBoardEvents();
-    _notify();
+    if (roomForeground) _notify();
     if (_boardEvents.isNotEmpty && _pendingBoardActions == 0) {
       await _loadBoard();
     }
@@ -859,7 +902,7 @@ class AppController extends ChangeNotifier {
     media.addListener(_notify);
 
     signal.onDisconnected = () {
-      effectPermission(false, false);
+      if (roomForeground) effectPermission(false, false);
       if (!disposed && user != null) unawaited(_recover());
     };
     _events = signal.events.listen((message) {
@@ -950,15 +993,18 @@ class AppController extends ChangeNotifier {
   }
 
   bool get host => room != null && room!['hostParticipantId'] == self;
-  void _updateEffects() => effectPermission(
-    signal.connected &&
-        participants.any(
-          (p) =>
-              p['participantId'] == self &&
-              (host || p['stickersAllowed'] == true),
-        ),
-    false,
-  );
+  void _updateEffects() {
+    if (!roomForeground) return;
+    effectPermission(
+      signal.connected &&
+          participants.any(
+            (p) =>
+                p['participantId'] == self &&
+                (host || p['stickersAllowed'] == true),
+          ),
+      false,
+    );
+  }
   List<JsonMap> get participants =>
       (room?['participants'] as List? ?? []).cast<JsonMap>();
   int? get databaseRoom =>
@@ -1412,7 +1458,6 @@ class AppController extends ChangeNotifier {
         syncInteractions(),
         screenInk.sync(_requestScreenInk),
         if (boardOpen) _loadBoard(),
-        loadDocument(),
       ].map(
         (work) => work.catchError((Object failure) {
           if (_current(epoch)) error = describe(failure);
@@ -1421,7 +1466,7 @@ class AppController extends ChangeNotifier {
     );
     if (!_current(epoch)) return;
     _notify();
-    if (!resumed) {
+    if (!resumed && roomForeground) {
       for (final kind in [if (startMic) 'AUDIO', if (startCamera) 'VIDEO']) {
         try {
           await media.toggle(kind);
@@ -1835,7 +1880,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _clearRoom() async {
-    effectPermission(false, true);
+    if (roomForeground) effectPermission(false, true);
     game = null;
     _gameClockOffset = null;
     recording = {};
@@ -1864,9 +1909,13 @@ class AppController extends ChangeNotifier {
             .toList(),
         'host': host,
       };
-      meetingHistory.insert(0, lastMeeting!);
-      if (meetingHistory.length > 100) meetingHistory.removeLast();
-      _saveHistory();
+      if (!disposed && user != null) {
+        // A different browser tab may have updated or cleared local history.
+        if (openRoomTab != null) _loadHistory();
+        meetingHistory.insert(0, lastMeeting!);
+        if (meetingHistory.length > 100) meetingHistory.removeLast();
+        _saveHistory();
+      }
     }
     joinedAt = null;
     raisedHands = [];
@@ -1984,6 +2033,12 @@ class AppController extends ChangeNotifier {
     if (type.startsWith('SCREEN_ANNOTATION_')) {
       if (message['roomId'] == signal.roomId) {
         screenInk.event(type, body, _requestScreenInk);
+      }
+      return;
+    }
+    if (type == 'WB_CURSOR') {
+      if (boardOpen && roomForeground && message['roomId'] == signal.roomId) {
+        boardCursor.value = body;
       }
       return;
     }
@@ -2154,6 +2209,7 @@ class AppController extends ChangeNotifier {
             'INVALID_PIN': 'Mã phòng hoặc PIN không đúng.',
             'SESSION_INVALID':
                 'Phiên đăng nhập đã hết hiệu lực. Vui lòng đăng nhập lại.',
+            'ROOM_TAB_LIMIT': 'Bạn có thể mở tối đa 5 phòng.',
             'HOST_REQUIRED': 'Thao tác này cần quyền chủ phòng.',
             'GAME_CHANGED': 'Ván chơi đã thay đổi. Vui lòng kiểm tra lại.',
             'GAME_RUNNING': 'Ván hiện tại vẫn đang diễn ra.',
@@ -2184,6 +2240,7 @@ class AppController extends ChangeNotifier {
 
   @override
   void dispose() {
+    boardCursor.dispose();
     _notesTimer?.cancel();
     disposed = true;
     screenInk.dispose();

@@ -58,8 +58,7 @@ class _DeviceSettingsState extends State<_DeviceSettings> {
     } catch (_) {
       if (mounted) {
         setState(
-          () => error =
-              'Không mở được thiết bị. Kiểm tra quyền camera/micro trong trình duyệt.',
+          () => error = 'Không mở được thiết bị. Kiểm tra quyền camera/micro trong trình duyệt.',
         );
       }
     } finally {
@@ -105,7 +104,8 @@ class _DeviceSettingsState extends State<_DeviceSettings> {
         initialValue:
             devices.any(
               (d) =>
-                  d.kind == item.$2 && d.id == widget.app.media.deviceId(item.$1),
+                  d.kind == item.$2 &&
+                  d.id == widget.app.media.deviceId(item.$1),
             )
             ? widget.app.media.deviceId(item.$1)
             : '',
@@ -143,25 +143,28 @@ class _DeviceSettingsState extends State<_DeviceSettings> {
       return withLabel ? _fieldLabel(item.$3, dropdown) : dropdown;
     }
 
-    Widget actionPill(String label, VoidCallback? onPressed, {bool active = false}) =>
-        OutlinedButton(
-          style: OutlinedButton.styleFrom(
-            minimumSize: const Size(112, 44),
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-            shape: const StadiumBorder(),
-            backgroundColor: active
-                ? scheme.primary.withValues(alpha: dark ? 0.24 : 0.14)
-                : (dark ? _elevated(context) : const Color(0xfff1f7f3)),
-            foregroundColor: scheme.primary,
-            side: BorderSide(
-              color: active
-                  ? scheme.primary
-                  : scheme.outlineVariant.withValues(alpha: 0.8),
-            ),
-          ),
-          onPressed: onPressed,
-          child: Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
-        );
+    Widget actionPill(
+      String label,
+      VoidCallback? onPressed, {
+      bool active = false,
+    }) => OutlinedButton(
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(112, 44),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+        shape: const StadiumBorder(),
+        backgroundColor: active
+            ? scheme.primary.withValues(alpha: dark ? 0.24 : 0.14)
+            : (dark ? _elevated(context) : const Color(0xfff1f7f3)),
+        foregroundColor: scheme.primary,
+        side: BorderSide(
+          color: active
+              ? scheme.primary
+              : scheme.outlineVariant.withValues(alpha: 0.8),
+        ),
+      ),
+      onPressed: onPressed,
+      child: Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
+    );
 
     final camItem = (
       'VIDEO',
@@ -242,21 +245,26 @@ class _DeviceSettingsState extends State<_DeviceSettings> {
             if (error != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
-                child: Text(
-                  error!,
-                  style: TextStyle(color: scheme.error),
-                ),
+                child: Text(error!, style: TextStyle(color: scheme.error)),
               ),
-            LayoutBuilder(builder: (context, area) => area.maxWidth >= 440
-                ? Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(width: 230, child: previewBox),
-                  const SizedBox(width: 18),
-                  Expanded(child: camControls),
-                ],
-              )
-                : Column(children: [previewBox, const SizedBox(height: 14), camControls])),
+            LayoutBuilder(
+              builder: (context, area) => area.maxWidth >= 440
+                  ? Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SizedBox(width: 230, child: previewBox),
+                        const SizedBox(width: 18),
+                        Expanded(child: camControls),
+                      ],
+                    )
+                  : Column(
+                      children: [
+                        previewBox,
+                        const SizedBox(height: 14),
+                        camControls,
+                      ],
+                    ),
+            ),
 
             const SizedBox(height: 18),
             _fieldLabel(
@@ -308,10 +316,7 @@ class _DeviceSettingsState extends State<_DeviceSettings> {
             if (widget.prejoin) ...[
               Text(
                 'Thiết lập thiết bị',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                ),
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 8),
             ],
@@ -324,10 +329,7 @@ class _DeviceSettingsState extends State<_DeviceSettings> {
             if (error != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
-                child: Text(
-                  error!,
-                  style: TextStyle(color: scheme.error),
-                ),
+                child: Text(error!, style: TextStyle(color: scheme.error)),
               ),
             if (widget.group != _DeviceGroup.audio) ...[
               deviceField(camItem),
@@ -340,891 +342,28 @@ class _DeviceSettingsState extends State<_DeviceSettings> {
               deviceField(outItem),
             ],
             if (!widget.prejoin) ...[
-            const SizedBox(height: 16),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: _load,
-                  icon: const Icon(Icons.refresh),
-                  label: const Text('Làm mới thiết bị'),
-                ),
-                if (widget.group != _DeviceGroup.camera)
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
                   OutlinedButton.icon(
-                    onPressed: () =>
-                        widget.app.perform(widget.app.media.enablePlayback),
-                    icon: const Icon(Icons.volume_up),
-                    label: const Text('Bật âm thanh'),
+                    onPressed: _load,
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('Làm mới thiết bị'),
                   ),
-              ],
-            ),
+                  if (widget.group != _DeviceGroup.camera)
+                    OutlinedButton.icon(
+                      onPressed: () =>
+                          widget.app.perform(widget.app.media.enablePlayback),
+                      icon: const Icon(Icons.volume_up),
+                      label: const Text('Bật âm thanh'),
+                    ),
+                ],
+              ),
             ],
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _DocumentEditor extends StatefulWidget {
-  final AppController app;
-  final VoidCallback? onClose;
-  const _DocumentEditor({required this.app, this.onClose});
-  @override
-  State<_DocumentEditor> createState() => _DocumentEditorState();
-}
-
-class _DocPage {
-  String title;
-  String text;
-  final bool shared;
-  _DocPage({required this.title, required this.text, required this.shared});
-}
-
-class _DocumentEditorState extends State<_DocumentEditor> {
-  JsonMap get initial => widget.app.documentDraft ?? widget.app.document;
-  late final List<_DocPage> _pages = [
-    _DocPage(
-      title: initial['title'] as String? ?? '',
-      text: initial['text'] as String? ?? '',
-      shared: true,
-    ),
-  ];
-  int _activePage = 0;
-  late final title = TextEditingController(
-    text: initial['title'] as String? ?? '',
-  );
-  late final text = TextEditingController(
-    text: initial['text'] as String? ?? '',
-  );
-  late int revision = initial['revision'] as int? ?? 0;
-  AppController get app => widget.app;
-  final history = UndoHistoryController();
-  final focus = FocusNode();
-  bool uploading = false;
-  bool _templatesDismissed = false;
-  bool _readOnly = false;
-  bool _fullscreen = false;
-  bool _showSlashMenu = false;
-  bool _hasSelection = false;
-  Timer? _autoSaveTimer;
-  String? uploadError;
-  late final VoidCallback stopPaste, stopDrop;
-  final images = <String, Future<Uint8List>>{};
-  static final picture = RegExp(r'^!\[(25|50|75|100)\]\(mm:([0-9]{1,19})\)$');
-  static final emphasis = RegExp(r'\*\*([^*]+)\*\*|\*([^*]+)\*');
-
-  @override
-  void initState() {
-    super.initState();
-    void receive(PickedFile file) {
-      if (mounted && ModalRoute.of(context)?.isCurrent == true && !_readOnly) {
-        _insert(file);
-      }
-    }
-
-    text.addListener(_onSelectionChanged);
-    stopPaste = listenBoardPaste(receive);
-    stopDrop = listenNoteDrop(receive);
-  }
-
-  @override
-  void dispose() {
-    _autoSaveTimer?.cancel();
-    text.removeListener(_onSelectionChanged);
-    stopPaste();
-    stopDrop();
-    history.dispose();
-    focus.dispose();
-    title.dispose();
-    text.dispose();
-    super.dispose();
-  }
-
-  void _onSelectionChanged() {
-    final sel = text.selection;
-    final hasSel = sel.isValid && !sel.isCollapsed && !_readOnly;
-    if (hasSel != _hasSelection && mounted) {
-      setState(() => _hasSelection = hasSel);
-    }
-  }
-
-  void _changed() {
-    _pages[_activePage].title = title.text;
-    _pages[_activePage].text = text.text;
-    final pos = text.selection.isValid ? text.selection.baseOffset : -1;
-    final slashTrigger =
-        !_readOnly &&
-        pos > 0 &&
-        pos <= text.text.length &&
-        text.text[pos - 1] == '/' &&
-        (pos == 1 || text.text[pos - 2] == '\n' || text.text[pos - 2] == ' ');
-    _showSlashMenu = slashTrigger;
-    if (_pages[_activePage].shared) {
-      app.editNotes(title.text, text.text, revision);
-      _autoSaveTimer?.cancel();
-      if (!app.noteConflict) {
-        _autoSaveTimer = Timer(const Duration(milliseconds: 900), () {
-          if (mounted &&
-              app.documentDraft != null &&
-              !app.savingNotes &&
-              !app.noteConflict) {
-            app.saveNotes();
-          }
-        });
-      }
-    }
-    setState(() {});
-  }
-
-  void _reload() {
-    _autoSaveTimer?.cancel();
-    app.discardNotes();
-    _sync();
-    setState(() {});
-  }
-
-  void _sync() {
-    revision = initial['revision'] as int? ?? 0;
-    if (app.documentDraft != null) return;
-    final nextTitle = initial['title'] as String? ?? '';
-    final nextText = initial['text'] as String? ?? '';
-    _pages[0].title = nextTitle;
-    _pages[0].text = nextText;
-    if (_activePage == 0) {
-      if (title.text != nextTitle) title.text = nextTitle;
-      if (text.text != nextText) text.text = nextText;
-    }
-  }
-
-  @override
-  void didUpdateWidget(_DocumentEditor oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _sync();
-  }
-
-  void _addPage() {
-    setState(() {
-      _pages.add(_DocPage(title: '', text: '', shared: false));
-      _templatesDismissed = false;
-      _switchPage(_pages.length - 1);
-    });
-  }
-
-  void _closePage(int idx) {
-    if (idx <= 0 || idx >= _pages.length) return;
-    setState(() {
-      _pages.removeAt(idx);
-      if (_activePage >= _pages.length) _activePage = _pages.length - 1;
-      _switchPage(_activePage);
-    });
-  }
-
-  void _switchPage(int idx) {
-    _activePage = idx;
-    title.text = _pages[idx].title;
-    text.text = _pages[idx].text;
-    _showSlashMenu = false;
-    _hasSelection = false;
-  }
-
-  void _applyTemplate(String sampleTitle, String sampleBody) {
-    if (_readOnly) return;
-    _templatesDismissed = true;
-    if (sampleTitle.isNotEmpty) title.text = sampleTitle;
-    if (sampleBody.isNotEmpty) text.text = sampleBody;
-    _changed();
-    focus.requestFocus();
-  }
-
-  void _replace(int start, int end, String value, {int? caret}) {
-    if (_readOnly) return;
-    final next = text.text.replaceRange(start, end, value);
-    if (next.length > 16000) {
-      setState(() => uploadError = 'Ghi chú vượt 16.000 ký tự.');
-      return;
-    }
-    text.value = TextEditingValue(
-      text: next,
-      selection: TextSelection.collapsed(offset: caret ?? start + value.length),
-    );
-    _changed();
-  }
-
-  void _wrap(String prefix, [String suffix = '']) {
-    if (_readOnly) return;
-    final selection = text.selection;
-    var start = selection.isValid ? selection.start : text.text.length;
-    final end = selection.isValid ? selection.end : start;
-    if (suffix.isEmpty && start > 0) {
-      start = text.text.lastIndexOf('\n', start - 1) + 1;
-    }
-    _replace(
-      start,
-      end,
-      prefix + text.text.substring(start, end) + suffix,
-      caret: end + prefix.length,
-    );
-    focus.requestFocus();
-  }
-
-  void _insertBlock(String snippet) {
-    if (_readOnly) return;
-    final offset = text.selection.isValid ? text.selection.end : text.text.length;
-    _replace(offset, offset, snippet);
-    focus.requestFocus();
-  }
-
-  void _applySlash(String snippet) {
-    final pos = text.selection.isValid ? text.selection.baseOffset : text.text.length;
-    if (pos > 0 && text.text[pos - 1] == '/') {
-      _replace(pos - 1, pos, snippet);
-    } else {
-      _insertBlock(snippet);
-    }
-    setState(() => _showSlashMenu = false);
-  }
-
-  Future<void> _pickImage() async {
-    if (uploading || _readOnly) return;
-    final file = await pickFile(524288, accept: 'image/png,image/jpeg');
-    if (file != null && mounted) await _insert(file);
-  }
-
-  Future<void> _insert(PickedFile image) async {
-    final room = app.signal.roomId;
-    if (uploading || room == null || app.databaseRoom == null) return;
-    setState(() {
-      uploading = true;
-      uploadError = null;
-    });
-    try {
-      if (!['image/png', 'image/jpeg'].contains(image.mimeType) ||
-          image.size > 524288) {
-        throw const FormatException('Chọn ảnh PNG hoặc JPEG tối đa 512 KB.');
-      }
-      final data = await image.read(0, image.size);
-      final buffer = await ui.ImmutableBuffer.fromUint8List(data);
-      try {
-        final descriptor = await ui.ImageDescriptor.encoded(buffer);
-        try {
-          if (descriptor.width > 1280 || descriptor.height > 1280) {
-            throw const FormatException('Cạnh ảnh tối đa 1280 px.');
-          }
-        } finally {
-          descriptor.dispose();
-        }
-      } finally {
-        buffer.dispose();
-      }
-      if (!mounted || room != app.signal.roomId) return;
-      final file = await app.files.upload(
-        app.databaseRoom!,
-        room,
-        image,
-        transferId: newId(),
-      );
-      if (!mounted || room != app.signal.roomId) return;
-      await app.refreshFiles();
-      if (!mounted || room != app.signal.roomId) return;
-      final id = file['id'].toString();
-      images[id] = Future.value(data);
-      final offset = text.selection.isValid
-          ? text.selection.end
-          : text.text.length;
-      _replace(offset, offset, '\n![75](mm:$id)\n');
-    } catch (e) {
-      if (mounted) {
-        setState(
-          () => uploadError = e is FormatException
-              ? e.message
-              : 'Không thể chèn ảnh. Hãy thử lại.',
-        );
-      }
-    } finally {
-      if (mounted) setState(() => uploading = false);
-    }
-  }
-
-  Widget _templateChip(
-    BuildContext context,
-    String label,
-    Color dotColor,
-    String sampleTitle,
-    String sampleBody,
-  ) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    return InkWell(
-      borderRadius: BorderRadius.circular(999),
-      onTap: () => _applyTemplate(sampleTitle, sampleBody),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          color: dark ? const Color(0xff21252f) : const Color(0xfff4f7f5),
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.7),
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 8,
-              height: 8,
-              decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
-            ),
-            const SizedBox(width: 6),
-            Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500)),
-          ],
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final dark = theme.brightness == Brightness.dark;
-    final surface = dark ? const Color(0xff14181f) : Colors.white;
-    final glassBg = dark
-        ? const Color(0xff1e2430).withValues(alpha: 0.86)
-        : const Color(0xfff6f9f7).withValues(alpha: 0.88);
-    final border = scheme.outlineVariant.withValues(alpha: 0.65);
-    final showTemplates = !_templatesDismissed && text.text.trim().isEmpty;
-
-    final syncText = uploading
-        ? 'Đang tải ảnh…'
-        : app.savingNotes
-        ? 'Đang lưu…'
-        : app.noteConflict
-        ? 'Có xung đột'
-        : app.documentDraft != null
-        ? 'Đang soạn…'
-        : '✓ Đã lưu';
-    final isSaved = syncText == '✓ Đã lưu';
-
-    return Container(
-      decoration: BoxDecoration(
-        color: surface,
-        borderRadius: BorderRadius.circular(_fullscreen ? 0 : 12),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // 1. Top Tab Bar
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(
-              color: dark ? const Color(0xff1a1f29) : const Color(0xfff8faf9),
-              border: Border(bottom: BorderSide(color: border)),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        for (var i = 0; i < _pages.length; i++)
-                          Padding(
-                            padding: const EdgeInsets.only(right: 4),
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(8),
-                              onTap: () => setState(() => _switchPage(i)),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 5,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: i == _activePage
-                                      ? surface
-                                      : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: i == _activePage
-                                      ? Border.all(color: border)
-                                      : null,
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.description_outlined,
-                                      size: 14,
-                                      color: scheme.primary,
-                                    ),
-                                    const SizedBox(width: 6),
-                                    ConstrainedBox(
-                                      constraints: const BoxConstraints(maxWidth: 140),
-                                      child: Text(
-                                        _pages[i].title.trim().isEmpty
-                                            ? (_pages[i].shared
-                                                ? 'Biên bản cuộc họp'
-                                                : 'Trang mới ${i + 1}')
-                                            : _pages[i].title.trim(),
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                    ),
-                                    if (!_pages[i].shared) ...[
-                                      const SizedBox(width: 4),
-                                      InkWell(
-                                        onTap: () => _closePage(i),
-                                        child: Icon(
-                                          Icons.close,
-                                          size: 14,
-                                          color: _muted(context),
-                                        ),
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        IconButton(
-                          visualDensity: VisualDensity.compact,
-                          tooltip: 'Trang mới',
-                          onPressed: _addPage,
-                          icon: const Icon(Icons.add, size: 17),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                Text(
-                  syncText,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: isSaved ? FontWeight.w600 : FontWeight.w500,
-                    color: isSaved ? scheme.primary : _muted(context),
-                  ),
-                ),
-                const SizedBox(width: 4),
-                IconButton(
-                  visualDensity: VisualDensity.compact,
-                  tooltip: _fullscreen ? 'Thu gọn' : 'Toàn màn hình',
-                  onPressed: () => setState(() => _fullscreen = !_fullscreen),
-                  icon: Icon(
-                    _fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
-                    size: 18,
-                  ),
-                ),
-                if (widget.onClose != null)
-                  IconButton(
-                    visualDensity: VisualDensity.compact,
-                    tooltip: 'Đóng tài liệu',
-                    onPressed: widget.onClose,
-                    icon: const Icon(Icons.close, size: 18),
-                  ),
-              ],
-            ),
-          ),
-
-          // 2. Compact Glassmorphic Toolbar Row
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
-            child: Row(
-              children: [
-                Flexible(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(12),
-                      child: BackdropFilter(
-                        filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 4,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: glassBg,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: border),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              PopupMenuButton<String>(
-                                tooltip: 'Định dạng chữ',
-                                onSelected: (v) {
-                                  if (v == 'h1') _wrap('# ');
-                                  if (v == 'h2') _wrap('## ');
-                                  if (v == 'b') _wrap('**', '**');
-                                  if (v == 'i') _wrap('*', '*');
-                                },
-                                itemBuilder: (_) => const [
-                                  PopupMenuItem(value: 'h1', child: Text('Tiêu đề lớn (H1)')),
-                                  PopupMenuItem(value: 'h2', child: Text('Tiêu đề phụ (H2)')),
-                                  PopupMenuItem(value: 'b', child: Text('In đậm')),
-                                  PopupMenuItem(value: 'i', child: Text('In nghiêng')),
-                                ],
-                                child: const Padding(
-                                  padding: EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 6,
-                                  ),
-                                  child: Text(
-                                    'T',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 13,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              TextButton.icon(
-                                style: TextButton.styleFrom(
-                                  visualDensity: VisualDensity.compact,
-                                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                                ),
-                                onPressed: uploading || _readOnly ? null : _pickImage,
-                                icon: const Icon(Icons.image_outlined, size: 16),
-                                label: const Text('Ảnh', style: TextStyle(fontSize: 12)),
-                              ),
-                              TextButton.icon(
-                                style: TextButton.styleFrom(
-                                  visualDensity: VisualDensity.compact,
-                                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                                ),
-                                onPressed: _readOnly
-                                    ? null
-                                    : () => _insertBlock(
-                                        '\n| Cột 1 | Cột 2 | Cột 3 |\n| --- | --- | --- |\n|  |  |  |\n',
-                                      ),
-                                icon: const Icon(Icons.table_chart_outlined, size: 16),
-                                label: const Text('Bảng', style: TextStyle(fontSize: 12)),
-                              ),
-                              PopupMenuButton<String>(
-                                tooltip: 'Chèn khối',
-                                onSelected: (v) {
-                                  if (v == 'check') _wrap('- [ ] ');
-                                  if (v == 'list') _wrap('- ');
-                                  if (v == 'hr') _insertBlock('\n---\n');
-                                  if (v == 'code') _insertBlock('\n```\n\n```\n');
-                                },
-                                itemBuilder: (_) => const [
-                                  PopupMenuItem(value: 'check', child: Text('Checklist')),
-                                  PopupMenuItem(value: 'list', child: Text('Danh sách')),
-                                  PopupMenuItem(value: 'hr', child: Text('Đường phân cách')),
-                                  PopupMenuItem(value: 'code', child: Text('Khối mã')),
-                                ],
-                                child: const Padding(
-                                  padding: EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 6,
-                                  ),
-                                  child: Icon(Icons.add, size: 17),
-                                ),
-                              ),
-                              PopupMenuButton<String>(
-                                tooltip: 'Tùy chọn khác',
-                                onSelected: (v) {
-                                  if (v == 'undo') history.undo();
-                                  if (v == 'redo') history.redo();
-                                  if (v == 'reload') _reload();
-                                },
-                                itemBuilder: (_) => const [
-                                  PopupMenuItem(value: 'undo', child: Text('Hoàn tác')),
-                                  PopupMenuItem(value: 'redo', child: Text('Làm lại')),
-                                  PopupMenuItem(value: 'reload', child: Text('Tải lại từ phòng')),
-                                ],
-                                child: const Padding(
-                                  padding: EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 6,
-                                  ),
-                                  child: Icon(Icons.more_horiz, size: 17),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                PopupMenuButton<bool>(
-                  tooltip: 'Phân quyền',
-                  onSelected: (locked) => setState(() => _readOnly = locked),
-                  itemBuilder: (_) => [
-                    CheckedPopupMenuItem(
-                      value: false,
-                      checked: !_readOnly,
-                      child: const Text('Tất cả thành viên có thể sửa'),
-                    ),
-                    CheckedPopupMenuItem(
-                      value: true,
-                      checked: _readOnly,
-                      child: const Text('Chỉ xem (khóa soạn thảo)'),
-                    ),
-                  ],
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: glassBg,
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: border),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          _readOnly ? Icons.lock_outline : Icons.group_outlined,
-                          size: 14,
-                          color: _muted(context),
-                        ),
-                        const SizedBox(width: 4),
-                        const Text(
-                          'Phân quyền',
-                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                        ),
-                        const Icon(Icons.arrow_drop_down, size: 16),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          // Conflict banner (only shown on conflict)
-          if (app.noteConflict)
-            Container(
-              margin: const EdgeInsets.fromLTRB(16, 6, 16, 0),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: scheme.errorContainer.withValues(alpha: 0.35),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: scheme.error.withValues(alpha: 0.5)),
-              ),
-              child: Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      'Có bản mới từ thành viên khác. Hãy sao chép bản nháp trước khi tải lại.',
-                      style: TextStyle(fontSize: 12),
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: app.savingNotes ? null : _reload,
-                    child: const Text('Tải bản mới'),
-                  ),
-                ],
-              ),
-            ),
-
-          if (uploadError != null || app.noteError != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 6, 18, 0),
-              child: Text(
-                uploadError ?? app.noteError!,
-                style: TextStyle(color: scheme.error, fontSize: 12),
-              ),
-            ),
-
-          // 3. Clean Distraction-free Editor Canvas
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  TextField(
-                    controller: title,
-                    readOnly: _readOnly,
-                    maxLength: 120,
-                    style: const TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.w700,
-                    ),
-                    decoration: const InputDecoration(
-                      hintText: 'Tiêu đề tài liệu',
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      filled: false,
-                      counterText: '',
-                      contentPadding: EdgeInsets.symmetric(vertical: 4),
-                    ),
-                    onChanged: (_) => _changed(),
-                  ),
-                  if (showTemplates)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 6, bottom: 10),
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          _templateChip(
-                            context,
-                            'Công việc',
-                            const Color(0xff22c55e),
-                            'Danh sách công việc',
-                            '- [ ] Việc cần làm 1\n- [ ] Việc cần làm 2\n- [ ] Việc cần làm 3\n',
-                          ),
-                          _templateChip(
-                            context,
-                            'Biên bản',
-                            const Color(0xff3b82f6),
-                            'Biên bản cuộc họp',
-                            '# Thành phần tham dự\n- \n\n# Nội dung chính\n- \n\n# Hành động tiếp theo\n- [ ] \n',
-                          ),
-                          _templateChip(
-                            context,
-                            'Kế hoạch',
-                            const Color(0xff8b5cf6),
-                            'Kế hoạch dự án',
-                            '# Mục tiêu\n- \n\n# Mốc thời gian\n| Giai đoạn | Phụ trách | Hạn |\n| --- | --- | --- |\n|  |  |  |\n',
-                          ),
-                          _templateChip(
-                            context,
-                            'Tiến độ',
-                            const Color(0xfff59e0b),
-                            'Báo cáo tiến độ',
-                            '# Đã hoàn thành\n- \n\n# Đang thực hiện\n- \n\n# Vướng mắc\n- \n',
-                          ),
-                          _templateChip(
-                            context,
-                            'Trang trống',
-                            const Color(0xff94a3b8),
-                            '',
-                            '',
-                          ),
-                        ],
-                      ),
-                    ),
-                  if (_hasSelection)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: glassBg,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: border),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                visualDensity: VisualDensity.compact,
-                                tooltip: 'In đậm',
-                                onPressed: () => _wrap('**', '**'),
-                                icon: const Icon(Icons.format_bold, size: 17),
-                              ),
-                              IconButton(
-                                visualDensity: VisualDensity.compact,
-                                tooltip: 'In nghiêng',
-                                onPressed: () => _wrap('*', '*'),
-                                icon: const Icon(Icons.format_italic, size: 17),
-                              ),
-                              IconButton(
-                                visualDensity: VisualDensity.compact,
-                                tooltip: 'Tiêu đề',
-                                onPressed: () => _wrap('# '),
-                                icon: const Icon(Icons.title, size: 17),
-                              ),
-                              IconButton(
-                                visualDensity: VisualDensity.compact,
-                                tooltip: 'Danh sách',
-                                onPressed: () => _wrap('- '),
-                                icon: const Icon(Icons.format_list_bulleted, size: 17),
-                              ),
-                              IconButton(
-                                visualDensity: VisualDensity.compact,
-                                tooltip: 'Checklist',
-                                onPressed: () => _wrap('- [ ] '),
-                                icon: const Icon(Icons.check_box_outlined, size: 17),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  if (_showSlashMenu)
-                    Container(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      padding: const EdgeInsets.all(6),
-                      decoration: BoxDecoration(
-                        color: glassBg,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: border),
-                      ),
-                      child: Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        children: [
-                          ActionChip(
-                            label: const Text('H1 Tiêu đề', style: TextStyle(fontSize: 12)),
-                            onPressed: () => _applySlash('# '),
-                          ),
-                          ActionChip(
-                            label: const Text('☑ Checklist', style: TextStyle(fontSize: 12)),
-                            onPressed: () => _applySlash('- [ ] '),
-                          ),
-                          ActionChip(
-                            label: const Text('• Danh sách', style: TextStyle(fontSize: 12)),
-                            onPressed: () => _applySlash('- '),
-                          ),
-                          ActionChip(
-                            label: const Text('▦ Bảng', style: TextStyle(fontSize: 12)),
-                            onPressed: () => _applySlash(
-                              '| Cột 1 | Cột 2 |\n| --- | --- |\n|  |  |\n',
-                            ),
-                          ),
-                          ActionChip(
-                            label: const Text('</> Khối mã', style: TextStyle(fontSize: 12)),
-                            onPressed: () => _applySlash('```\n\n```\n'),
-                          ),
-                        ],
-                      ),
-                    ),
-                  Expanded(
-                    child: TextField(
-                      controller: text,
-                      readOnly: _readOnly,
-                      focusNode: focus,
-                      undoController: history,
-                      expands: true,
-                      maxLines: null,
-                      minLines: null,
-                      maxLength: 16000,
-                      textAlignVertical: TextAlignVertical.top,
-                      style: const TextStyle(fontSize: 14, height: 1.55),
-                      decoration: const InputDecoration(
-                        hintText: 'Nhập nội dung hoặc gõ / để chọn công cụ...',
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        filled: false,
-                        counterText: '',
-                        contentPadding: EdgeInsets.zero,
-                      ),
-                      onChanged: (_) => _changed(),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -1245,11 +384,14 @@ class _WhiteboardState extends State<_Whiteboard> {
   @override
   void initState() {
     super.initState();
+    app.boardCursor.addListener(_receivePointer);
+    writable = app.canDraw;
     textFocus.addListener(() {
       if (!textFocus.hasFocus && mounted && textAnchor != null) _finishText();
     });
     stopPaste = listenBoardPaste((file) {
       if (mounted &&
+          app.roomForeground &&
           ModalRoute.of(context)?.isCurrent == true &&
           FocusManager.instance.primaryFocus?.context
                   ?.findAncestorWidgetOfExactType<EditableText>() ==
@@ -1270,15 +412,30 @@ class _WhiteboardState extends State<_Whiteboard> {
   @override
   void didUpdateWidget(_Whiteboard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!app.canDraw) {
-      textAnchor = null;
-      originalText = null;
+    if (!app.canDraw && writable) {
+      _cancelDraft();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && app.roomForeground && !app.canDraw) {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+            const SnackBar(
+              content: Text('Quyền vẽ đã bị thu hồi. Bạn chỉ có thể xem bảng.'),
+            ),
+          );
+        }
+      });
     }
+    writable = app.canDraw;
+    if (!app.roomForeground) spaceHeld = false;
     _loadImages();
   }
 
   @override
   void dispose() {
+    app.boardCursor.removeListener(_receivePointer);
+    for (final timer in expiry.values) {
+      timer.cancel();
+    }
+    pointers.dispose();
     textInput.dispose();
     textFocus.dispose();
     imageFocus.dispose();
@@ -1293,7 +450,18 @@ class _WhiteboardState extends State<_Whiteboard> {
   }
 
   Future<void> _loadImages() async {
-    for (final stroke in app.strokes.where((s) => s['kind'] == 'IMAGE')) {
+    if (!app.roomForeground) return;
+    final needed = {
+      for (final stroke in app.strokes)
+        if (stroke['kind'] == 'IMAGE') stroke['text'],
+    };
+    for (final id in images.keys.where((id) => !needed.contains(id)).toList()) {
+      images.remove(id)?.dispose();
+      loadingImages.remove(id);
+    }
+    for (final stroke in List.of(
+      app.strokes,
+    ).where((s) => s['kind'] == 'IMAGE')) {
       final id = stroke['text'] as String? ?? '';
       final file = app.roomFiles.where((f) => '${f['id']}' == id).firstOrNull;
       if (file == null || images.containsKey(id) || !loadingImages.add(id)) {
@@ -1309,9 +477,12 @@ class _WhiteboardState extends State<_Whiteboard> {
         );
         final frame = await codec.getNextFrame();
         codec.dispose();
-        if (!mounted) {
+        if (!mounted ||
+            !app.strokes.any((s) => s['kind'] == 'IMAGE' && s['text'] == id)) {
           frame.image.dispose();
-          return;
+          loadingImages.remove(id);
+          if (!mounted) return;
+          continue;
         }
         setState(() => images[id] = frame.image);
       } catch (_) {
@@ -1363,6 +534,23 @@ class _WhiteboardState extends State<_Whiteboard> {
   final imageFocus = FocusNode(debugLabel: 'Whiteboard image');
 
   KeyEventResult _imageKey(FocusNode node, KeyEvent event) {
+    if (node.hasPrimaryFocus &&
+        app.roomForeground &&
+        textAnchor == null &&
+        ModalRoute.of(context)?.isCurrent == true) {
+      if (event.logicalKey == LogicalKeyboardKey.space) {
+        final down = event is! KeyUpEvent;
+        if (spaceHeld != down && points.isEmpty && moving == null) {
+          setState(() => spaceHeld = down);
+        }
+        return KeyEventResult.handled;
+      }
+      if (event is KeyDownEvent &&
+          event.logicalKey == LogicalKeyboardKey.escape) {
+        setState(_cancelDraft);
+        return KeyEventResult.handled;
+      }
+    }
     final id = selectedImage;
     if (event is! KeyDownEvent ||
         event.logicalKey != LogicalKeyboardKey.delete ||
@@ -1393,7 +581,7 @@ class _WhiteboardState extends State<_Whiteboard> {
     return KeyEventResult.handled;
   }
 
-  String tool = 'PEN', color = '#103d30';
+  String tool = 'PEN', color = '#000000';
   int width = 4, fontSize = 24;
   bool fill = false;
   List<Offset> points = [];
@@ -1452,6 +640,161 @@ class _WhiteboardState extends State<_Whiteboard> {
   JsonMap? originalText;
   late int draftSize;
   late String draftColor;
+
+  bool spaceHeld = false, writable = false, cursorBusy = false;
+  final pointers = ValueNotifier<Map<String, (Offset, String)>>({});
+  final expiry = <String, Timer>{};
+  final cursorClock = Stopwatch()..start();
+
+  void _cancelDraft() {
+    textAnchor = null;
+    originalText = null;
+    points = [];
+    moving = null;
+    drag = null;
+    options = false;
+    selectedImage = null;
+    spaceHeld = false;
+  }
+
+  Future<void> _publishPointer(Offset position, Size size) async {
+    if (!app.roomForeground ||
+        !app.canDraw ||
+        !app.boardOpen ||
+        cursorBusy ||
+        cursorClock.elapsedMilliseconds < 120) {
+      return;
+    }
+    cursorClock.reset();
+    cursorBusy = true;
+    final p = _point(position, size);
+    try {
+      await app.signal.request('WB_CURSOR', {'x': p.dx, 'y': p.dy});
+    } catch (_) {
+      // Presence is transient. Never retry old positions after reconnecting.
+    } finally {
+      cursorBusy = false;
+    }
+  }
+
+  void _receivePointer() {
+    final data = app.boardCursor.value;
+    final id = data?['participantId'];
+    if (data == null || id is! String || id == app.self) return;
+    final member = app.participants
+        .where((p) => p['participantId'] == id)
+        .firstOrNull;
+    if (member == null) return;
+    final p = Offset(
+      (data['x'] as num).toDouble(),
+      (data['y'] as num).toDouble(),
+    );
+    pointers.value = {
+      ...pointers.value,
+      id: (p, member['displayName'] as String? ?? 'Thành viên'),
+    };
+    expiry.remove(id)?.cancel();
+    expiry[id] = Timer(const Duration(seconds: 2), () {
+      expiry.remove(id);
+      pointers.value = {...pointers.value}..remove(id);
+    });
+  }
+
+  Widget _pointerLayer(Size size) => IgnorePointer(
+    child: ValueListenableBuilder(
+      valueListenable: pointers,
+      builder: (_, values, child) => Stack(
+        children: [
+          for (final entry in values.values)
+            Positioned(
+              left: entry.$1.dx * size.width,
+              top: entry.$1.dy * size.height,
+              child: Transform.scale(
+                scale: 1 / zoom,
+                alignment: Alignment.topLeft,
+                child: Container(
+                  constraints: const BoxConstraints(maxWidth: 150),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 3,
+                  ),
+                  decoration: const BoxDecoration(
+                    color: Color(0xff12664f),
+                    borderRadius: BorderRadius.only(
+                      topRight: Radius.circular(9),
+                      bottomLeft: Radius.circular(9),
+                      bottomRight: Radius.circular(9),
+                    ),
+                  ),
+                  child: Text(
+                    '↖ ${entry.$2}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 13),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    ),
+  );
+
+  void fitContent() {
+    if (viewport.isEmpty) return;
+    Rect? bounds;
+    for (final s in app.strokes) {
+      if (s['eraser'] == true) continue;
+      final pts = s['pts'] as List? ?? [];
+      final width = (s['width'] as num? ?? 4).toDouble();
+      final pad = width / 3840;
+      final ratio = viewport.width / viewport.height;
+      double extra = 0, below = pad * ratio;
+      if (s['kind'] == 'TEXT') {
+        final measure = TextPainter(
+          text: TextSpan(
+            text: s['text'] as String?,
+            style: TextStyle(fontSize: width),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        extra = measure.width / 1920;
+        below = measure.height * ratio / 1920;
+        measure.dispose();
+      }
+      for (int i = 0; i + 1 < pts.length; i += 2) {
+        final x = (pts[i] as num).toDouble(),
+            y = (pts[i + 1] as num).toDouble();
+        final rect = Rect.fromLTRB(
+          x - pad,
+          y - pad * ratio,
+          x + pad + extra,
+          y + below,
+        );
+        bounds = bounds?.expandToInclude(rect) ?? rect;
+      }
+    }
+    if (bounds == null) {
+      resetView();
+      return;
+    }
+    final factor =
+        (minZoom *
+                math.min(
+                  (1 - 96 / viewport.width) / math.max(.001, bounds.width),
+                  (1 - 128 / viewport.height) / math.max(.001, bounds.height),
+                ))
+            .clamp(minZoom, 4.0);
+    view.value = _matrix(
+      viewport,
+      bounds.center - Offset(24 * minZoom / (factor * viewport.width), 0),
+      factor,
+    );
+    setState(() {
+      zoom = factor;
+      options = false;
+    });
+  }
 
   void _editText(Offset position, Size size) {
     selectAt(position, size);
@@ -1596,7 +939,7 @@ class _WhiteboardState extends State<_Whiteboard> {
   var view = TransformationController();
   Size viewport = Size.zero;
   final redo = <JsonMap>[];
-  bool options = true;
+  bool options = false;
   JsonMap? moving;
   Offset? origin;
   double zoom = 1;
@@ -1761,19 +1104,28 @@ class _WhiteboardState extends State<_Whiteboard> {
     tooltip: label,
     onPressed: action,
     style: IconButton.styleFrom(
-      backgroundColor: active ? _lime : null,
-      foregroundColor: active ? _ink : Theme.of(context).colorScheme.onSurface,
+      backgroundColor: active ? const Color(0xff12664f) : null,
+      foregroundColor: active
+          ? Colors.white
+          : Theme.of(context).colorScheme.onSurface,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
     ),
     icon: Icon(icon, size: 21),
   );
+  bool showingColors = false;
+
+  void toggleOptions(bool colors) => setState(() {
+    options = !options || showingColors != colors;
+    showingColors = colors;
+  });
+
   Widget palette() => panel(
     Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (!eraser)
+        if (showingColors) ...[
           for (final hex in [
-            '#103d30',
+            '#000000',
             '#17b9ba',
             '#ff86bf',
             '#9da9ff',
@@ -1794,36 +1146,44 @@ class _WhiteboardState extends State<_Whiteboard> {
                 size: 24,
               ),
             ),
-        if (tool == 'RECT' || tool == 'ELLIPSE')
-          FilterChip(
-            label: const Text('Tô đặc'),
-            selected: fill,
-            onSelected: (v) => setState(() => fill = v),
+          if (tool == 'RECT' || tool == 'ELLIPSE')
+            FilterChip(
+              label: const Text('Tô đặc'),
+              selected: fill,
+              onSelected: (v) => setState(() => fill = v),
+            ),
+        ] else ...[
+          if (tool == 'TEXT')
+            Text(
+              'Aa',
+              style: TextStyle(
+                fontSize: math.min(32, fontSize).toDouble(),
+                color: Color(int.parse('ff${color.substring(1)}', radix: 16)),
+              ),
+            ),
+          DropdownButton<int>(
+            underline: const SizedBox(),
+            value: tool == 'TEXT' ? fontSize : width,
+            items: [
+              for (final n
+                  in tool == 'TEXT'
+                      ? [10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 64, 72, 96]
+                      : [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32, 40])
+                DropdownMenuItem(value: n, child: Text('$n px')),
+            ],
+            onChanged: (n) {
+              if (n != null) {
+                setState(() {
+                  if (tool == 'TEXT') {
+                    fontSize = n;
+                  } else {
+                    width = n;
+                  }
+                });
+              }
+            },
           ),
-        const SizedBox(width: 8),
-        const Icon(Icons.line_weight, size: 18),
-        DropdownButton<int>(
-          underline: const SizedBox(),
-          value: tool == 'TEXT' ? fontSize : width,
-          items: [
-            for (final n
-                in tool == 'TEXT'
-                    ? [10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 64, 72, 96]
-                    : [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32, 40])
-              DropdownMenuItem(value: n, child: Text('$n px')),
-          ],
-          onChanged: (n) {
-            if (n != null) {
-              setState(() {
-                if (tool == 'TEXT') {
-                  fontSize = n;
-                } else {
-                  width = n;
-                }
-              });
-            }
-          },
-        ),
+        ],
       ],
     ),
   );
@@ -1842,8 +1202,7 @@ class _WhiteboardState extends State<_Whiteboard> {
   Widget build(BuildContext context) {
     final enabled = app.canDraw && !app.busy && !app.recovering && !sending;
     final selected = eraser ? 'ERASE' : tool;
-    final index = tools.indexWhere((t) => t.$1 == selected);
-    final hand = tool == 'HAND' || !app.canDraw;
+    final hand = spaceHeld || tool == 'HAND' || !app.canDraw;
     final select = tool == 'SELECT';
     final drawing = enabled && !hand && tool != 'TEXT';
     return Column(
@@ -1852,22 +1211,9 @@ class _WhiteboardState extends State<_Whiteboard> {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           child: Row(
             children: [
-              Container(
-                padding: const EdgeInsets.all(6),
-                decoration: BoxDecoration(
-                  color: _lime,
-                  borderRadius: BorderRadius.circular(9),
-                ),
-                child: const Icon(
-                  Icons.videocam_rounded,
-                  color: _ink,
-                  size: 19,
-                ),
-              ),
-              const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Bảng trắng${MediaQuery.sizeOf(context).width > 760 ? '   |   ${app.room?['name'] ?? 'Họp nhóm'}' : ''}',
+                  'Bảng trắng',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -1882,18 +1228,37 @@ class _WhiteboardState extends State<_Whiteboard> {
                   child: Icon(Icons.visibility_outlined),
                 ),
               if (app.host)
-                PopupMenuButton<bool>(
+                PopupMenuButton<JsonMap>(
                   tooltip: 'Phân quyền',
-                  onSelected: (v) => _send(
-                    () => app.boardAction('WB_PERMISSION', {'open': v}),
-                  ),
-                  itemBuilder: (_) => [
-                    CheckedPopupMenuItem(
-                      value: app.boardPermission['open'] != true,
-                      checked: app.boardPermission['open'] == true,
-                      child: const Text('Cho phép mọi người vẽ'),
-                    ),
-                  ],
+                  onSelected: (v) =>
+                      _send(() => app.boardAction('WB_PERMISSION', v)),
+                  itemBuilder: (_) {
+                    final open = app.boardPermission['open'] == true;
+                    final editors =
+                        app.boardPermission['editors'] as List? ?? [];
+                    return [
+                      CheckedPopupMenuItem(
+                        value: {'open': !open},
+                        checked: open,
+                        child: const Text('Cho phép mọi người vẽ'),
+                      ),
+                      for (final p in app.participants)
+                        if (p['participantId'] != app.self)
+                          CheckedPopupMenuItem(
+                            enabled: !open,
+                            checked: editors.contains(p['participantId']),
+                            value: {
+                              'targetParticipantId': p['participantId'],
+                              'allowed': !editors.contains(p['participantId']),
+                            },
+                            child: Text(
+                              p['displayName'] as String? ?? 'Thành viên',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                    ];
+                  },
                   child: Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 10,
@@ -1911,16 +1276,7 @@ class _WhiteboardState extends State<_Whiteboard> {
                     ),
                   ),
                 ),
-              PopupMenuButton<int>(
-                tooltip: 'Tùy chọn bảng',
-                onSelected: (_) => resetView(),
-                itemBuilder: (_) => [
-                  const PopupMenuItem(
-                    value: 1,
-                    child: Text('Đặt lại góc nhìn'),
-                  ),
-                ],
-              ),
+              button('Đặt lại góc nhìn', Icons.restart_alt, resetView),
               button('Đóng bảng', Icons.close, widget.onClose),
             ],
           ),
@@ -1930,7 +1286,6 @@ class _WhiteboardState extends State<_Whiteboard> {
             builder: (context, c) {
               _resizeViewport(c.biggest);
               final size = c.biggest / minZoom;
-              final compact = c.maxHeight < 662;
               return Stack(
                 clipBehavior: Clip.hardEdge,
                 children: [
@@ -1947,113 +1302,150 @@ class _WhiteboardState extends State<_Whiteboard> {
                         child: Stack(
                           fit: StackFit.expand,
                           children: [
-                            GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              dragStartBehavior: select
-                                  ? DragStartBehavior.down
-                                  : DragStartBehavior.start,
-                              onTapUp: enabled && !hand
-                                  ? (d) {
-                                      if (tool == 'TEXT') {
-                                        _editText(d.localPosition, size);
-                                      } else if (select) {
-                                        setState(() {
-                                          selectAt(d.localPosition, size);
-                                          moving = null;
-                                        });
-                                      } else {
-                                        setState(() => options = false);
-                                      }
-                                    }
-                                  : null,
-                              onPanStart: !drawing
-                                  ? null
-                                  : (d) => setState(() {
-                                      options = false;
-                                      if (select) {
-                                        selectAt(d.localPosition, size);
-                                        return;
-                                      }
-                                      final p = _point(d.localPosition, size);
-                                      points = tool == 'PEN' ? [p] : [p, p];
-                                    }),
-                              onPanUpdate: !drawing
-                                  ? null
-                                  : (d) {
-                                      if (select) {
-                                        drag = d.localPosition;
-                                        previewRevision.value++;
-                                        return;
-                                      }
-                                      final p = _point(d.localPosition, size);
-                                      if (tool == 'PEN') {
-                                        if (points.length < 2000 &&
-                                            (points.isEmpty ||
-                                                (p - points.last).distance >
-                                                    .0005)) {
-                                          points.add(p);
+                            Listener(
+                              onPointerHover: (e) =>
+                                  _publishPointer(e.localPosition, size),
+                              onPointerMove: (e) =>
+                                  _publishPointer(e.localPosition, size),
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                dragStartBehavior: select
+                                    ? DragStartBehavior.down
+                                    : DragStartBehavior.start,
+                                onTapDown: (_) => imageFocus.requestFocus(),
+                                onTapUp: enabled && !hand
+                                    ? (d) {
+                                        if (tool == 'TEXT') {
+                                          _editText(d.localPosition, size);
+                                        } else if (select) {
+                                          setState(() {
+                                            selectAt(d.localPosition, size);
+                                            moving = null;
+                                          });
+                                        } else {
+                                          setState(() => options = false);
                                         }
-                                      } else if (points.length > 1) {
-                                        points[1] = p;
                                       }
-                                      previewRevision.value++;
-                                    },
-                              onPanEnd: !drawing
-                                  ? null
-                                  : (_) async {
-                                      if (!select) {
-                                        _finish();
-                                        return;
-                                      }
-                                      if (moving != null && drag != null) {
-                                        final body = shifted(drag!, size);
-                                        await _send(
-                                          () => app.boardAction(
-                                            'WB_TEXT_UPDATE',
-                                            body,
-                                          ),
-                                        );
-                                        if (!mounted) return;
-                                      }
-                                      setState(() {
+                                    : null,
+                                onPanStart: !drawing
+                                    ? null
+                                    : (d) => setState(() {
+                                        options = false;
+                                        if (select) {
+                                          selectAt(d.localPosition, size);
+                                          return;
+                                        }
+                                        final p = _point(d.localPosition, size);
+                                        points = tool == 'PEN' ? [p] : [p, p];
+                                      }),
+                                onPanUpdate: !drawing
+                                    ? null
+                                    : (d) {
+                                        if (select) {
+                                          drag = d.localPosition;
+                                          previewRevision.value++;
+                                          return;
+                                        }
+                                        final p = _point(d.localPosition, size);
+                                        if (tool == 'PEN') {
+                                          if (points.length < 2000 &&
+                                              (points.isEmpty ||
+                                                  (p - points.last).distance >
+                                                      .0005)) {
+                                            points.add(p);
+                                          }
+                                        } else if (points.length > 1) {
+                                          points[1] = p;
+                                        }
+                                        previewRevision.value++;
+                                      },
+                                onPanEnd: !drawing
+                                    ? null
+                                    : (_) async {
+                                        if (!select) {
+                                          _finish();
+                                          return;
+                                        }
+                                        if (moving != null && drag != null) {
+                                          final body = shifted(drag!, size);
+                                          await _send(
+                                            () => app.boardAction(
+                                              'WB_TEXT_UPDATE',
+                                              body,
+                                            ),
+                                          );
+                                          if (!mounted) return;
+                                        }
+                                        setState(() {
+                                          moving = null;
+                                          drag = null;
+                                        });
+                                      },
+                                onPanCancel: !drawing
+                                    ? null
+                                    : () => setState(() {
+                                        points = [];
                                         moving = null;
                                         drag = null;
-                                      });
-                                    },
-                              onPanCancel: !drawing
-                                  ? null
-                                  : () => setState(() {
-                                      points = [];
-                                      moving = null;
-                                      drag = null;
-                                    }),
-                              child: Focus(
-                                focusNode: imageFocus,
-                                skipTraversal: true,
-                                onKeyEvent: _imageKey,
-                                child: RepaintBoundary(
-                                  child: ValueListenableBuilder<int>(
-                                    valueListenable: previewRevision,
-                                    builder: (context, revision, child) =>
-                                        CustomPaint(
-                                          size: size,
+                                      }),
+                                child: Focus(
+                                  focusNode: imageFocus,
+                                  onFocusChange: (focused) {
+                                    if (!focused && mounted && spaceHeld) {
+                                      setState(() => spaceHeld = false);
+                                    }
+                                  },
+                                  skipTraversal: true,
+                                  onKeyEvent: _imageKey,
+                                  child: Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      RepaintBoundary(
+                                        child: CustomPaint(
                                           painter: _BoardPainter(
-                                            [
-                                              for (final s in app.strokes)
-                                                if (s != originalText)
-                                                  preview(s, size),
-                                              if (points.isNotEmpty) _stroke(),
-                                            ],
+                                            originalText == null &&
+                                                    moving == null
+                                                ? app.strokes
+                                                : [
+                                                    for (final s in app.strokes)
+                                                      if (s != originalText &&
+                                                          s != moving)
+                                                        s,
+                                                  ],
                                             images,
                                             select && app.canDraw
                                                 ? selectedImage
                                                 : null,
+                                            revision: app.boardRevision,
+                                            excluded: originalText ?? moving,
                                           ),
                                         ),
+                                      ),
+                                      RepaintBoundary(
+                                        child: ValueListenableBuilder<int>(
+                                          valueListenable: previewRevision,
+                                          builder: (context, revision, child) =>
+                                              CustomPaint(
+                                                painter: _BoardPainter(
+                                                  [
+                                                    if (moving != null)
+                                                      preview(moving!, size),
+                                                    if (points.isNotEmpty)
+                                                      _stroke(),
+                                                  ],
+                                                  images,
+                                                  selectedImage,
+                                                  draft: true,
+                                                ),
+                                              ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ),
                             ),
+                            _pointerLayer(size),
                             if (textAnchor != null) ...[
                               const AbsorbPointer(),
                               _inlineText(size),
@@ -2063,6 +1455,20 @@ class _WhiteboardState extends State<_Whiteboard> {
                       ),
                     ),
                   ),
+                  if (!app.canDraw)
+                    Positioned(
+                      left: 10,
+                      top: 8,
+                      child: panel(
+                        const Tooltip(
+                          message: 'Chỉ xem · Kéo để di chuyển',
+                          child: Padding(
+                            padding: EdgeInsets.all(8),
+                            child: Icon(Icons.pan_tool_outlined),
+                          ),
+                        ),
+                      ),
+                    ),
                   if (app.canDraw) ...[
                     Positioned(
                       left: 10,
@@ -2103,10 +1509,8 @@ class _WhiteboardState extends State<_Whiteboard> {
                                     t.$3,
                                     t.$2,
                                     () => setState(() {
-                                      options =
-                                          t.$1 != 'HAND' &&
-                                          t.$1 != 'SELECT' &&
-                                          (selected != t.$1 || !options);
+                                      imageFocus.requestFocus();
+                                      options = false;
                                       eraser = t.$1 == 'ERASE';
                                       selectedImage = null;
                                       tool = eraser ? 'PEN' : t.$1;
@@ -2133,11 +1537,26 @@ class _WhiteboardState extends State<_Whiteboard> {
                                         })
                                       : null,
                                 ),
+                                if (!hand && !select && !eraser)
+                                  IconButton(
+                                    tooltip: 'Màu nét',
+                                    onPressed: () => toggleOptions(true),
+                                    icon: Icon(
+                                      Icons.circle,
+                                      size: 21,
+                                      color: Color(
+                                        int.parse(
+                                          'ff${color.substring(1)}',
+                                          radix: 16,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                                 if (!hand && !select)
                                   button(
-                                    'Màu và độ dày nét',
+                                    tool == 'TEXT' ? 'Cỡ chữ' : 'Độ dày nét',
                                     Icons.line_weight,
-                                    () => setState(() => options = !options),
+                                    () => toggleOptions(false),
                                   ),
                               ],
                             ),
@@ -2148,18 +1567,7 @@ class _WhiteboardState extends State<_Whiteboard> {
                     if (options && !hand && !select)
                       Positioned(
                         left: 74,
-                        top: compact
-                            ? math.min(
-                                math.max(4.0, c.maxHeight - 69),
-                                64.0 + index * 48,
-                              )
-                            : math.min(
-                                c.maxHeight - 65,
-                                math.max(
-                                  64.0,
-                                  (c.maxHeight - 528) / 2 + index * 48,
-                                ),
-                              ),
+                        bottom: math.max(62.0, (c.maxHeight - 528) / 2),
                         right: 6,
                         child: Align(
                           alignment: Alignment.centerLeft,
@@ -2183,6 +1591,11 @@ class _WhiteboardState extends State<_Whiteboard> {
                             child: Text('${(zoom * 100).round()}%'),
                           ),
                           button('Phóng to', Icons.add, () => scale(1.25)),
+                          button(
+                            'Vừa nội dung',
+                            Icons.fit_screen_outlined,
+                            fitContent,
+                          ),
                         ],
                       ),
                     ),
@@ -2193,7 +1606,14 @@ class _WhiteboardState extends State<_Whiteboard> {
                       bottom: 8,
                       child: panel(
                         TextButton.icon(
-                          label: const Text('Xóa hết'),
+                          style: TextButton.styleFrom(
+                            foregroundColor: Theme.of(context)
+                                .colorScheme
+                                .error,
+                          ),
+                          label: c.maxWidth < 360
+                              ? const SizedBox.shrink()
+                              : const Text('Xóa hết'),
                           onPressed: app.busy
                               ? null
                               : () async {
@@ -2225,7 +1645,10 @@ class _WhiteboardState extends State<_Whiteboard> {
                                     );
                                   }
                                 },
-                          icon: const Icon(Icons.delete_outline),
+                          icon: const Icon(
+                            Icons.delete_outline,
+                            semanticLabel: 'Xóa hết',
+                          ),
                         ),
                       ),
                     ),
@@ -2243,14 +1666,26 @@ class _BoardPainter extends CustomPainter {
   final List<JsonMap> strokes;
   final Map<String, ui.Image> images;
   final String? selectedImage;
-  _BoardPainter(this.strokes, this.images, this.selectedImage);
+  final int revision, imageCount;
+  final JsonMap? excluded;
+  final bool draft;
+  _BoardPainter(
+    this.strokes,
+    this.images,
+    this.selectedImage, {
+    this.revision = -1,
+    this.excluded,
+    this.draft = false,
+  }) : imageCount = images.length;
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.drawColor(Colors.white, BlendMode.src);
-    final dot = Paint()..color = const Color(0xffcbdcd6);
-    for (double x = 16; x < size.width; x += 24) {
-      for (double y = 16; y < size.height; y += 24) {
-        canvas.drawCircle(Offset(x, y), .7, dot);
+    if (!draft) {
+      canvas.drawColor(Colors.white, BlendMode.src);
+      final dot = Paint()..color = const Color(0xffcbdcd6);
+      for (double x = 16; x < size.width; x += 24) {
+        for (double y = 16; y < size.height; y += 24) {
+          canvas.drawCircle(Offset(x, y), .7, dot);
+        }
       }
     }
     for (final stroke in strokes) {
@@ -2360,5 +1795,11 @@ class _BoardPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_BoardPainter oldDelegate) => true;
+  bool shouldRepaint(_BoardPainter oldDelegate) =>
+      draft ||
+      revision != oldDelegate.revision ||
+      imageCount != oldDelegate.imageCount ||
+      excluded != oldDelegate.excluded ||
+      selectedImage != oldDelegate.selectedImage ||
+      !identical(strokes, oldDelegate.strokes);
 }
