@@ -15,7 +15,7 @@ import java.sql.*;
 import java.time.Instant;
 import java.util.*;
 
-/** Admin-only working catalog, deliberately independent of SERVER_WELCOME. */
+/** Drafts are private. Only a committed snapshot is readable by meeting clients. */
 final class AdminEffects {
     final EffectImages images;
     private final ConnectionProvider connections;
@@ -42,12 +42,18 @@ final class AdminEffects {
             }
             String kind = string(body, "kind", 16);
             require(KINDS.contains(kind));
-            if (action.equals("ADMIN_EFFECT_LIST")) {
+            if (action.equals("EFFECT_IMAGE") || action.equals("ADMIN_EFFECT_IMAGE")) {
+                try (var db = connections.getConnection()) {
+                    return image(db, kind, body, action.equals("ADMIN_EFFECT_IMAGE"), maxFrame);
+                }
+            }
+            if (action.equals("ADMIN_EFFECT_LIST") || action.equals("EFFECT_PAGE")) {
                 try (var db = connections.getConnection()) {
                     var page =
                             list(
                                     db,
                                     kind,
+                                    action.equals("EFFECT_PAGE"),
                                     string(body, "search", 45),
                                     (int) integer(body, "offset", 0, Integer.MAX_VALUE));
                     page.addProperty("chunkBytes", Math.min(73728, (maxFrame - 2048) / 4 * 3));
@@ -67,15 +73,46 @@ final class AdminEffects {
         }
     }
 
-    private static JsonObject list(Connection db, String kind, String search, int offset)
+    private JsonObject image(Connection db, String kind, JsonObject b, boolean draft, int maxFrame)
+            throws SQLException, SignalException {
+        String source = draft ? "MMR_Hieu_Ung" : "MMR_Effect_Public";
+        String sql = "SELECT t.Ten_Tep,t.So_Byte FROM " + source
+                + " h JOIN MMR_Tai_Nguyen_Hieu_Ung t ON t.Ten_Tep=h.Ten_Tep"
+                + " WHERE h.Ma_Hieu_Ung=? AND h.Loai=? AND t.Sha256=?";
+        try (var q = db.prepareStatement(sql)) {
+            q.setString(1, string(b, "id", 40));
+            q.setString(2, kind);
+            q.setString(3, string(b, "hash", 64));
+            try (var r = q.executeQuery()) {
+                if (!r.next()) throw new SignalException("STALE_EFFECT");
+                int total = r.getInt(2);
+                int offset = (int) integer(b, "offset", 0, total - 1);
+                int length = Math.min(total - offset, Math.min(73728, (maxFrame - 2048) / 4 * 3));
+                String file = r.getString(1);
+                var result = new JsonObject();
+                result.addProperty("data", Base64.getEncoder().encodeToString(images.read(file, offset, length)));
+                result.addProperty("mime", file.endsWith(".png") ? "image/png" : "image/jpeg");
+                result.addProperty("next", offset + length);
+                return result;
+            }
+        }
+    }
+
+    private static JsonObject list(Connection db, String kind, boolean published, String search, int offset)
             throws SQLException, SignalException {
         var page = new JsonObject();
         var rows = new JsonArray();
         page.add("items", rows);
         try (var q =
                 db.prepareStatement(
-                        """
-SELECT g.Phien_Ban,h.Ma_Hieu_Ung,h.Ten,h.Hien_Thi,h.Cau_Hinh,t.Rong,t.Cao,t.So_Byte
+                        published ? """
+SELECT g.Revision,h.Ma_Hieu_Ung,h.Ten,TRUE,h.Cau_Hinh,t.Rong,t.Cao,t.So_Byte,t.Sha256
+FROM MMR_Effect_Release g LEFT JOIN MMR_Effect_Public h
+  ON h.Loai=g.Loai AND LOCATE(LOWER(?), LOWER(h.Ten))>0
+LEFT JOIN MMR_Tai_Nguyen_Hieu_Ung t ON t.Ten_Tep=h.Ten_Tep
+WHERE g.Loai=? ORDER BY h.Thu_Tu,h.Ma_Hieu_Ung LIMIT ? OFFSET ?
+""" : """
+SELECT g.Phien_Ban,h.Ma_Hieu_Ung,h.Ten,h.Hien_Thi,h.Cau_Hinh,t.Rong,t.Cao,t.So_Byte,t.Sha256
 FROM MMR_Nhom_Hieu_Ung g LEFT JOIN MMR_Hieu_Ung h
   ON h.Loai=g.Loai AND LOCATE(LOWER(?), LOWER(h.Ten))>0
 LEFT JOIN MMR_Tai_Nguyen_Hieu_Ung t ON t.Ten_Tep=h.Ten_Tep
@@ -101,6 +138,7 @@ WHERE g.Loai=? ORDER BY h.Thu_Tu,h.Ma_Hieu_Ung LIMIT ? OFFSET ?
                     item.addProperty("width", rs.getInt(6));
                     item.addProperty("height", rs.getInt(7));
                     item.addProperty("bytes", rs.getInt(8));
+                    if (rs.getString(9) != null) item.addProperty("hash", rs.getString(9));
                     rows.add(item);
                 }
             }
@@ -197,13 +235,15 @@ FOR UPDATE
                 if (old != null && !save) name = old.name;
                 String verb;
                 if (save) {
-                    String file = image != null ? image.file() : old == null ? null : old.file;
+                    boolean clear = kind.equals("BACKGROUND") && b.has("clearPhoto")
+                            && b.get("clearPhoto").getAsBoolean();
+                    String file = image != null ? image.file() : old == null || clear ? null : old.file;
                     if (kind.equals("STICKER") && file == null) {
                         if (old == null || !old.options.has("art"))
                             throw new SignalException("EFFECT_IMAGE_REQUIRED");
                         options.add("art", old.options.get("art"));
                     }
-                    if (image != null && old != null) retired = old.file;
+                    if ((image != null || clear) && old != null) retired = old.file;
                     if (old == null) id = UUID.randomUUID().toString();
                     verb = old == null ? "Thêm" : "Sửa";
                     save(db, kind, id, name, options, file, flag(b), user, old == null);

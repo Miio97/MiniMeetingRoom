@@ -12,16 +12,21 @@ import javafx.scene.layout.VBox;
 
 public final class SupportPane extends VBox {
     private final SceneManager manager;
+    private final VBox information = new VBox(12);
+    private final javafx.beans.InvalidationListener profileChanged = ignored -> updateInformation();
     private final VBox history = new VBox(10);
     private final Label status = new Label();
     private String attachment = "";
 
-    public SupportPane(SceneManager manager) {
-        super(12);
-        this.manager = manager;
+    private void updateInformation() {
+        var content = information.getChildren();
+        content.clear();
         var profile = manager.appProfile().get();
-        if (!str(profile, "faq").isBlank()) getChildren().add(wrap(str(profile, "faq"), "normal"));
-        if (ApplicationProfile.available(profile)) {
+        if (!str(profile, "faq").isBlank()) content.add(wrap(str(profile, "faq"), "normal"));
+        if (ApplicationProfile.available(profile) && !ApplicationProfile.canVerify()) {
+            content.add(wrap("Đã có phiên bản " + str(profile, "version")
+                    + ". Bản cài hiện tại thiếu khóa xác minh. Hãy nhận bộ cài từ quản trị viên.", "normal"));
+        } else if (ApplicationProfile.available(profile)) {
             var download =
                     button("Tải bản cập nhật " + str(profile, "version"), "secondary", () -> {});
             download.setOnAction(
@@ -53,8 +58,17 @@ public final class SupportPane extends VBox {
                                                             download.setDisable(false);
                                                         }));
                     });
-            getChildren().addAll(wrap(str(profile, "notes"), "normal"), download);
+            content.addAll(wrap(str(profile, "notes"), "normal"), download);
         }
+        information.setManaged(!content.isEmpty());
+        information.setVisible(!content.isEmpty());
+    }
+
+    public SupportPane(SceneManager manager) {
+        super(12);
+        this.manager = manager;
+        manager.appProfile().addListener(new javafx.beans.WeakInvalidationListener(profileChanged));
+        updateInformation();
         var kinds = new ComboBox<String>();
         kinds.getItems().addAll("Báo lỗi", "Đề xuất", "Trợ giúp");
         kinds.getSelectionModel().selectFirst();
@@ -118,6 +132,7 @@ public final class SupportPane extends VBox {
         status.setWrapText(true);
         getChildren()
                 .addAll(
+                        information,
                         text,
                         row(kinds, attach, send),
                         status,

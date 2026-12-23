@@ -1,5 +1,9 @@
 package server.web;
 
+import server.api.ApiRouter;
+import server.api.ApiServer;
+import server.api.middleware.WebOrigins;
+
 import client.filetransfer.FileTransferClient;
 import common.auth.AuthResponse;
 import common.filetransfer.*;
@@ -51,9 +55,11 @@ class WebFileInteropTest {
         try (var storage = new FileStorageService(config.storagePath(), config.quotaBytes(), config.maxFileBytes(), 4, config.expiry(), true)) {
             var service = new FileTransferService(repository, storage, config);
             try (var tcp = new FileTransferServer(tls, config, repository, storage, service);
-                 var api = new WebApiServer(tls, new InetSocketAddress("127.0.0.1", 0),
-                         request -> AuthResponse.ok("ok", null, null, null), new SessionValidator(connections, Clock.systemUTC()),
-                         null, null, service, new WebOrigins("https://meeting.test"), "wss://meeting.test/signaling", directory);
+                 var api = new ApiServer(tls, new InetSocketAddress("127.0.0.1", 0),
+                         new WebOrigins("https://meeting.test"),
+                         new ApiRouter(request -> AuthResponse.ok("ok", null, null, null),
+                                 new SessionValidator(connections, Clock.systemUTC()), null, null, service,
+                                 "wss://meeting.test/signaling"), new StaticFileHandler(directory));
                  var http = HttpClient.newBuilder().sslContext(WebTestSupport.clientTls()).build();
                  var desktop = new FileTransferClient("localhost", tcp.port(), WebTestSupport.clientTls(), 10000)) {
                 tcp.start(); api.start();

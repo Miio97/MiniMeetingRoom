@@ -6,6 +6,14 @@ import java.util.Base64;
 /** Offline signing tool. Keep the private key outside the checkout and build artifacts. */
 class SignDesktopUpdate {
     public static void main(String[] args) throws Exception {
+        if (args.length == 2 && args[0].equals("check-public")) {
+            var encoded = Files.readAllBytes(Path.of(args[1]));
+            var key = KeyFactory.getInstance("Ed25519").generatePublic(
+                    new java.security.spec.X509EncodedKeySpec(encoded));
+            if (!java.util.Arrays.equals(key.getEncoded(), encoded))
+                throw new IllegalArgumentException("Expected a public Ed25519 DER key");
+            return;
+        }
         if (args.length == 3 && args[0].equals("init")) {
             var pair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
             var secret = Path.of(args[1]).toAbsolutePath().normalize();

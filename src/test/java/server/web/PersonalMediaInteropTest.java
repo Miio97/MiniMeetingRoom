@@ -1,5 +1,8 @@
 package server.web;
 
+import server.api.middleware.WebOrigins;
+import server.api.websocket.WebSignalServer;
+
 import client.signalingapi.SignalingClient;
 import com.google.gson.*;
 import client.media.*;
@@ -105,10 +108,21 @@ class PersonalMediaInteropTest {
     @Test
     @EnabledIfSystemProperty(named = "mmr.cluster", matches = "true")
     void twoLiveSfusRouteIndependentRooms() throws Exception {
+        verifyLocalCluster(false);
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "mmr.cluster", matches = "true")
+    void twoLiveSfusAllowLocalTestsAboveLoadThresholds() throws Exception {
+        verifyLocalCluster(true);
+    }
+
+    private void verifyLocalCluster(boolean ignoreLocalLoad) throws Exception {
         support.FxTestSupport.start();
         var processes = new ArrayList<Process>();
         var config = new HashMap<String, String>();
         config.put("media.mode", "external");
+        if (ignoreLocalLoad) config.put("media.ignore.local.load", "true");
         try {
             for (String id : List.of("sfu-01", "sfu-02")) {
                 var process = new ProcessBuilder(Path.of(".tools/bin/mmr-direct-test.exe").toAbsolutePath().toString());
@@ -147,6 +161,7 @@ class PersonalMediaInteropTest {
                 rooms.start();
                 signaling.start();
                 var sample = JsonParser.parseString("{\"cpu\":20,\"ram\":30,\"disk\":15}").getAsJsonObject();
+                if (ignoreLocalLoad) sample.addProperty("disk", 82.76);
                 rooms.fleet().record("backend", sample);
                 for (String id : List.of("sfu-01", "sfu-02"))
                     await(id, () -> rooms.fleet().status().getAsJsonObject(id).get("engine").getAsBoolean());
@@ -163,6 +178,14 @@ class PersonalMediaInteropTest {
                     guest.video().visibleParticipants(List.of(host.selfParticipantId()), null, "low");
                     start(host);
                     await("video in room " + index, () -> guest.video().frames(host.selfParticipantId()).receivedFrames() > 3);
+                }
+                if (ignoreLocalLoad) {
+                    sample.addProperty("cpu", 96);
+                    rooms.fleet().record("backend", sample);
+                    var room = e.create(params).get(10, TimeUnit.SECONDS);
+                    assertNotNull(rooms.fleet().route(room.roomId()));
+                    e.join(false, false).get(10, TimeUnit.SECONDS);
+                    return;
                 }
                 sample.addProperty("cpu", 80);
                 rooms.fleet().record("backend", sample);

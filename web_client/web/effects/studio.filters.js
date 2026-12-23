@@ -78,6 +78,7 @@ function filterButtons() {
     const symbols = {mono:'◑',film:'▣',sun:'☀',ice:'❄',studio:'☼',soft:'✧',bright:'✦',
       eyes:'◉ ◉',cheeks:'◡',grin:'◠‿◠',bobble:'●',long:'↕',twist:'◎',cat:'ฅ',pup:'ᴥ',mask:'◒ ◒'};
     icon.textContent = preset ? symbols[preset.id] || '★' : '∅';
+    if (systemAdmin && preset && adminHidden(preset)) button.classList.add('hidden-item');
     icon.setAttribute('aria-hidden','true');
     button.title = preset ? preset.name : 'Tắt filter';
     button.append(icon, preset ? preset.name : 'Tắt');
@@ -93,6 +94,7 @@ function chooseFilter(item) {
   library.filterId = item ? item.id : '';
   filterButtons();
   el('filterEdit').hidden = !item;
+  if (systemAdmin) adminSelection(item);
   if (!item) return;
   el('filterName').value = item.name;
   el('accessory').value = item.accessory;
@@ -100,7 +102,11 @@ function chooseFilter(item) {
     el('f-' + key).value = item[key];
     el('v-' + key).textContent = item[key];
   }
-  el('deleteFilter').hidden = presets.includes(item);
+  el('deleteFilter').hidden = systemAdmin || presets.includes(item);
+  if (systemAdmin) {
+    el('filterTip').textContent = 'Chỉnh thông số rồi lưu bản nháp để giữ thay đổi trên máy chủ.';
+    return;
+  }
   el('filterTip').textContent = presets.includes(item)
     ? 'Chỉnh mẫu sẽ tạo bản riêng. Mẫu gốc luôn được giữ lại.'
     : 'Bấm Lưu thư viện để giữ filter này trên thiết bị.';
@@ -160,7 +166,7 @@ function setupFilters(entries) {
     editFilter('accessory', value);
     e.target.value = value;
   };
-  el('newFilter').onclick = () => createFilter(readRecipe({version:1, name:'Filter của tôi'}));
+  el('newFilter').onclick = () => createFilter(readRecipe({version:1, name:systemAdmin ? 'Filter mới' : 'Filter của tôi'}));
   el('deleteFilter').onclick = () => {
     library.filters = library.filters.filter(item => item !== activeFilter);
     chooseFilter(null);

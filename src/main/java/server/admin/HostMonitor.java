@@ -172,15 +172,32 @@ public final class HostMonitor implements AutoCloseable {
     private static void publish(URI endpoint, String key, SSLContext tls) throws InterruptedException {
         var builder = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4));
         if (tls != null) builder.sslContext(tls);
+        String port = System.getenv().getOrDefault("MMR_TURN_METRICS_PORT", "9641");
+        boolean turn = endpoint.getPath().endsWith("/stun") && port.matches("[1-9][0-9]{0,4}")
+                && Integer.parseInt(port) <= 65535;
         try (var probe = new HostMonitor(); var client = builder.build()) {
             while (!Thread.currentThread().isInterrupted()) {
+                var sample = probe.sample();
+                if (turn) {
+                    try {
+                        var metrics = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/metrics"))
+                                .timeout(Duration.ofSeconds(1)).GET().build();
+                        var response = client.send(metrics, HttpResponse.BodyHandlers.ofString());
+                        if (response.statusCode() == 200) {
+                            long count = allocations(response.body());
+                            if (count >= 0) sample.addProperty("relays", count);
+                        }
+                    } catch (java.io.IOException unavailable) {
+                        // Metrics are optional. Do not drop the host sample or report a false zero.
+                    }
+                }
                 var req =
                         HttpRequest.newBuilder(endpoint)
                                 .timeout(Duration.ofSeconds(5))
                                 .header("Authorization", "Bearer " + key)
                                 .POST(
                                         HttpRequest.BodyPublishers.ofString(
-                                                probe.sample().toString()))
+                                                sample.toString()))
                                 .build();
                 try {
                     int status =
@@ -192,5 +209,23 @@ public final class HostMonitor implements AutoCloseable {
                 Thread.sleep(5000);
             }
         }
+    }
+
+    static long allocations(String metrics) {
+        long total = 0;
+        boolean found = false;
+        var rows = java.util.regex.Pattern.compile(
+                "(?m)^turn_total_allocations(?:\\{[^}\\r\\n]*})?[ \\t]+([^\\s]+)").matcher(metrics);
+        while (rows.find()) {
+            try {
+                long value = new java.math.BigDecimal(rows.group(1)).longValueExact();
+                if (value < 0) return -1;
+                total = Math.addExact(total, value);
+                found = true;
+            } catch (NumberFormatException | ArithmeticException invalid) {
+                return -1;
+            }
+        }
+        return found ? total : -1;
     }
 }

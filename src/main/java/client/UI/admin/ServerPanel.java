@@ -155,8 +155,8 @@ final class ServerPanel extends VBox {
         figure("Mạng gửi", amount(s, "up", "Mbps"));
         if (s.has("downLimit")) figure("Tốc độ nhận tối đa", amount(s, "downLimit", "Mbps"));
         figure("Tốc độ gửi tối đa", amount(s, "upLimit", "Mbps"));
-        if (s.has("streams")) figure("Luồng media", str(s, "streams"));
-        if (s.has("relays")) figure("Phiên TURN", str(s, "relays"));
+        if (selected.id.startsWith("sfu-")) figure("Luồng media", s.has("streams") ? str(s, "streams") : "—");
+        if (selected.id.equals("stun")) figure("Phiên TURN", s.has("relays") ? "" + num(s, "relays") : "—");
         if (!s.has("upLimit"))
             figures.getChildren().add(wrap("Chưa cấu hình tốc độ gửi tối đa để tính %.", "muted"));
     }

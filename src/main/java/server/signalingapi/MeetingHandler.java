@@ -201,11 +201,13 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
         String type;
         try {
             switch (request.type()) {
-                case "ADMIN_EFFECT_LIST", "ADMIN_EFFECT_CHUNK", "ADMIN_EFFECT_CHANGE" -> {
-                    if (!connection.desktopTransport()) throw new SignalException("ADMIN_REQUIRED");
+                case "ADMIN_EFFECT_LIST", "ADMIN_EFFECT_CHUNK", "ADMIN_EFFECT_CHANGE",
+                        "ADMIN_EFFECT_IMAGE", "EFFECT_PAGE", "EFFECT_IMAGE" -> {
+                    boolean privileged = request.type().startsWith("ADMIN_");
+                    if (privileged && !connection.desktopTransport()) throw new SignalException("ADMIN_REQUIRED");
                     var actor = connection.principal();
                     try {
-                        try (var db = connections.getConnection()) {
+                        if (privileged) try (var db = connections.getConnection()) {
                             SfuAdminQueries.requireAdmin(db, actor.userId());
                         }
                         response = admin.effectRequest(request.type(), body, actor,
@@ -217,7 +219,8 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                     }
                 }
                 case "APP_PROFILE", "MY_FEEDBACK", "FEEDBACK_NEW", "ADMIN_LIVE", "ADMIN_OVERVIEW", "ADMIN_ADMISSION",
-                        "ADMIN_TRASH", "ADMIN_PURGE", "ADMIN_SAVE", "ADMIN_LOG",
+                        "ADMIN_TRASH", "ADMIN_PURGE", "ADMIN_SAVE", "ADMIN_LOG", "ADMIN_DRAFT",
+                        "ADMIN_SYNC_PREVIEW", "ADMIN_SYNC",
                         "ADMIN_FEEDBACK", "ADMIN_REPLY", "ADMIN_IMAGE" -> {
                     boolean privileged = request.type().startsWith("ADMIN_");
                     if (privileged && !connection.desktopTransport()) throw new SignalException("ADMIN_REQUIRED");

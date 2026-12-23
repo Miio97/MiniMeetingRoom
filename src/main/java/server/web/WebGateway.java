@@ -2,6 +2,10 @@ package server.web;
 
 import common.signaling.SignalWire;
 import server.AuthServer;
+import server.api.ApiRouter;
+import server.api.ApiServer;
+import server.api.middleware.WebOrigins;
+import server.api.websocket.WebSignalServer;
 import server.auth.SessionValidator;
 import server.config.ServerConfig;
 import server.filetransfer.*;
@@ -12,13 +16,13 @@ import javax.net.ssl.SSLContext;
 import java.net.InetSocketAddress;
 import java.nio.file.Path;
 
-/** Optional browser transports owned by the existing meeting server lifecycle. */
+/** Starts the shared HTTPS and WSS endpoints alongside the desktop file transport. */
 public final class WebGateway implements AutoCloseable {
-    private final WebApiServer api;
+    private final ApiServer api;
     private final WebSignalServer socket;
     private final FileTransferServer files;
     private final java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
-    private WebGateway(WebApiServer api, WebSignalServer socket, FileTransferServer files) {
+    private WebGateway(ApiServer api, WebSignalServer socket, FileTransferServer files) {
         this.api = api; this.socket = socket; this.files = files;
     }
     public static WebGateway create(SSLContext tls, AuthServer.Handler authentication,
@@ -36,7 +40,7 @@ public final class WebGateway implements AutoCloseable {
         String bind = ServerConfig.get("web.bind", "127.0.0.1");
         int wsPort = ServerConfig.getInt("web.ws.port", 9444);
         FileTransferServer files = null;
-        WebApiServer api = null;
+        ApiServer api = null;
         WebSignalServer socket = null;
         try {
             if (storage.service() != null) {
@@ -56,10 +60,11 @@ public final class WebGateway implements AutoCloseable {
             }
             socket = new WebSignalServer(webTls, new InetSocketAddress(bind, wsPort), signaling, origins,
                     ServerConfig.getInt("signaling.maxBytes", SignalWire.DEFAULT_MAX_BYTES));
-            api = new WebApiServer(webTls, new InetSocketAddress(bind, ServerConfig.getInt("web.port", 9443)),
-                    authentication, new SessionValidator(), rooms, new server.rooms.RoomService(),
-                    storage.service(), origins, ServerConfig.get("web.signaling.url", "wss://localhost:" + wsPort + "/signaling"),
-                    Path.of(ServerConfig.get("web.static.root", "web_client/build/web")));
+            var router = new ApiRouter(authentication, new SessionValidator(), rooms, new server.rooms.RoomService(),
+                    storage.service(), ServerConfig.get("web.signaling.url", "wss://localhost:" + wsPort + "/signaling"));
+            var assets = new StaticFileHandler(Path.of(ServerConfig.get("web.static.root", "web_client/build/web")));
+            api = new ApiServer(webTls, new InetSocketAddress(bind, ServerConfig.getInt("web.port", 9443)),
+                    origins, router, assets);
             return new WebGateway(api, socket, files);
         } catch (Exception failure) {
             if (api != null) api.close();

@@ -6,6 +6,7 @@ import com.google.gson.*;
 
 import common.admin.Limit;
 
+import javafx.application.Platform;
 import javafx.scene.control.*;
 import javafx.scene.image.*;
 import javafx.scene.layout.*;
@@ -13,6 +14,7 @@ import javafx.stage.FileChooser;
 
 import java.time.*;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 
 final class AdminEditor {
     private final AdminScreen screen;
@@ -37,27 +39,12 @@ final class AdminEditor {
         var readers = new ArrayList<Runnable>();
         var save =
                 button(
-                        "Lưu thay đổi",
+                        "Lưu bản nháp",
                         "ink",
                         () -> {
                             try {
                                 readers.forEach(Runnable::run);
-                                if (tab == 2
-                                        && str(patch, "mode").equals("BLOCK")
-                                        && !confirm(
-                                                screen,
-                                                "Bật chế độ bảo trì?",
-                                                "Trong thời gian bảo trì, hệ thống sẽ chặn tạo, mở"
-                                                    + " và tham gia phòng mới."))
-                                    return;
-                                if (tab == 3
-                                        && !confirm(
-                                                screen,
-                                                "Công bố phiên bản?",
-                                                "Thông tin phiên bản sẽ được gửi tới các thiết bị"
-                                                    + " đang kết nối."))
-                                    return;
-                                screen.load("ADMIN_SAVE", patch.deepCopy(), r -> screen.saved());
+                                screen.saveDraft(patch);
                             } catch (RuntimeException invalid) {
                                 screen.notifyUser(
                                         "Giá trị không hợp lệ. Kiểm tra giới hạn và định dạng thời"
@@ -75,6 +62,9 @@ final class AdminEditor {
                 logo.setFitWidth(64);
                 logo.setFitHeight(64);
                 logo.setPreserveRatio(true);
+                String hint = "PNG hoặc JPEG · tối đa " + LogoImage.MAX_KB
+                        + " KB · cạnh dài nhất 1.600 px · tự tối ưu khi cần";
+                var logoInfo = wrap(hint, "muted");
                 if (!str(p, "logo").isEmpty()) logo.setImage(image(str(p, "logo")));
                 fields.getChildren()
                         .addAll(
@@ -85,20 +75,7 @@ final class AdminEditor {
                                 theme,
                                 row(
                                         logo,
-                                        button(
-                                                "Chọn logo",
-                                                "soft",
-                                                () -> {
-                                                    try {
-                                                        var encoded = choose(screen, 30000);
-                                                        if (encoded != null) {
-                                                            patch.addProperty("logo", encoded);
-                                                            logo.setImage(image(encoded));
-                                                        }
-                                                    } catch (Exception invalid) {
-                                                        screen.notifyUser(invalid.getMessage());
-                                                    }
-                                                }),
+                                        button("Chọn logo", "soft", () -> chooseLogo(fields, logoInfo, logo, patch)),
                                         button(
                                                 "Bỏ logo",
                                                 "soft",
@@ -106,15 +83,14 @@ final class AdminEditor {
                                                     patch.addProperty("logo", "");
                                                     logo.setImage(null);
                                                 })),
-                                label(
-                                        "PNG hoặc JPEG · tối đa 30 KB · cạnh dài nhất 1.600 px",
-                                        "muted"));
+                                logoInfo);
                 readers.add(
                         () -> {
-                            patch.addProperty("name", title.getText().strip());
-                            patch.addProperty(
-                                    "theme",
-                                    keys.get(theme.getSelectionModel().getSelectedIndex()));
+                            String chosenTheme = keys.get(theme.getSelectionModel().getSelectedIndex());
+                            if (p.has("name") || !title.getText().isBlank())
+                                patch.addProperty("name", title.getText().strip());
+                            if (p.has("theme") || !chosenTheme.equals("SYSTEM"))
+                                patch.addProperty("theme", chosenTheme);
                         });
             }
             case 1 -> {
@@ -218,10 +194,12 @@ final class AdminEditor {
                     fields.getChildren().addAll(label(names[i++], "strong"), input);
                     readers.add(() -> patch.addProperty(key, input.getText().strip()));
                 }
-                save.setText("Công bố phiên bản");
             }
         }
-        fields.getChildren().add(row(gap(), save));
+        String saveHint = screen.localDraft()
+                ? "Máy chủ cũ · Bản nháp chỉ giữ trong cửa sổ này. Bấm Đồng bộ trước khi đăng xuất."
+                : "Lưu bản nháp rồi bấm Đồng bộ để áp dụng trên Desktop và Web.";
+        fields.getChildren().add(row(grow(wrap(saveHint, "muted")), save));
         body.getChildren().setAll(fields);
     }
 
@@ -248,11 +226,42 @@ final class AdminEditor {
         return new Image(new java.io.ByteArrayInputStream(Base64.getDecoder().decode(s)));
     }
 
-    static String choose(javafx.scene.Node owner, int max) throws Exception {
+    private void chooseLogo(VBox fields, Label info, ImageView logo, JsonObject patch) {
+        var file = chooseImageFile(screen);
+        if (file == null) return;
+        var hint = info.getText();
+        fields.setDisable(true);
+        info.setText("Đang xử lý logo…");
+        CompletableFuture.supplyAsync(() -> LogoImage.prepare(file.toPath()))
+                .whenComplete((data, error) -> Platform.runLater(() -> {
+                    fields.setDisable(false);
+                    info.setText(hint);
+                    if (fields.getScene() == null) return;
+                    if (error != null) {
+                        var cause = error.getCause();
+                        screen.notifyUser(cause instanceof IllegalArgumentException
+                                ? cause.getMessage() : "Không đọc được logo.");
+                        return;
+                    }
+                    var preview = image(data);
+                    if (preview.isError()) {
+                        screen.notifyUser("Không đọc được logo đã chọn.");
+                        return;
+                    }
+                    patch.addProperty("logo", data);
+                    logo.setImage(preview);
+                }));
+    }
+
+    private static java.io.File chooseImageFile(javafx.scene.Node owner) {
         var chooser = new FileChooser();
         chooser.getExtensionFilters()
                 .add(new FileChooser.ExtensionFilter("PNG / JPEG", "*.png", "*.jpg", "*.jpeg"));
-        var file = chooser.showOpenDialog(owner.getScene().getWindow());
+        return chooser.showOpenDialog(owner.getScene().getWindow());
+    }
+
+    static String choose(javafx.scene.Node owner, int max) throws Exception {
+        var file = chooseImageFile(owner);
         if (file == null) return null;
         if (file.length() > max)
             throw new IllegalArgumentException("Ảnh vượt quá " + max / 1000 + " KB.");
@@ -289,10 +298,12 @@ final class AdminEditor {
         body.getChildren().addAll(card(filters), rows, next);
         list("ADMIN_FEEDBACK", 0);
         screen.load(
-                "APP_PROFILE",
+                "ADMIN_DRAFT",
                 new JsonObject(),
                 p -> {
                     var faq = new TextArea(str(p, "faq"));
+                    faq.setPromptText("Nội dung hướng dẫn · tối đa 4.000 ký tự");
+                    faq.setTextFormatter(new TextFormatter<>(c -> c.getControlNewText().length() <= 4000 ? c : null));
                     faq.setWrapText(true);
                     faq.setPrefRowCount(4);
                     var box =
@@ -301,16 +312,13 @@ final class AdminEditor {
                                     card(
                                             faq,
                                             button(
-                                                    "Lưu hướng dẫn",
+                                                    "Lưu bản nháp hướng dẫn",
                                                     "ink",
                                                     () -> {
                                                         var b = new JsonObject();
                                                         b.add("revision", p.get("revision"));
                                                         b.addProperty("faq", faq.getText());
-                                                        screen.load(
-                                                                "ADMIN_SAVE",
-                                                                b,
-                                                                r -> screen.saved());
+                                                        screen.saveDraft(b);
                                                     })));
                     box.setExpanded(false);
                     body.getChildren().add(0, box);
@@ -327,15 +335,13 @@ final class AdminEditor {
                 delete.setText("Xóa vĩnh viễn");
                 all.setSelected(false);
                 all.setOnAction(
-                        e ->
-                                rows.getChildren()
-                                        .forEach(
-                                                n -> {
-                                                    if (n instanceof HBox line
-                                                            && line.getChildren().get(0)
-                                                                    instanceof CheckBox box)
-                                                        box.setSelected(all.isSelected());
-                                                }));
+                        e -> {
+                            boolean checked = all.isSelected();
+                            for (var node : rows.getChildren()) {
+                                if (node instanceof HBox line && line.getChildren().get(0) instanceof CheckBox box)
+                                    box.setSelected(checked);
+                            }
+                        });
                 body.getChildren()
                         .setAll(
                                 card(
@@ -391,6 +397,7 @@ final class AdminEditor {
                                             (o, a, b) -> {
                                                 if (b) selected.add(id);
                                                 else selected.remove(id);
+                                                all.setSelected(selected.size() == rows.getChildren().size());
                                                 delete.setDisable(selected.isEmpty());
                                                 delete.setText(
                                                         "Xóa vĩnh viễn (" + selected.size() + ")");
@@ -437,6 +444,7 @@ final class AdminEditor {
                 request,
                 r -> {
                     screen.notifyUser("Đã xóa các mục đã chọn.");
+                    screen.refreshBadges();
                     list("ADMIN_TRASH", 0);
                 });
     }
@@ -462,6 +470,8 @@ final class AdminEditor {
         status.getItems().addAll("Chưa xử lý", "Đang xử lý", "Đã giải quyết");
         status.setValue(state(str(item, "state")));
         var answer = field(str(item, "reply"), "Trả lời người dùng");
+        answer.setPromptText("Trả lời người dùng · tối đa 600 ký tự");
+        answer.setTextFormatter(new TextFormatter<>(c -> c.getControlNewText().length() <= 600 ? c : null));
         var id = new JsonObject();
         id.add("id", item.get("id"));
         var top =
@@ -524,6 +534,7 @@ final class AdminEditor {
                                                             r -> {
                                                                 screen.notifyUser(
                                                                         "Đã cập nhật phản hồi.");
+                                                                screen.refreshBadges();
                                                                 list("ADMIN_FEEDBACK", 0);
                                                             });
                                                 }))));

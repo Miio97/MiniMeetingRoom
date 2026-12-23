@@ -139,15 +139,23 @@ public final class Sidebar extends VBox {
             return p.has("name") && !p.get("name").getAsString().isBlank()
                     ? p.get("name").getAsString() : "MiniMeeting";
         }, manager.appProfile()));
-        var p = manager.appProfile().get();
-        if (p.has("logo") && !p.get("logo").getAsString().isBlank()) {
+        var original = java.util.List.copyOf(logo.getChildren());
+        javafx.beans.InvalidationListener refresh = ignored -> {
+            var p = manager.appProfile().get();
+            if (!p.has("logo") || p.get("logo").getAsString().isBlank()) {
+                logo.getChildren().setAll(original);
+                return;
+            }
             var img = new javafx.scene.image.ImageView(new javafx.scene.image.Image(new java.io.ByteArrayInputStream(
                     java.util.Base64.getDecoder().decode(p.get("logo").getAsString()))));
             img.setFitWidth(32);
             img.setFitHeight(32);
             img.setPreserveRatio(true);
             logo.getChildren().setAll(img);
-        }
+        };
+        logo.getProperties().put("branding", refresh);
+        manager.appProfile().addListener(new javafx.beans.WeakInvalidationListener(refresh));
+        refresh.invalidated(manager.appProfile());
         return label;
     }
 

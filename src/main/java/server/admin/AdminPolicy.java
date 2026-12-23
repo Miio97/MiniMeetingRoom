@@ -61,11 +61,20 @@ public final class AdminPolicy {
     }
 
     static JsonObject read(Connection db) throws SQLException {
+        return read(db, false);
+    }
+
+    static JsonObject read(Connection db, boolean draft) throws SQLException {
+        return read(db, draft, false);
+    }
+
+    static JsonObject read(Connection db, boolean draft, boolean lock) throws SQLException {
         try (var s = db.createStatement();
                 var r =
                         s.executeQuery(
-                                "SELECT Revision, Data_Json FROM MMR_Admin_Settings WHERE Id=1")) {
-            if (!r.next()) throw new SQLException("MISSING_ADMIN_SETTINGS");
+                                "SELECT Revision, Data_Json FROM MMR_Admin_Settings WHERE Id="
+                                        + (draft ? "2" : "1") + (lock ? " FOR UPDATE" : ""))) {
+            if (!r.next()) throw new SQLException(draft ? "MISSING_DRAFT" : "MISSING_ADMIN_SETTINGS", "42S02");
             var data = JsonParser.parseString(r.getString(2)).getAsJsonObject();
             data.remove("PEOPLE");
             data.remove("CAPACITY");
@@ -137,6 +146,7 @@ public final class AdminPolicy {
                             new java.io.ByteArrayInputStream(bytes))) {
                 var reader = javax.imageio.ImageIO.getImageReaders(stream).next();
                 try {
+                    reader.setInput(stream, true, true);
                     if (!Set.of("jpeg", "png")
                                     .contains(reader.getFormatName().toLowerCase(Locale.ROOT))
                             || reader.getWidth(0) > 1600

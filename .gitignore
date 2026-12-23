@@ -53,6 +53,7 @@ Desktop.ini
 /config/*.jks
 /config/*.cer
 /storage/
+/minimeeting/record/
 /logs/
 /.tools/
 /config/*.private.properties
@@ -65,3 +66,6 @@ Desktop.ini
 
 # Local TLS setup script
 /scripts/init-local-tls.ps1
+
+# Mobile has its own Git repository.
+/mobile_client/

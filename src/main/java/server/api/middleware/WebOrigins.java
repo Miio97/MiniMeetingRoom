@@ -1,4 +1,4 @@
-package server.web;
+package server.api.middleware;
 
 import java.net.URI;
 import java.util.Arrays;

@@ -1464,7 +1464,7 @@ class _MeetingState extends State<_Meeting> {
                       alignment: Alignment.topRight,
                       child: CloseButton(onPressed: () => Navigator.pop(dialog)),
                     ),
-                    Expanded(child: effectStudio(app.user!['id'].toString(), app.signal.effectCatalog, meeting: true)),
+                    Expanded(child: effectStudio(app.user!['id'].toString(), app.signal, meeting: true)),
                   ],
                 ),
               ),

@@ -381,8 +381,30 @@ public final class MeetingSession implements AutoCloseable {
     }
 
     private volatile java.util.function.Consumer<JsonObject> applicationChange = body -> {};
+    private boolean connectedBefore;
 
     public void onApplicationChange(java.util.function.Consumer<JsonObject> listener) { applicationChange = listener; }
+
+    public void refreshApplication() {
+        applicationRequest("APP_PROFILE", new JsonObject()).thenAccept(body ->
+                Platform.runLater(() -> {
+                    if (!closed.get()) applicationChange.accept(body);
+                }));
+    }
+
+    private void refreshAfterReconnect() {
+        refreshApplication();
+        Platform.runLater(() -> {
+            if (!closed.get()) effectRevision.set(effectRevision.get() + 1);
+        });
+    }
+
+    private final javafx.beans.property.ReadOnlyLongWrapper effectRevision =
+            new javafx.beans.property.ReadOnlyLongWrapper();
+
+    public javafx.beans.property.ReadOnlyLongProperty effectRevisionProperty() {
+        return effectRevision.getReadOnlyProperty();
+    }
 
     public CompletableFuture<JsonObject> applicationRequest(String type, JsonObject body) {
         return submit(() -> command(type, null, body, UUID.randomUUID().toString()).body());
@@ -1637,6 +1659,8 @@ public final class MeetingSession implements AutoCloseable {
             connection.connect(token);
             subscribeCatalog();
             syncInbox(0);
+            if (connectedBefore && !restoring && !applicationLeaving.get()) refreshAfterReconnect();
+            connectedBefore = true;
             if (!restoring) publish(State.CONNECTED, "Đã kết nối máy chủ phòng họp.");
         } catch (Exception failure) {
             connection.close();
@@ -1712,6 +1736,7 @@ public final class MeetingSession implements AutoCloseable {
                                         throw new SignalException("INVALID_RESPONSE");
                                     snapshot = resumed.room();
                                     recovery = null;
+                                    refreshAfterReconnect();
                                     if (video != null) video.controlConnected(true);
                                     watchStage();
                                     watchMediaSources();
@@ -1807,6 +1832,12 @@ public final class MeetingSession implements AutoCloseable {
                 || connection == null
                 || !Objects.equals(message.connectionId(), connection.connectionId())
                 || message.generation() != connection.generation()) return;
+        if ("EFFECTS_CHANGED".equals(message.type())) {
+            Platform.runLater(() -> {
+                if (!closed.get() && client == connection) effectRevision.set(effectRevision.get() + 1);
+            });
+            return;
+        }
         if ("APP_CHANGED".equals(message.type())) {
             Platform.runLater(() -> { if (!closed.get() && client == connection) applicationChange.accept(message.body()); });
             return;

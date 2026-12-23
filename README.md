@@ -50,6 +50,9 @@ Hai máy SFU dùng cùng phần mềm Go. Backend chọn SFU khi mở phòng và
 Sau bản 016, sao lưu MySQL, dừng backend và chạy [017-resource-routing.sql](scripts/017-resource-routing.sql)
 trên database ứng dụng trước khi chạy backend mới. Bản này giữ các procedure cũ,
 thêm thủ tục tạo phòng v3, vào phòng v2 và bảng lưu lệnh ngừng nhận mới của Admin.
+Tiếp tục chạy [018-publish-admin.sql](scripts/018-publish-admin.sql) trong cùng database
+trước khi bật backend mới. Bản 018 sao chép cấu hình đang chạy thành bản nháp dùng chung
+và tạo nơi lưu danh mục hiệu ứng đã phát hành. Chạy lại giữ nguyên bản nháp.
 
 ### Tra cứu SFU cho Admin Desktop
 
@@ -76,8 +79,11 @@ Khởi động lại server, mở Desktop mới và đăng nhập với tài kho
 Người dùng gửi yêu cầu trong **Trợ giúp và phản hồi** trên Web và Desktop.
 
 - Dashboard lấy số tài khoản trực tuyến, số người đang họp, số phòng mở và số đo máy chủ mỗi 5 giây khi đang xem. Mỗi tài khoản trực tuyến chỉ tính một lần. Biểu đồ dùng giờ Việt Nam, tuần bắt đầu vào thứ Hai. Server lưu số đăng ký theo ngày và dùng lại kết quả thống kê tối đa 5 phút.
-- Cấu hình cho phép thay đổi tên, logo, chủ đề, giới hạn, lịch bảo trì và thông tin bản phát hành. Chế độ chặn khi bảo trì giữ cuộc họp hiện có. Xem nhật ký trong cùng mục.
-- Tác vụ chạy lần đầu sau khoảng 5 giây, sau đó mỗi phút, tối đa 50 phòng mỗi lượt. Với phòng đã mở, kể cả phòng đặt lịch, thời hạn lưu tính từ lần đóng gần nhất (mặc định 30 ngày). Lịch chưa từng mở và phòng giữ chỗ tương ứng vào thùng rác khi hết hạn mở (mặc định 10 phút sau giờ bắt đầu). Phòng đang họp, đang có người hoặc đang phân bổ cho SFU được giữ lại.
+- **Lưu bản nháp** giữ thay đổi trên server để các quản trị viên cùng chuẩn bị. Nhấn **Đồng bộ** trên thanh quản trị, xem danh sách thay đổi và xác nhận để áp dụng tên, logo, chủ đề mặc định, giới hạn, bảo trì, thông tin cập nhật, FAQ và danh mục Khám phá cùng lúc. Chỉ dữ liệu đã lưu mới được phát hành. Nếu bản nháp thay đổi trong lúc xác nhận, xem lại rồi đồng bộ lại.
+- Trong **Cấu hình và cập nhật → Ứng dụng → Chọn logo**, dùng PNG hoặc JPEG tối đa 200 KB (204.800 byte), mỗi cạnh tối đa 1.600 px. Khi ảnh vượt 30.000 byte, Admin tự tối ưu trước khi gửi và giữ nền trong suốt của PNG. Khung xem trước hiển thị bản sẽ gửi cho Desktop và Web. Tệp gốc trên máy vẫn giữ nguyên.
+- Nếu máy chủ cũ chưa hỗ trợ bản nháp, Admin ghi rõ rằng bản nháp chỉ nằm trong cửa sổ hiện tại. Đồng bộ trong chế độ đó chỉ gửi cấu hình. Cập nhật backend và áp dụng bản 018 để lưu bản nháp dùng chung, nhận logo và phát hành cả danh mục hiệu ứng.
+- Lệnh ngừng nhận phòng, trả lời phản hồi và xóa vĩnh viễn trong thùng rác có hiệu lực riêng. Chế độ chặn khi bảo trì giữ cuộc họp hiện có. Xem nhật ký trong **Cấu hình và cập nhật**.
+- Tác vụ chạy lần đầu sau khoảng 5 giây, sau đó mỗi phút, tối đa 50 phòng mỗi lượt. Với phòng đã mở, kể cả phòng đặt lịch, thời hạn lưu tính từ lần đóng gần nhất (mặc định 30 ngày). Lịch chưa từng mở và phòng giữ chỗ tương ứng vào thùng rác khi hủy hoặc hết hạn mở (mặc định 10 phút sau giờ bắt đầu). Phòng đang họp, đang có người hoặc đang phân bổ cho SFU được giữ lại.
 - Cài SQL chỉ chuẩn bị cấu trúc dữ liệu. Từ khi chạy server mới, mục trong thùng rác không thể mở lại hay khôi phục. Chỉ Admin có thể xác nhận xóa vĩnh viễn. Server kiểm tra lại và khóa các bản ghi trong giao dịch trước khi xóa.
 
 #### Khám phá
@@ -86,19 +92,25 @@ Sau 015, chọn database `mini_meeting_room` và chạy [016-admin-effects.sql](
 trên MySQL 8. Script tạo danh mục trong database đang chọn. Lần đầu có 3 sticker,
 16 filter và mục phông nền trống. Chạy lại giữ nguyên thay đổi của Admin, kể cả mẫu đã xóa.
 
-Khởi động lại server và mở bản Desktop mới bằng tài khoản Admin. Trong **Khám phá**,
-chọn Sticker, Filter hoặc Phông nền để tìm, thêm, sửa, ẩn/hiện, sắp xếp hoặc xóa vĩnh viễn.
+Sau khi cài đến bản 018, khởi động lại server và mở bản Desktop mới bằng tài khoản Admin.
+Trong **Khám phá**, chọn Sticker, Filter hoặc Phông nền để tìm, thêm, sửa, ẩn/hiện,
+sắp xếp hoặc xóa mẫu. Nút **Thử với camera** mở camera trên máy quản trị viên.
 Xóa bộ lọc tìm kiếm trước khi đổi thứ tự. Nếu danh mục vừa được Admin khác sửa, tải lại
 để lấy bản mới trước khi lưu. Các thao tác được ghi vào nhật ký quản trị.
 
 Ảnh PNG/JPEG tối đa 4 MiB, 16 triệu điểm ảnh và 8192 px mỗi chiều. Server nén lại,
 giới hạn cạnh dài của sticker ở 512 px và phông nền ở 1600 px. Sao lưu cả thư mục
-`storage/effects/` trong thư mục chạy server cùng với database. Xóa mẫu sẽ dọn ảnh
-riêng của mẫu trên server. Mẫu đã xóa không qua thùng rác.
+`storage/effects/` trong thư mục chạy server cùng với database. Mẫu đã xóa không qua
+thùng rác. Ảnh được giữ khi bản đã phát hành còn tham chiếu đến ảnh đó.
 
-Danh mục này dành cho việc chuẩn bị bản phát hành. Thay đổi chưa được đồng bộ đến
-Desktop và Web. Hiệu ứng đi kèm bản đã cài và thư viện cá nhân được giữ nguyên.
-Chưa bật thử hiệu ứng với camera. Bảo trì vẫn cho cuộc họp hiện tại tiếp tục.
+Cập nhật ứng dụng Admin, Desktop và Web lần đầu để hỗ trợ đồng bộ. Kiểm tra cả ba
+danh mục rồi nhấn **Đồng bộ** lần đầu để thay bộ mặc định đi kèm ứng dụng.
+Chỉ mẫu đang hiển thị được gửi cho người dùng. Desktop qua TLS và Web qua WSS
+nhận thông báo từ cùng backend. Khi mở Khám phá hoặc có thay đổi, client lấy
+danh mục và tải ảnh theo từng phần. Thiết bị mất kết nối lấy lại dữ liệu sau khi
+kết nối lại. Thư viện cá nhân được giữ trên thiết bị. Có thể sao chép mẫu hệ thống
+để chỉnh riêng. Trong cuộc họp, áp dụng lại hiệu ứng nếu muốn đổi mẫu đang dùng.
+Thay đổi mã chương trình vẫn cần phát hành phiên bản mới.
 
 #### Theo dõi VPS
 
@@ -121,6 +133,13 @@ Trên Windows dùng `target/classes;target/dependency/*`. Chương trình gửi 
 5 giây. Sau 20 giây mất tín hiệu, Dashboard báo mất kết nối. CPU, RAM, phần trăm
 dung lượng ổ chứa thư mục chạy và Mbps gửi/nhận là số liệu cấp máy. Phân bổ
 phòng lấy từ cơ sở dữ liệu SFU.
+
+Số nguồn phát lấy từ trạng thái SFU. Để xem số phiên TURN, dùng bản Coturn hỗ trợ
+[Prometheus](https://github.com/coturn/coturn/blob/master/examples/etc/turnserver.conf).
+Chặn truy cập từ bên ngoài đến cổng số liệu trước khi bật `prometheus`.
+Agent STUN đọc `turn_total_allocations` tại `http://127.0.0.1:9641/metrics`.
+Nếu đổi cổng, đặt `TURN_METRICS_PORT` trong Compose hoặc `MMR_TURN_METRICS_PORT`
+khi chạy agent trực tiếp. Dấu gạch ngang cho biết chưa có số liệu.
 
 #### Email cảnh báo tài nguyên
 
@@ -151,7 +170,8 @@ máy chủ. Cần giám sát từ bên ngoài nếu muốn phát hiện chính b
 
 #### Công bố bản cập nhật
 
-Với Web, build trong `web_client` bằng
+Với Web, chạy `java scripts/PrepareEffects.java web` tại thư mục gốc để chuẩn bị
+MediaPipe và các mô hình xử lý camera. Sau đó build trong `web_client` bằng
 `flutter build web --release --no-web-resources-cdn --dart-define=MMR_WEB_VERSION=1.0.1`.
 Triển khai bản build trước, dùng `-SkipWebBuild` nếu khởi động bằng script và đã có
 bản build. Công bố số phiên bản tương ứng tại **Cấu hình và cập nhật → Bản cập nhật**.
@@ -164,7 +184,10 @@ trong thư mục bảo mật đã tồn tại bên ngoài dự án. Đóng gói 
 java scripts/SignDesktopUpdate.java init D:/Keys/mmr-private.der src/main/resources/update-public.der
 ```
 
-Dùng `-AppVersion 1.0.1` khi chạy `scripts/package-client-exe.ps1`. Script tạo thư
+Dùng `-AppVersion 1.0.1` khi chạy `scripts/package-client-exe.ps1`. Có thể chỉ định
+`-UpdatePublicKey D:/Keys/update-public.der` nếu lưu khóa công khai bên ngoài dự án.
+Nếu thiếu khóa, Desktop vẫn đồng bộ cấu hình và hiệu ứng nhưng không tải bộ cài
+từ trang Trợ giúp. Script tạo thư
 mục ứng dụng, cần đóng gói cả thư mục thành bộ cài độc lập trước khi ký.
 Tệp EXE khởi chạy trong thư mục này cần các thư viện đi kèm.
 
@@ -173,7 +196,8 @@ java scripts/SignDesktopUpdate.java sign D:/Keys/mmr-private.der 1.0.1 D:/Releas
 ```
 
 Đưa đúng bộ cài đã ký lên HTTPS. Nhập phiên bản, URL và chữ ký Base64 mà lệnh
-in ra vào trang phát hành. Desktop kiểm tra chữ ký của phiên bản và mã SHA-256
+in ra vào trang phát hành. Lưu bản nháp rồi nhấn **Đồng bộ** sau khi đã kiểm tra cả
+bản Web và Desktop. Desktop kiểm tra chữ ký của phiên bản và mã SHA-256
 khi tải, lưu bộ cài đã xác minh trong Downloads để người dùng tự chạy.
 
 ## Chạy nhanh
@@ -182,7 +206,7 @@ khi tải, lưu bộ cài đã xác minh trong Downloads để người dùng t�
 2. Trong NetBeans, Run File `src/main/java/server/Main.java`; chờ `MMR_MEETING_SERVER_READY`.
 3. Run File `src/main/java/client/Main.java`, hoặc Run Project.
 
-`server.Main` bật web mặc định. Khi chạy từ NetBeans, build Flutter Web trước bằng `flutter build web --release --no-web-resources-cdn` trong `web_client`. Web mặc định tại `https://localhost:9443`, WSS tại `wss://localhost:9444/signaling`. Cấu hình `web.enabled=false` tắt web khi chạy Java trực tiếp. Script web đặt `MMR_WEB_ENABLED=true` cho lần chạy đó.
+`server.Main` bật web mặc định. Khi chạy từ NetBeans, chuẩn bị hiệu ứng và build Flutter Web theo [hướng dẫn phát hành](#công-bố-bản-cập-nhật). Web mặc định tại `https://localhost:9443`, WSS tại `wss://localhost:9444/signaling`. Cấu hình `web.enabled=false` tắt web khi chạy Java trực tiếp. Script web đặt `MMR_WEB_ENABLED=true` cho lần chạy đó.
 
 PowerShell, từ thư mục dự án:
 

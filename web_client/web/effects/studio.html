@@ -23,6 +23,7 @@
 <div class="line"><h2>Thư viện của tôi</h2><button id="newSticker">＋ Thêm ảnh</button></div>
 <p>Chọn một sticker để bật thủ công. Ảnh PNG giữ độ trong suốt, ảnh thường giữ cả khung.</p>
 <div id="gallery" class="gallery"></div>
+<button id="copySticker" hidden>Tạo bản riêng để chỉnh sửa</button>
 <label class="check"><input type="checkbox" id="auto"> Bật theo cử chỉ</label>
 <p>Giữ cử chỉ để tạm thay sticker. Thả tay hoặc dừng biểu cảm để trở về lựa chọn ban đầu.</p>
 <fieldset id="edit" hidden>
@@ -68,6 +69,7 @@
 <div id="scenes" hidden>
 <div class="line"><h2>Phông nền riêng</h2><button id="newScene">＋ Thiết kế</button></div>
 <div class="gallery" id="backgrounds"></div>
+<button id="copyScene" hidden>Tạo bản riêng để chỉnh sửa</button>
 <fieldset id="designer" hidden>
 <canvas id="design" width="1280" height="720" aria-label="Bản thiết kế phông nền"></canvas>
 <p>Kéo ảnh hoặc chữ để đặt vị trí trên phông.</p>
@@ -89,5 +91,6 @@
 <footer><span>Thư viện riêng trên thiết bị này</span><button id="save" disabled>Lưu thư viện</button></footer>
 <input id="files" type="file" accept="image/png,image/jpeg" hidden>
 <script src="studio.filters.js"></script>
+<script src="studio.sync.js"></script>
 <script src="studio.js"></script>
 </body></html>

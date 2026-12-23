@@ -30,7 +30,11 @@ public final class MeetingServerMain {
             AtomicReference<MeetingHandler> handlerReference = new AtomicReference<>();
             Gson json = new Gson();
             RoomRepository roomRepository = new RoomRepository();
-            try (RoomService rooms =
+            var transferConfig = server.filetransfer.TransferConfig.load();
+            // A second backend must fail before rooms.start() reconciles the active server's rooms.
+            try (var legacyFiles =
+                         new server.filetransfer.LegacyFileCleanup(transferConfig, secrets.instanceId());
+                    RoomService rooms =
                     new RoomService(
                             roomRepository,
                             Clock.systemUTC(),
@@ -51,7 +55,6 @@ public final class MeetingServerMain {
                                             json.toJsonTree(event.body()).getAsJsonObject());
                             })) {
                 rooms.start(); // Preflight/reconcile only; never creates tables.
-                var transferConfig = server.filetransfer.TransferConfig.load();
                 if (transferConfig.enabled()) {
                     try (var connection = server.database.DatabaseConnection.getConnection();
                             var statement = connection.createStatement()) {
@@ -113,10 +116,7 @@ public final class MeetingServerMain {
                     auth.accountFeatures(rooms.inbox(), rooms.avatars());
                     var authRooms = new server.rooms.RoomService(true);
                     authRooms.legacyOwner(secrets.instanceId());
-                    try (var legacyFiles =
-                                    new server.filetransfer.LegacyFileCleanup(
-                                            transferConfig, secrets.instanceId());
-                            var contentCleanup =
+                    try (var contentCleanup =
                                     new server.meeting.ImmediateRoomCleanup(
                                             rooms.connectionProvider(),
                                             secrets.instanceId(),
@@ -156,9 +156,9 @@ public final class MeetingServerMain {
                                                 } finally {
                                                     contentCleanup.close();
                                                     try {
-                                                        legacyFiles.close();
-                                                    } finally {
                                                         rooms.close();
+                                                    } finally {
+                                                        legacyFiles.close();
                                                         video.close();
                                                         server.database.DatabaseConnection.close();
                                                     }
@@ -183,6 +183,14 @@ public final class MeetingServerMain {
                 }
             }
         } catch (Exception failure) {
+            if (failure instanceof common.filetransfer.TransferException transfer
+                    && "STORAGE_IN_USE".equals(transfer.code())) {
+                System.err.println(
+                        "MMR_MEETING_STARTUP_FAILED: STORAGE_IN_USE. Thư mục lưu tệp đang được sử dụng."
+                                + " Chỉ chạy một backend (BackendMain, server.Main hoặc AuthServer)."
+                                + " Dừng backend cũ trước khi chạy lại. Không xóa tệp .lock.");
+                throw new IllegalStateException("STORAGE_IN_USE", failure);
+            }
             System.err.println(
                     "MMR_MEETING_STARTUP_FAILED: check reviewed schema, server configuration"
                             + " and ports.");

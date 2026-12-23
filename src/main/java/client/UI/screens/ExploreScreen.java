@@ -4,6 +4,8 @@ import client.UI.SceneManager;
 import client.effects.*;
 import client.media.*;
 import com.google.gson.Gson;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import dev.onvoid.webrtc.media.MediaDevices;
 import javafx.animation.*;
 import javafx.application.Platform;
@@ -40,11 +42,40 @@ public final class ExploreScreen extends BorderPane {
     private NativeVideoSession.Preview preview;
     private JSObject window;
     private volatile boolean disposed;
+    private final client.meeting.MeetingSession connection;
+    private final SystemEditor system;
+    private final javafx.beans.InvalidationListener refresh = ignored -> {
+        if (window != null && !disposed) window.call("refreshEffects");
+    };
+    private final javafx.beans.value.ChangeListener<Boolean> themeChanged =
+            (ignored, before, light) -> {
+                if (window != null && !disposed) editor.getEngine().executeScript(
+                        "document.body.classList.toggle('dark', " + !light + ")");
+            };
+
+    @FunctionalInterface
+    public interface SystemEditor {
+        CompletableFuture<JsonObject> request(String method, JsonObject input);
+    }
+
+    public static ExploreScreen system(SystemEditor system) {
+        return new ExploreScreen(null, null, Objects.requireNonNull(system));
+    }
 
     public ExploreScreen(SceneManager manager, VideoCallController meeting) {
+        this(manager, meeting, null);
+    }
+
+    private ExploreScreen(SceneManager manager, VideoCallController meeting, SystemEditor system) {
         this.meeting = meeting;
+        this.system = system;
+        connection = system == null ? manager.sfuSession() : null;
+        if (connection != null) {
+            connection.effectRevisionProperty().addListener(refresh);
+            client.UI.ThemeManager.lightProperty().addListener(themeChanged);
+        }
         effects = meeting == null ? new CameraEffects() : meeting.effects();
-        library = EffectLibrary.local(manager.effectsAccount());
+        library = system == null ? EffectLibrary.local(manager.effectsAccount()) : null;
         if (meeting == null) {
             var view = new ImageView();
             view.imageProperty().bind(frames.imageProperty());
@@ -62,6 +93,7 @@ public final class ExploreScreen extends BorderPane {
             clip.setArcHeight(24);
             cameraSlot.setClip(clip);
         }
+        editor.setId("effects-studio");
         editor.setContextMenuEnabled(false);
         if (meeting == null) editor.setPageFill(javafx.scene.paint.Color.TRANSPARENT);
         editor.setMinWidth(0);
@@ -71,8 +103,9 @@ public final class ExploreScreen extends BorderPane {
         engine.getLoadWorker().stateProperty().addListener((observable, before, state) -> {
             if (disposed || window != null || state != Worker.State.SUCCEEDED || !engine.getLocation().isEmpty()) return;
             window = (JSObject) engine.executeScript("window");
-            if (!client.UI.ThemeManager.isLight()) engine.executeScript("document.body.classList.add('dark')");
-            window.call("startStudio", bridge, meeting != null, allowed(), true, manager.sfuSession().effectCatalog());
+            if (system == null && !client.UI.ThemeManager.isLight()) engine.executeScript("document.body.classList.add('dark')");
+            window.call("startStudio", bridge, meeting != null, allowed(), true,
+                    system == null ? connection.effectCatalog() : "{}", system == null ? "member" : "admin");
             if (meeting != null) {
                 permissions.getKeyFrames().add(new KeyFrame(Duration.millis(300),
                         event -> window.call("setPermission", allowed())));
@@ -80,19 +113,25 @@ public final class ExploreScreen extends BorderPane {
                 permissions.play();
             }
         });
-        engine.loadContent(editorHtml());
+        engine.loadContent(editorHtml(system != null));
     }
 
     // WebKit does not resolve sibling scripts reliably inside a packaged JAR.
     public static String editorHtml() {
+        return editorHtml(false);
+    }
+
+    private static String editorHtml(boolean admin) {
         String nonce = java.util.UUID.randomUUID().toString();
         return resource("html").replace("'self'", "'nonce-" + nonce + "'")
+                .replace("<script src=\"studio.sync.js\"></script>", "")
                 .replace("<link rel=\"stylesheet\" href=\"studio.css\">",
                         "<style nonce=\"" + nonce + "\">" + resource("css") + "</style>")
                 .replace("<script src=\"studio.filters.js\"></script>",
                         "<script nonce=\"" + nonce + "\">" + resource("filters.js") + "</script>")
                 .replace("<script src=\"studio.js\"></script>",
-                        "<script nonce=\"" + nonce + "\">" + resource("js") + "</script>");
+                        "<script nonce=\"" + nonce + "\">" + resource("js")
+                        + "\n" + resource("sync.js") + (admin ? "\n" + resource("admin.js") : "") + "</script>");
     }
 
     private static String resource(String extension) {
@@ -127,6 +166,24 @@ public final class ExploreScreen extends BorderPane {
 
         public void request(String method, String value, int id) {
             if (disposed) return;
+            if (method.equals("page") || method.equals("image") || method.equals("change") || method.equals("chunk")) {
+                var input = JsonParser.parseString(value).getAsJsonObject();
+                CompletableFuture<JsonObject> response;
+                if (system != null) response = system.request(method, input);
+                else if (method.equals("page") || method.equals("image"))
+                    response = connection.applicationRequest(method.equals("page") ? "EFFECT_PAGE" : "EFFECT_IMAGE", input);
+                else {
+                    respond(id, "", "Không có quyền chỉnh sửa hệ thống.");
+                    return;
+                }
+                response.whenComplete((data, error) -> respond(id, error == null ? data.toString() : "",
+                        error == null ? "" : "Không thể đồng bộ hiệu ứng. Hãy thử tải lại."));
+                return;
+            }
+            if (system != null && (method.equals("load") || method.equals("save"))) {
+                respond(id, "", "Thư viện hệ thống được lưu trên máy chủ.");
+                return;
+            }
             if ("export".equals(method)) {
                 var chooser = new javafx.stage.FileChooser();
                 chooser.setTitle("Xuất filter");
@@ -236,7 +293,12 @@ public final class ExploreScreen extends BorderPane {
     }
 
     public void dispose() {
+        if (disposed) return;
         disposed = true;
+        if (connection != null) {
+            connection.effectRevisionProperty().removeListener(refresh);
+            client.UI.ThemeManager.lightProperty().removeListener(themeChanged);
+        }
         permissions.stop();
         tasks.execute(this::stopCamera);
         tasks.shutdown();

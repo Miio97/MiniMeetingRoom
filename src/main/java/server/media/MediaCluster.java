@@ -55,6 +55,8 @@ public final class MediaCluster implements MediaControl, AutoCloseable {
                     }
                 }
             } else throw new IllegalArgumentException("INVALID_MEDIA_MODE");
+            rooms.fleet().configureLocalLoadBypass(
+                    Boolean.parseBoolean(config.apply("media.ignore.local.load", "false").strip()));
         } catch (Exception failure) {
             close();
             throw failure;
@@ -65,7 +67,7 @@ public final class MediaCluster implements MediaControl, AutoCloseable {
         services.add(process);
         var node = new VideoCoordinator(rooms, process.client());
         nodes.put(id, node);
-        rooms.fleet().register(id, process.client().local(), node::healthy);
+        rooms.fleet().register(id, process.client().local(), node::healthy, node::activeStreams);
     }
 
     public JsonObject handle(SignalingServer.Connection connection, SignalMessage request)

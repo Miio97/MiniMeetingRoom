@@ -18,6 +18,8 @@ for (const [value, label] of Object.entries(labels))
 el('trigger').append(expressions);
 
 let api, inRoom, desktop, library, manual, scene, photo, busy = false;
+let systemAdmin = false;
+let bundledStickers = [];
 const requests = new Map();
 let sequence = 0;
 function request(method, value = '') {
@@ -37,16 +39,19 @@ function run(action) {
   return async () => {
     if (busy) return;
     busy = true;
+    if (systemAdmin) document.body.classList.add('saving');
     el('apply').disabled = el('save').disabled = true;
     try { await action(); }
     catch (error) { say(error.message); }
     finally {
       busy = false;
-      el('apply').disabled = el('save').disabled = false;
+      document.body.classList.remove('saving');
+      el('apply').disabled = false;
+      el('save').disabled = systemAdmin && (!adminItem || el('contents').disabled);
     }
   };
 }
-function artwork(symbol) {
+function artwork(symbol, legacy = false) {
   const canvas = document.createElement('canvas');
   canvas.width = 320;
   canvas.height = 160;
@@ -58,7 +63,12 @@ function artwork(symbol) {
     c.fillStyle = '#192345';
     c.beginPath(); c.moveTo(5, 50); c.lineTo(315, 50); c.stroke();
     for (const x of [85, 235]) {
-      c.beginPath(); c.ellipse(x, 81, 65, 48, 0, 0, Math.PI * 2); c.fill();
+      if (legacy) {
+        c.beginPath(); c.ellipse(x, 81, 65, 48, 0, 0, Math.PI * 2); c.fill();
+      } else {
+        c.save(); c.translate(x, 81); c.scale(65, 48);
+        c.beginPath(); c.arc(0, 0, 1, 0, Math.PI * 2); c.fill(); c.restore();
+      }
       c.fillStyle = '#79dcff';
       c.beginPath(); c.moveTo(x - 40, 78); c.lineTo(x - 19, 53); c.lineTo(x + 4, 53);
       c.lineTo(x - 17, 78); c.fill(); c.fillStyle = '#192345';
@@ -97,7 +107,13 @@ function gallery(container, items, selected, select) {
       img.src = item.src;
       img.alt = '';
       button.append(img);
+      if (item.system) {
+        const tag = document.createElement('small');
+        tag.textContent = 'Hệ thống';
+        button.append(tag);
+      }
     }
+    if (systemAdmin && item && adminHidden(item)) button.classList.add('hidden-item');
     button.append(item ? item.name : 'Tắt');
     button.title = item && item.trigger ? labels[item.trigger] : button.textContent;
     button.onclick = () => select(item);
@@ -108,7 +124,9 @@ function selectSticker(item) {
   queuePreview();
   manual = item;
   gallery('gallery', library.stickers, manual, selectSticker);
-  el('edit').hidden = !item;
+  el('edit').hidden = !item || !!item.system;
+  el('copySticker').hidden = !item || !item.system;
+  if (systemAdmin) adminSelection(item);
   if (!item) return;
   for (const key of ['name', 'anchor', 'trigger', 'scale']) el(key).value = item[key];
   el('training').hidden = item.trigger !== 'custom';
@@ -122,7 +140,7 @@ for (const key of ['name', 'anchor', 'scale']) el(key).oninput = () => {
 el('trigger').onchange = () => {
   const next = el('trigger').value;
   const other = library.stickers.find(s => s !== manual && s.trigger === next);
-  if (next && next !== 'custom' && other) {
+  if (next && next !== 'custom' && other && !other.system && !systemAdmin) {
     other.trigger = '';
     say('Đã chuyển cử chỉ từ ' + other.name + ' sang ' + manual.name + '.');
   }
@@ -144,6 +162,8 @@ function readImage(src) {
   });
 }
 async function importImage(file, limit, transparent = false) {
+  if (systemAdmin && file.size > 4 * 1024 * 1024)
+    throw new Error('Ảnh hệ thống tối đa 4 MiB.');
   if (!['image/png', 'image/jpeg'].includes(file.type) || file.size > 12 * 1024 * 1024)
     throw new Error('Hãy chọn ảnh PNG hoặc JPEG tối đa 12 MB.');
   const url = await new Promise((resolve, reject) => {
@@ -153,6 +173,11 @@ async function importImage(file, limit, transparent = false) {
     reader.readAsDataURL(file);
   });
   const img = await readImage(url);
+  if (systemAdmin) {
+    if (img.width > 8192 || img.height > 8192 || img.width * img.height > 16000000)
+      throw new Error('Ảnh tối đa 16 triệu điểm ảnh và 8192 px mỗi chiều.');
+    return url;
+  }
   const factor = Math.min(1, limit / Math.max(img.width, img.height));
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(img.width * factor));
@@ -188,6 +213,9 @@ choose('train', async files => {
 
 const design = el('design'), ctx = design.getContext('2d');
 function paint() {
+  drawBackground(scene, photo, ctx);
+}
+function drawBackground(scene, photo, ctx) {
   ctx.fillStyle = scene.color;
   ctx.fillRect(0, 0, 1280, 720);
   if (photo) {
@@ -202,15 +230,18 @@ function paint() {
   ctx.fillText(scene.text, scene.tx, scene.ty);
 }
 function flatten() {
-  if (!scene) return;
+  if (!scene || scene.system) return;
   scene.src = design.toDataURL('image/jpeg', .91);
   gallery('backgrounds', library.scenes, scene, selectScene);
+  if (systemAdmin && scene === adminItem) previewSample();
 }
 async function selectScene(item) {
   scene = item;
   photo = null;
   gallery('backgrounds', library.scenes, scene, selectScene);
-  el('designer').hidden = !item;
+  el('designer').hidden = !item || !!item.system;
+  el('copyScene').hidden = !item || !item.system;
+  if (systemAdmin) adminSelection(item);
   if (!item) { queuePreview(); return; }
   for (const key of ['color', 'ink', 'text', 'zoom', 'size']) el(key).value = item[key];
   if (item.photo) {
@@ -261,8 +292,8 @@ design.onpointerdown = event => {
 design.onpointermove = event => {
   if (!drag) return;
   const [x, y] = position(event);
-  scene[drag.key + 'x'] = x - drag.dx;
-  scene[drag.key + 'y'] = y - drag.dy;
+  scene[drag.key + 'x'] = systemAdmin ? Math.max(0, Math.min(1280, x - drag.dx)) : x - drag.dx;
+  scene[drag.key + 'y'] = systemAdmin ? Math.max(0, Math.min(720, y - drag.dy)) : y - drag.dy;
   paint();
 };
 design.onpointerup = design.onpointercancel = () => { drag = null; flatten(); queuePreview(); };
@@ -281,12 +312,13 @@ function selection() {
   library.auto = el('auto').checked;
   library.manual = manual && manual.id;
   library.background = library.scenes.indexOf(scene);
-  return {manual:library.manual, auto:library.auto, stickers:library.stickers,
+  return {manual:library.manual, auto:library.auto,
+    stickers:library.stickers.filter(s => !s.system || s === manual || (library.auto && s.trigger)),
     background:scene ? scene.src : '', filter:filterRecipe()};
 }
 el('save').onclick = run(async () => {
   selection();
-  await request('save', JSON.stringify(library));
+  await request('save', JSON.stringify(personalLibrary()));
   say('Đã lưu trên thiết bị này.');
 });
 // Only refresh a preview the user has already opened. Serialize updates
@@ -361,8 +393,9 @@ window.setPermission = allowed => {
   if (locked && !el('stickers').hidden) tab('Filter');
   el('tabSticker').disabled = locked;
 };
-window.startStudio = async (bridge, meeting, allowed, native, catalogJson) => {
+window.startStudio = async (bridge, meeting, allowed, native, catalogJson, mode) => {
   api = bridge; inRoom = meeting; desktop = native;
+  systemAdmin = mode === 'admin';
   document.body.classList.toggle('desktop', desktop);
   document.body.classList.toggle('explore', !meeting);
   el('preview').hidden = meeting;
@@ -375,14 +408,19 @@ window.startStudio = async (bridge, meeting, allowed, native, catalogJson) => {
   if (meeting) el('apply').textContent = 'Áp dụng';
   window.setPermission(allowed);
   try {
+    if (systemAdmin) { await startAdmin(); return; }
     const catalog = JSON.parse(catalogJson || 'null') || JSON.parse(await request('catalog'));
     const saved = await request('load');
+    bundledStickers = catalog.stickers;
     library = saved ? JSON.parse(saved) : initial(catalog);
+    const lastFilter = library.filterId;
     setupFilters(catalog.filters);
+    if (mode === 'member' && !activeFilter && lastFilter) library.filterId = lastFilter;
     el('auto').checked = library.auto;
     selectSticker(library.stickers.find(s => s.id === library.manual) || null);
     await selectScene(library.scenes[library.background] || null);
     say('Ảnh và mẫu cử chỉ chỉ được lưu trên thiết bị này.');
     el('apply').disabled = el('save').disabled = false;
+    if (mode === 'member') await refreshEffects();
   } catch (error) { say(error.message); }
 };

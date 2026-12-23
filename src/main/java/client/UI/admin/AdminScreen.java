@@ -44,14 +44,20 @@ public final class AdminScreen extends HBox {
     private final Button alert = button("", "danger", () -> navigate(5));
     private final GridPane servers = new GridPane(14, 12);
     private final Label brand = label("", "rail-name");
+    private final Button sync = button("Đồng bộ", "ink", this::publish);
+    private final Label monitoring = label("", "tag");
     private final StackPane mark = new StackPane();
     private final Label initial = label("", "white");
     private final PauseTransition dismiss = new PauseTransition(Duration.seconds(6));
     private JsonObject profile, nodes = new JsonObject();
+    // Before migration 018, ADMIN_SAVE publishes immediately. Stage edits in this window
+    // until the administrator confirms synchronization, even on that backend.
+    private JsonObject localChanges;
     private String period = "DAY";
     private int page, generation, settingsTab;
     private boolean closed, livePending;
     private JsonObject hosts;
+    private client.UI.screens.ExploreScreen studio;
 
     public AdminScreen(MeetingSession session, JsonObject profile, String name, Runnable logout) {
         this(session::applicationRequest, profile, name, logout);
@@ -81,6 +87,7 @@ public final class AdminScreen extends HBox {
                         search,
                         gap(),
                         alert,
+                        sync,
                         round("reload", "Tải lại", () -> navigate(page)),
                         round("bell", "Thông báo bảo trì", () -> settings(2)),
                         round("settings", "Cấu hình", () -> settings(0)));
@@ -226,11 +233,133 @@ public final class AdminScreen extends HBox {
         navigate(1);
     }
 
+    private void publish() {
+        sync.setDisable(true);
+        load("ADMIN_SYNC_PREVIEW", new JsonObject(), preview -> {
+            sync.setDisable(false);
+            boolean local = yes(preview, "local");
+            var changes = new LinkedHashSet<String>();
+            for (var key : preview.getAsJsonArray("changes")) {
+                changes.add(switch (key.getAsString()) {
+                    case "STICKER" -> "Sticker hệ thống";
+                    case "FILTER" -> "Filter hệ thống";
+                    case "BACKGROUND" -> "Phông nền hệ thống";
+                    case "name" -> "Tên ứng dụng · " + str(preview, "name");
+                    case "theme" -> "Giao diện mặc định · " + switch (str(preview, "theme")) {
+                        case "LIGHT" -> "Sáng";
+                        case "DARK" -> "Tối";
+                        default -> "Theo người dùng";
+                    };
+                    case "logo" -> "Logo ứng dụng";
+                    case "faq" -> "Hướng dẫn và câu hỏi thường gặp";
+                    case "mode", "start", "end", "notice" -> "Bảo trì · " + switch (str(preview, "mode")) {
+                        case "BLOCK" -> "Chặn tạo, mở và vào phòng mới";
+                        case "NOTICE" -> "Chỉ thông báo";
+                        default -> "Tắt";
+                    };
+                    case "version", "url", "signature" -> "Bản Desktop · " + str(preview, "version");
+                    case "webVersion" -> "Bản Web · " + str(preview, "webVersion");
+                    case "notes" -> "Nội dung cập nhật";
+                    default -> Arrays.stream(common.admin.Limit.values())
+                            .filter(limit -> limit.name().equals(key.getAsString()))
+                            .map(limit -> limit.title + " · " + num(preview, limit.name()))
+                            .findFirst().orElse("Cấu hình hệ thống");
+                });
+            }
+            if (changes.isEmpty()) {
+                notifyUser(local ? "Chưa có cấu hình đã lưu. Đồng bộ Khám phá cần nâng cấp máy chủ và chạy bản 018."
+                        : "Chưa có thay đổi đã lưu cần đồng bộ.");
+                return;
+            }
+            String scope = local
+                    ? "Máy chủ cũ chỉ nhận cấu hình đã lưu trong cửa sổ này. Khám phá cần bản 018."
+                    : "Mọi thay đổi đã lưu của các quản trị viên sẽ được áp dụng cùng lúc.";
+            if (!confirm(this, "Đồng bộ với Desktop và Web?",
+                    scope + " Các ô chưa lưu sẽ không được gửi.\n\n• " + String.join("\n• ", changes))) return;
+            publishConfirmed(preview);
+        }, () -> sync.setDisable(false));
+    }
+
+    void publishConfirmed(JsonObject preview) {
+        boolean local = yes(preview, "local");
+        if (local && !Objects.equals(localChanges, preview.get("ticket"))) {
+            notifyUser("Bản nháp đã thay đổi. Bấm Đồng bộ để xem lại.");
+            return;
+        }
+        sync.setDisable(true);
+        var request = new JsonObject();
+        request.add("ticket", preview.get("ticket"));
+        load(local ? "ADMIN_SAVE" : "ADMIN_SYNC", local ? preview.getAsJsonObject("ticket") : request, done -> {
+            sync.setDisable(false);
+            if (local) {
+                localChanges = new JsonObject();
+                localChanges.add("revision", profile.get("revision"));
+                if (page == 1 || page == 3) navigate(page);
+            }
+            notifyUser("Đã đồng bộ. Thiết bị ngoại tuyến sẽ nhận thay đổi khi kết nối lại.");
+        }, () -> sync.setDisable(false));
+    }
+
+    boolean localDraft() {
+        return localChanges != null;
+    }
+
+    void saveDraft(JsonObject patch) {
+        if (!localDraft()) {
+            load("ADMIN_SAVE", patch.deepCopy(), r -> saved());
+            return;
+        }
+        if (sync.isDisabled()) {
+            notifyUser("Vui lòng đợi đồng bộ xong rồi lưu.");
+            return;
+        }
+        if (!Objects.equals(profile.get("revision"), patch.get("revision"))
+                || !Objects.equals(profile.get("revision"), localChanges.get("revision"))) {
+            notifyUser("Cấu hình đã thay đổi. Hãy tải lại trước khi lưu.");
+            return;
+        }
+        patch.entrySet().forEach(e -> localChanges.add(e.getKey(), e.getValue()));
+        saved();
+    }
+
+    private void legacySettings(String type, Consumer<JsonObject> done) {
+        if (!profile.has("revision")) {
+            notifyUser("Không đọc được phiên bản cấu hình. Hãy đăng nhập lại.");
+            return;
+        }
+        if (localDraft() && !profile.get("revision").equals(localChanges.get("revision"))) {
+            notifyUser("Cấu hình trên máy chủ đã đổi. Hãy kiểm tra lại bản mới trước khi chỉnh sửa.");
+            if (type.equals("ADMIN_SYNC_PREVIEW")) return;
+            localChanges = null;
+        }
+        if (!localDraft()) {
+            localChanges = new JsonObject();
+            localChanges.add("revision", profile.get("revision"));
+        }
+        var draft = profile.deepCopy();
+        var changed = new JsonArray();
+        for (var entry : localChanges.entrySet()) {
+            String key = entry.getKey();
+            if (!entry.getValue().equals(profile.get(key))) changed.add(key);
+            draft.add(key, entry.getValue());
+        }
+        if (type.equals("ADMIN_SYNC_PREVIEW")) {
+            draft.addProperty("local", true);
+            draft.add("ticket", localChanges.deepCopy());
+            draft.add("changes", changed);
+        }
+        done.accept(draft);
+    }
+
     void scrollTop() {
         scroll.setVvalue(0);
     }
 
     private void navigate(int index) {
+        if (studio != null) {
+            studio.dispose();
+            studio = null;
+        }
         page = index;
         generation++;
         timer.playFromStart();
@@ -256,6 +385,13 @@ public final class AdminScreen extends HBox {
             live();
             return;
         }
+        if (page == 2) {
+            studio = client.UI.screens.ExploreScreen.system(new EffectEditor(this));
+            studio.setMinHeight(480);
+            studio.prefHeightProperty().bind(scroll.heightProperty().subtract(56));
+            sheet.getChildren().add(studio);
+            return;
+        }
         sheet.getChildren().add(label(PAGES[page], "head"));
         if (page == 1) {
             var menu = new FlowPane(5, 6);
@@ -273,22 +409,15 @@ public final class AdminScreen extends HBox {
         }
         var body = new VBox(12);
         sheet.getChildren().add(body);
-        if (page == 2) {
-            new EffectEditor(this, body).show();
-            return;
-        }
         var editor = new AdminEditor(this, body);
         if (page == 4) editor.list("ADMIN_TRASH", 0);
         else if (page == 3) editor.support();
         else if (settingsTab == 4) editor.list("ADMIN_LOG", 0);
         else
             load(
-                    "APP_PROFILE",
+                    "ADMIN_DRAFT",
                     new JsonObject(),
-                    p -> {
-                        profile = p;
-                        editor.settings(settingsTab, p);
-                    });
+                    p -> editor.settings(settingsTab, p));
     }
 
     void load(String type, JsonObject body, Consumer<JsonObject> done) {
@@ -302,7 +431,8 @@ public final class AdminScreen extends HBox {
                         (result, error) ->
                                 Platform.runLater(
                                         () -> {
-                                            if (closed || g != generation) return;
+                                            if (closed || (g != generation && !type.startsWith("ADMIN_SYNC")
+                                                    && !(type.equals("ADMIN_SAVE") && localDraft()))) return;
                                             if (type.equals("ADMIN_LIVE")) livePending = false;
                                             if (error != null) {
                                                 failed.run();
@@ -313,8 +443,18 @@ public final class AdminScreen extends HBox {
                                                         cause instanceof SignalException se
                                                                 ? se.code()
                                                                 : "";
+                                                if (code.equals("UNKNOWN_OPERATION")
+                                                        && (type.equals("ADMIN_DRAFT") || type.equals("ADMIN_SYNC_PREVIEW"))) {
+                                                    legacySettings(type, done);
+                                                    return;
+                                                }
                                                 if (code.equals("ADMIN_REQUIRED")) {
                                                     timer.stop();
+                                                    sync.setDisable(true);
+                                                    if (studio != null) {
+                                                        studio.dispose();
+                                                        studio = null;
+                                                    }
                                                     sheet.getChildren()
                                                             .setAll(
                                                                     label(
@@ -326,6 +466,12 @@ public final class AdminScreen extends HBox {
                                                 status.set("●  Chưa đồng bộ");
                                                 notifyUser(
                                                         switch (code) {
+                                                            case "UNKNOWN_OPERATION" ->
+                                                                    "Máy chủ chưa hỗ trợ chức năng này. Hãy nâng cấp backend và chạy bản 018.";
+                                                            case "PUBLISH_SCHEMA_REQUIRED" ->
+                                                                    "Máy chủ cần chạy scripts/018-publish-admin.sql.";
+                                                            case "NOTHING_TO_SYNC" ->
+                                                                    "Chưa có thay đổi cần đồng bộ.";
                                                             case "STALE_EFFECT" ->
                                                                     "Danh mục đã thay đổi. Hãy tải lại trước khi sửa.";
                                                             case "EFFECT_DUPLICATE" ->
@@ -341,11 +487,15 @@ public final class AdminScreen extends HBox {
                                                             case "SERVER_BUSY" ->
                                                                     "Máy chủ đang bận. Vui lòng thử lại.";
                                                             case "STALE_SETTINGS" ->
-                                                                    "Cấu hình đã thay đổi. Hãy tải"
-                                                                        + " lại trước khi lưu.";
+                                                                    type.equals("ADMIN_SYNC")
+                                                                            ? "Bản nháp đã thay đổi. Bấm Đồng bộ để xem lại."
+                                                                            : "Cấu hình đã thay đổi. Hãy tải lại trước khi lưu.";
+                                                            case "ADMIN_REQUIRED" -> "Tài khoản không còn quyền quản trị.";
                                                             case "INVALID_IMAGE" ->
                                                                     type.startsWith("ADMIN_EFFECT_")
                                                                             ? "Chọn ảnh PNG hoặc JPEG tối đa 4 MB, 16 triệu điểm ảnh và 8192 px mỗi chiều."
+                                                                            : localDraft() && body.has("logo")
+                                                                            ? "Máy chủ cũ từ chối logo. Hãy cập nhật backend và chạy bản 018."
                                                                             : "Vui lòng kiểm tra ảnh đã chọn.";
                                                             case "INVALID_REQUEST" ->
                                                                     "Vui lòng kiểm tra dữ liệu"
@@ -368,13 +518,15 @@ public final class AdminScreen extends HBox {
                                                                                         .DateTimeFormatter
                                                                                         .ofPattern(
                                                                                                 "HH:mm:ss")));
+                                                if (type.equals("ADMIN_DRAFT")) localChanges = null;
                                                 done.accept(result);
                                             }
                                         }));
     }
 
     void saved() {
-        notifyUser("Đã lưu thay đổi.");
+        notifyUser(localDraft() ? "Đã lưu tạm trong cửa sổ này. Bấm Đồng bộ trước khi đăng xuất."
+                : "Đã lưu bản nháp. Bấm Đồng bộ để áp dụng cho người dùng.");
         navigate(page);
     }
 
@@ -386,10 +538,7 @@ public final class AdminScreen extends HBox {
                         .format(
                                 java.time.format.DateTimeFormatter.ofPattern(
                                         "EEEE, dd MMMM yyyy", Locale.forLanguageTag("vi-VN")));
-        boolean maintenance = yes(profile, "maintenance");
-        var state = label(maintenance ? "●  Đang bảo trì" : "●  Theo dõi trực tiếp",
-                maintenance ? "warn" : "tag");
-        var intro = new VBox(3, hello, row(state, label(date, "overview-date")));
+        var intro = new VBox(3, hello, row(monitoring, label(date, "overview-date")));
         intro.setMinWidth(0);
         sheet.getChildren()
                 .add(
@@ -470,16 +619,7 @@ public final class AdminScreen extends HBox {
                                                         label(now + " tài khoản mới", "strong"),
                                                         gap(),
                                                         trend));
-                                tabs[2].setText(
-                                        PAGES[2]
-                                                + (num(d, "feedback") > 0
-                                                        ? " · " + num(d, "feedback")
-                                                        : ""));
-                                tabs[3].setText(
-                                        PAGES[3]
-                                                + (num(d, "trash") > 0
-                                                        ? "  · " + num(d, "trash")
-                                                        : ""));
+                                updateBadges(d);
                                 update(d);
                             });
                     load(
@@ -495,6 +635,21 @@ public final class AdminScreen extends HBox {
     }
 
     private Runnable refreshOverview;
+
+    void refreshBadges() {
+        var request = new JsonObject();
+        request.addProperty("unit", period);
+        load("ADMIN_OVERVIEW", request, this::updateBadges);
+    }
+
+    private void updateBadges(JsonObject data) {
+        badge(3, num(data, "feedback"));
+        badge(4, num(data, "trash"));
+    }
+
+    void badge(int index, int count) {
+        tabs[index].setText(PAGES[index] + (count > 0 ? " · " + count : ""));
+    }
 
     private void admission(JsonObject body) {
         load("ADMIN_ADMISSION", body, data -> {
@@ -567,9 +722,11 @@ public final class AdminScreen extends HBox {
         if (nodes.has("items"))
             for (var e : nodes.getAsJsonArray("items")) {
                 var node = e.getAsJsonObject();
-                ids.put(
-                        str(node, "sfuId"),
-                        str(node, "name") + "  ·  " + num(node, "activeRooms") + " phòng");
+                String id = str(node, "sfuId");
+                var sample = hosts.getAsJsonObject(id);
+                int assigned = sample != null && sample.has("assigned")
+                        ? num(sample, "assigned") : num(node, "activeRooms");
+                ids.put(id, str(node, "name") + "  ·  " + assigned + " phòng");
             }
         ids.put("stun", "STUN / TURN");
         for (var id : hosts.keySet()) ids.putIfAbsent(id, id);
@@ -651,6 +808,12 @@ public final class AdminScreen extends HBox {
                                 next.setDisable(!yes(r, "hasMore"));
                                 filter.setDisable(false);
                                 activeOnly.setDisable(false);
+                                next.setText("Xem thêm");
+                            }, () -> {
+                                next.setText("Thử lại");
+                                next.setDisable(false);
+                                filter.setDisable(false);
+                                activeOnly.setDisable(false);
                             });
                 };
         Runnable reset =
@@ -671,6 +834,10 @@ public final class AdminScreen extends HBox {
     }
 
     private void refreshBrand() {
+        boolean maintenance = yes(profile, "maintenance");
+        monitoring.setText(maintenance ? "●  Đang bảo trì" : "●  Theo dõi trực tiếp");
+        monitoring.getStyleClass().removeAll("warn", "tag");
+        monitoring.getStyleClass().add(maintenance ? "warn" : "tag");
         brand.setText(str(profile, "name").isBlank() ? "MiniMeeting" : str(profile, "name"));
         if (str(profile, "logo").isBlank()) {
             mark.getChildren().setAll(icon("video", "white"));
@@ -686,11 +853,11 @@ public final class AdminScreen extends HBox {
     public void settingsChanged(JsonObject update) {
         profile = update;
         refreshBrand();
-        if (page == 0) navigate(0);
     }
 
     public void dispose() {
         closed = true;
+        if (studio != null) studio.dispose();
         timer.stop();
         dismiss.stop();
     }

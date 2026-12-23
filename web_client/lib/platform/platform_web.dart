@@ -26,24 +26,46 @@ external void _stopEffects(web.MediaStream stream);
 @JS('mmrEffects.permission')
 external void effectPermission(bool allowed, bool leave);
 @JS('mmrEffects.mount')
-external void _mountStudio(web.HTMLIFrameElement frame, String user, bool meeting, String catalog);
+external void _mountStudio(web.HTMLIFrameElement frame, String user, bool meeting, String catalog, JSFunction fetch);
+@JS('mmrEffects.refresh')
+external void _refreshStudio(web.HTMLIFrameElement frame);
 @JS('mmrEffects.unmount')
 external void _unmountStudio(web.HTMLIFrameElement frame);
 
-Widget effectStudio(String user, String catalog, {bool meeting = false}) =>
-    _EffectStudio(key: ValueKey(user), user: user, meeting: meeting, catalog: catalog);
+Widget effectStudio(String user, SignalingClient signal, {bool meeting = false}) =>
+    _EffectStudio(key: ValueKey(user), user: user, meeting: meeting, signal: signal);
 
 class _EffectStudio extends StatefulWidget {
   final String user;
-  final String catalog;
+  final SignalingClient signal;
   final bool meeting;
-  const _EffectStudio({super.key, required this.user, required this.meeting, required this.catalog});
+  const _EffectStudio({super.key, required this.user, required this.meeting, required this.signal});
   @override
   State<_EffectStudio> createState() => _EffectStudioState();
 }
 
 class _EffectStudioState extends State<_EffectStudio> {
   web.HTMLIFrameElement? frame;
+  StreamSubscription<JsonMap>? updates;
+
+  @override
+  void initState() {
+    super.initState();
+    updates = widget.signal.events.listen((event) {
+      if (event['type'] == 'EFFECTS_CHANGED' && mounted && frame != null) {
+        _refreshStudio(frame!);
+      }
+    });
+  }
+
+  JSPromise<JSString> _fetch(String method, String body) {
+    if (!mounted || (method != 'page' && method != 'image')) {
+      return Future<JSString>.error(StateError('Studio unavailable')).toJS;
+    }
+    return widget.signal
+        .request(method == 'page' ? 'EFFECT_PAGE' : 'EFFECT_IMAGE', jsonDecode(body) as JsonMap)
+        .then((data) => jsonEncode(data).toJS).toJS;
+  }
 
   bool _dark = false;
   void _syncTheme() {
@@ -68,7 +90,7 @@ class _EffectStudioState extends State<_EffectStudio> {
       view.onload = ((web.Event _) {
         if (!mounted) return;
         _syncTheme();
-        _mountStudio(view, widget.user, widget.meeting, widget.catalog);
+        _mountStudio(view, widget.user, widget.meeting, widget.signal.effectCatalog, _fetch.toJS);
       }).toJS;
       view.src = 'effects/studio.html';
     },
@@ -76,6 +98,7 @@ class _EffectStudioState extends State<_EffectStudio> {
 
   @override
   void dispose() {
+    updates?.cancel();
     if (frame != null) _unmountStudio(frame!);
     super.dispose();
   }

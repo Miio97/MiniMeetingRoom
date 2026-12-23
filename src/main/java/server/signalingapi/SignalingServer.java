@@ -265,6 +265,10 @@ public final class SignalingServer implements AutoCloseable {
         return users;
     }
 
+    public void effectsChanged() {
+        for (var client : clients.values()) event(client.id(), "EFFECTS_CHANGED", null, null, new JsonObject());
+    }
+
     public void appChanged() {
         var settings = server.admin.AdminPolicy.snapshot();
         settings.addProperty("maintenance", server.admin.AdminPolicy.active(settings));

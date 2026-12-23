@@ -18,6 +18,16 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class VideoCoordinator implements MediaControl, AutoCloseable {
     boolean healthy() { return sourceSnapshot != null && !closed.get(); }
 
+    int activeStreams() {
+        var snapshot = sourceSnapshot;
+        if (snapshot == null || closed.get()) return -1;
+        int total = 0;
+        for (var room : snapshot.getAsJsonObject("rooms").entrySet())
+            for (var sources : room.getValue().getAsJsonObject().getAsJsonObject("sources").entrySet())
+                total += sources.getValue().getAsJsonObject().size();
+        return total;
+    }
+
     private record Owner(SignalingServer.Connection connection, MemberAuthorization member) {}
 
     private final RoomService rooms;
