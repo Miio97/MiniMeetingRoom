@@ -4,6 +4,7 @@ import client.UI.SceneManager;
 import client.UI.VietnamTime;
 import client.UI.components.*;
 import client.recording.DesktopRecorder;
+import client.recording.RecordingLibrary;
 import javafx.application.Platform;
 import javafx.geometry.Pos;
 import javafx.scene.control.*;
@@ -22,7 +23,9 @@ public final class RecordingsScreen extends Workspace {
         String name() { return path.getFileName().toString(); }
     }
 
-    private final Map<Path, Video> videos;
+    private final RecordingLibrary library;
+    private final Map<Path, Video> selections;
+    private final Map<Path, Video> videos = new LinkedHashMap<>();
     private final TextField search = new TextField();
     private final CardGrid cards = new CardGrid(3, 308, 236);
     private final Label empty = Ui.label("", "section-title");
@@ -31,9 +34,11 @@ public final class RecordingsScreen extends Workspace {
     private boolean newest = true;
     private volatile boolean disposed;
 
-    public RecordingsScreen(SceneManager manager, Map<Path, Video> videos) {
+    public RecordingsScreen(SceneManager manager, Map<Path, Video> selections) {
         super(manager, "video");
-        this.videos = videos;
+        this.library = manager.recordingLibrary();
+        this.selections = selections;
+        videos.putAll(selections);
         search.setPromptText("Tìm video");
         search.setAccessibleText("Tìm video");
         search.setPrefWidth(340);
@@ -47,10 +52,74 @@ public final class RecordingsScreen extends Workspace {
         placeholder.setAlignment(Pos.CENTER);
         placeholder.setPrefHeight(310);
         placeholder.managedProperty().bind(placeholder.visibleProperty());
+        var folder = new Button("Mở thư mục");
+        folder.setTooltip(new Tooltip("Xem bản ghi trong File Explorer"));
+        folder.setOnAction(e -> openFolder(folder));
         main.getChildren().addAll(Ui.column(4, Ui.label("Bản ghi", "title"),
-                Ui.label("Video bạn chọn trên máy này chỉ hiển thị trong phiên đăng nhập hiện tại.", "muted")),
-                Ui.row(12, search, sort, Ui.spacer(), choose), placeholder, cards);
-        render();
+                Ui.label("Bản ghi tự lưu trên máy này. Video chọn từ nơi khác chỉ hiện trong phiên đăng nhập hiện tại.", "muted")),
+                Ui.row(12, search, sort, Ui.spacer(), folder, choose), placeholder, cards);
+        empty.setText("Đang tải bản ghi…");
+        library.pendingSaves().thenApplyAsync(ignored -> scan(library)).whenComplete((saved, error) ->
+                Platform.runLater(() -> {
+                    if (disposed) return;
+                    if (error != null) ToastLayer.on(this).error("Không đọc được thư mục bản ghi. Kiểm tra quyền truy cập.");
+                    else saved.forEach(v -> videos.put(v.path(), v));
+                    render();
+                }));
+    }
+
+    static List<Video> scan(RecordingLibrary library) {
+        var result = new ArrayList<Video>();
+        try (var files = Files.newDirectoryStream(library.directory())) {
+            for (var file : files) {
+                if (!library.contains(file) || !readable(file)) continue;
+                try {
+                    long bytes = Files.size(file);
+                    if (bytes > 0) result.add(new Video(file, Files.getLastModifiedTime(file).toInstant(), bytes));
+                } catch (NoSuchFileException moved) {
+                    // The user can move a video in Explorer while the list is loading.
+                }
+            }
+        } catch (IOException e) { throw new CompletionException(e); }
+        return result;
+    }
+
+    private void openFolder(Button button) {
+        button.setDisable(true);
+        CompletableFuture.runAsync(() -> {
+            try { Desktop.getDesktop().open(library.directory().toFile()); }
+            catch (IOException e) { throw new CompletionException(e); }
+        }).whenComplete((ignored, error) -> Platform.runLater(() -> {
+            if (disposed) return;
+            button.setDisable(false);
+            if (error != null) ToastLayer.on(this).error("Không mở được thư mục bản ghi.");
+        }));
+    }
+
+    private void delete(Video video, Button button) {
+        var cancel = new ButtonType("Hủy", ButtonBar.ButtonData.CANCEL_CLOSE);
+        var remove = new ButtonType("Xóa", ButtonBar.ButtonData.OK_DONE);
+        var confirm = new Alert(Alert.AlertType.CONFIRMATION, video.name(), cancel, remove);
+        confirm.initOwner(manager.stage());
+        confirm.setTitle("Xóa bản ghi");
+        confirm.setHeaderText("Chuyển bản ghi này vào Thùng rác Windows?");
+        Ui.style(confirm);
+        if (confirm.showAndWait().orElse(cancel) != remove || disposed) return;
+        button.setDisable(true);
+        CompletableFuture.runAsync(() -> {
+            try { library.moveToTrash(video.path()); }
+            catch (IOException e) { throw new CompletionException(e); }
+        }).whenComplete((ignored, error) -> Platform.runLater(() -> {
+            if (disposed) return;
+            if (error != null) {
+                button.setDisable(false);
+                ToastLayer.on(this).error("Không chuyển được bản ghi vào Thùng rác. Kiểm tra vị trí và quyền truy cập.");
+                return;
+            }
+            videos.remove(video.path());
+            render();
+            ToastLayer.on(this).success("Đã chuyển vào Thùng rác", video.name());
+        }));
     }
 
     private void choose() {
@@ -78,7 +147,10 @@ public final class RecordingsScreen extends Workspace {
             if (error != null || items.size() < files.size())
                 ToastLayer.on(this).error("Không đọc được một số video. Kiểm tra định dạng, vị trí và quyền truy cập.");
             if (items != null && !items.isEmpty()) {
-                items.forEach(v -> videos.put(v.path(), v));
+                items.forEach(v -> {
+                    if (!library.contains(v.path())) selections.put(v.path(), v);
+                    videos.putIfAbsent(v.path(), v);
+                });
                 search.clear();
                 render();
             }
@@ -93,7 +165,8 @@ public final class RecordingsScreen extends Workspace {
     static List<Video> filter(Collection<Video> items, String query, boolean newest) {
         var order = Comparator.comparing(Video::added);
         var term = query.strip().toLowerCase(Locale.ROOT);
-        return items.stream().filter(v -> v.name().toLowerCase(Locale.ROOT).contains(term))
+        return items.stream().filter(v -> v.name().toLowerCase(Locale.ROOT).contains(term)
+                        || VietnamTime.formatDateTime(v.added().toString()).contains(term))
                 .sorted(newest ? order.reversed() : order).toList();
     }
 
@@ -103,6 +176,14 @@ public final class RecordingsScreen extends Workspace {
             var art = new StackPane(Icons.icon("video", 44));
             art.getStyleClass().add("film");
             art.setPrefHeight(108);
+            if (library.contains(video.path())) {
+                var delete = new Button("Xóa");
+                delete.getStyleClass().add("text-button");
+                delete.setAccessibleText("Xóa bản ghi " + video.name());
+                delete.setOnAction(e -> delete(video, delete));
+                StackPane.setAlignment(delete, Pos.TOP_RIGHT);
+                art.getChildren().add(delete);
+            }
             var name = Ui.label(video.name(), "strong");
             name.setWrapText(false);
             name.setMinWidth(0);

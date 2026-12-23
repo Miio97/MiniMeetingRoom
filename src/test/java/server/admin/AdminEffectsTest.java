@@ -46,6 +46,13 @@ CREATE TABLE MMR_Hieu_Ung(Ma_Hieu_Ung VARCHAR PRIMARY KEY,Loai VARCHAR, Ten VARC
 Ten_Tep VARCHAR REFERENCES MMR_Tai_Nguyen_Hieu_Ung(Ten_Tep), Hien_Thi BOOLEAN,
 Thu_Tu BIGINT,Cau_Hinh VARCHAR,Nguoi_Tao BIGINT,Nguoi_Sua BIGINT, UNIQUE(Loai,Ten))
 """);
+            s.execute("CREATE TABLE MMR_Effect_Release(Loai VARCHAR PRIMARY KEY,Revision BIGINT DEFAULT 0)");
+            s.execute("INSERT INTO MMR_Effect_Release(Loai) SELECT Loai FROM MMR_Nhom_Hieu_Ung");
+            s.execute("""
+                    CREATE TABLE MMR_Effect_Public(Ma_Hieu_Ung VARCHAR PRIMARY KEY,Loai VARCHAR,
+                    Ten VARCHAR, Ten_Tep VARCHAR REFERENCES MMR_Tai_Nguyen_Hieu_Ung(Ten_Tep),
+                    Thu_Tu BIGINT,Cau_Hinh VARCHAR)
+                    """);
         }
     }
 
@@ -180,6 +187,16 @@ Thu_Tu BIGINT,Cau_Hinh VARCHAR,Nguoi_Tao BIGINT,Nguoi_Sua BIGINT, UNIQUE(Loai,Te
         var result = page("STICKER", "").getAsJsonArray("items").get(0).getAsJsonObject();
         assertEquals(512, result.get("width").getAsInt());
         assertEquals(256, result.get("height").getAsInt());
+        var request = new JsonObject();
+        request.addProperty("kind", "STICKER");
+        request.add("id", id);
+        request.add("hash", result.get("hash"));
+        request.addProperty("offset", 0);
+        assertEquals("STALE_EFFECT", assertThrows(SignalException.class,
+                () -> effects.request("EFFECT_IMAGE", request, actor, "two", 16384)).code());
+        var preview = effects.request("ADMIN_EFFECT_IMAGE", request, actor, "one", 16384);
+        assertEquals("image/png", preview.get("mime").getAsString());
+        assertEquals(result.get("bytes"), preview.get("next"));
         Path file;
         try (var files = Files.list(directory)) {
             file = files.findFirst().orElseThrow();
@@ -194,6 +211,47 @@ Thu_Tu BIGINT,Cau_Hinh VARCHAR,Nguoi_Tao BIGINT,Nguoi_Sua BIGINT, UNIQUE(Loai,Te
         assertFalse(Files.exists(file));
         assertTrue(Files.exists(keep));
         assertEquals(0, page("STICKER", "").getAsJsonArray("items").size());
+    }
+
+    @Test
+    void publishedStickerRemainsReadableWhileItsDeletionIsADraft() throws Exception {
+        var bytes = png();
+        var add = JsonParser.parseString("""
+                {"kind":"STICKER","op":"SAVE","revision":1,"name":"Hoa","visible":true,
+                "options":{"anchor":"eyes","scale":1,"trigger":"Victory"}}
+                """).getAsJsonObject();
+        add.addProperty("upload", effects.images.append("one", "", 0,
+                Base64.getEncoder().encodeToString(bytes)));
+        add.addProperty("length", bytes.length);
+        var id = change(add).get("id");
+        try (var db = connections.getConnection(); var s = db.createStatement()) {
+            s.execute("""
+                    INSERT INTO MMR_Effect_Public
+                    SELECT Ma_Hieu_Ung,Loai,Ten,Ten_Tep,Thu_Tu,Cau_Hinh FROM MMR_Hieu_Ung
+                    """);
+            var request = new JsonObject();
+            request.addProperty("kind", "STICKER");
+            request.addProperty("offset", 0);
+            var published = effects.request("EFFECT_PAGE", request, actor, "two", 16384)
+                    .getAsJsonArray("items").get(0).getAsJsonObject();
+            request.add("id", id);
+            request.add("hash", published.get("hash"));
+            var delete = request.deepCopy();
+            delete.addProperty("revision", 2);
+            delete.addProperty("op", "DELETE");
+            change(delete);
+            assertTrue(page("STICKER", "").getAsJsonArray("items").isEmpty());
+            s.execute("UPDATE MMR_Tai_Nguyen_Hieu_Ung SET Ngay_Tao=TIMESTAMPADD(HOUR,-2,CURRENT_TIMESTAMP)");
+            effects.images.retryCleanup(db);
+            var image = effects.request("EFFECT_IMAGE", request, actor, "two", 16384);
+            assertEquals(published.get("bytes"), image.get("next"));
+            s.execute("DELETE FROM MMR_Effect_Public");
+            effects.images.retryCleanup(db);
+            try (var files = Files.list(directory)) {
+                assertEquals(0, files.count());
+            }
+            assertThrows(SignalException.class, () -> effects.request("EFFECT_IMAGE", request, actor, "two", 16384));
+        }
     }
 
     @Test

@@ -1,4 +1,4 @@
-package server.web;
+package server.api.websocket;
 
 import common.signaling.SignalMessage;
 import common.signaling.SignalWire;
@@ -9,6 +9,7 @@ import org.java_websocket.handshake.ClientHandshake;
 import org.java_websocket.handshake.ServerHandshakeBuilder;
 import org.java_websocket.server.DefaultSSLWebSocketServerFactory;
 import org.java_websocket.server.WebSocketServer;
+import server.api.middleware.WebOrigins;
 import server.signalingapi.SignalingServer;
 
 import javax.net.ssl.SSLContext;

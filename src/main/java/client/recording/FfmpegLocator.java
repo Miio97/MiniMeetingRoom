@@ -16,7 +16,7 @@ final class FfmpegLocator {
                 System.getenv("PATH"), System.getenv("LOCALAPPDATA"));
     }
 
-    private static Path applicationRoot() {
+    static Path applicationRoot() {
         var code = FfmpegLocator.class.getProtectionDomain().getCodeSource();
         if (code != null) {
             try {

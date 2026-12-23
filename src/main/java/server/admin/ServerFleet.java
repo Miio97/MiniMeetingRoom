@@ -18,21 +18,30 @@ public final class ServerFleet {
 
     private static final class Node {
         final String id;
-        boolean manual, automatic, local;
+        boolean manual, automatic, local, ignoreLoad;
         int rooms, pending;
         double load;
         long last, revision;
         BooleanSupplier healthy;
+        java.util.function.IntSupplier streams;
 
         Node(String id) {
             this.id = id;
         }
 
+        boolean pausedByLoad() {
+            return automatic && !ignoreLoad;
+        }
+
         boolean available() {
             return !manual
-                    && !automatic
+                    && !pausedByLoad()
                     && (healthy == null
                             || healthy.getAsBoolean() && System.currentTimeMillis() - last < 20000);
+        }
+
+        boolean acceptsNewRooms() {
+            return healthy != null && available() && (ignoreLoad || load < 80);
         }
     }
 
@@ -41,10 +50,26 @@ public final class ServerFleet {
     }
 
     public synchronized void register(String id, boolean local, BooleanSupplier healthy) {
+        register(id, local, healthy, null);
+    }
+
+    public synchronized void register(String id, boolean local, BooleanSupplier healthy,
+            java.util.function.IntSupplier streams) {
         Node node = nodes.get(id);
         node.healthy = healthy;
+        node.streams = streams;
         node.local = local;
         configured = true;
+        if (!local) configureLocalLoadBypass(false);
+    }
+
+    /** Opt in only after registering all engines. Never bypass a remote SFU or STUN. */
+    public synchronized void configureLocalLoadBypass(boolean enabled) {
+        boolean localOnly = enabled && configured
+                && nodes.values().stream().noneMatch(n -> n.healthy != null && !n.local);
+        for (Node node : nodes.values()) {
+            node.ignoreLoad = localOnly && (node.local || node.id.equals("backend"));
+        }
     }
 
     synchronized void manual(String id, boolean paused, long revision) {
@@ -111,16 +136,20 @@ public final class ServerFleet {
             s = s == null ? new JsonObject() : s.deepCopy();
             s.addProperty("manual", node.manual);
             s.addProperty("revision", node.revision);
-            s.addProperty("automatic", node.automatic);
+            s.addProperty("automatic", node.pausedByLoad());
             s.addProperty(
                     "available",
                     node.available() && (!node.id.startsWith("sfu-") || node.healthy != null));
             s.addProperty("peak", node.load);
             if (node.id.startsWith("sfu-")) {
                 s.addProperty("engine", node.healthy != null && node.healthy.getAsBoolean());
-                s.addProperty(
-                        "newRooms", node.healthy != null && node.available() && node.load < 80);
+                s.addProperty("newRooms", node.acceptsNewRooms());
                 s.addProperty("assigned", node.rooms);
+                if (node.streams != null) {
+                    int count = node.streams.getAsInt();
+                    if (count >= 0) s.addProperty("streams", count);
+                    else s.remove("streams");
+                }
             }
             out.add(node.id, s);
         }
@@ -161,7 +190,7 @@ public final class ServerFleet {
                 if (!configured) return null; // isolated RoomService without a media cluster
                 selected =
                         nodes.values().stream()
-                                .filter(n -> n.healthy != null && n.available() && n.load < 80)
+                                .filter(Node::acceptsNewRooms)
                                 .min(
                                         Comparator.comparingDouble((Node n) -> n.load)
                                                 .thenComparingInt(n -> n.rooms + n.pending))

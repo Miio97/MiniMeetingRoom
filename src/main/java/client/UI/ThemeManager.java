@@ -92,6 +92,10 @@ public final class ThemeManager {
         return LIGHT.get();
     }
 
+    public static javafx.beans.property.ReadOnlyBooleanProperty lightProperty() {
+        return LIGHT;
+    }
+
     public static Color backgroundColor() {
         return isLight() ? LIGHT_BACKGROUND : DARK_BACKGROUND;
     }

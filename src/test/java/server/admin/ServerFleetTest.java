@@ -11,6 +11,21 @@ import org.junit.jupiter.api.Test;
 import server.meeting.RoomException;
 
 class ServerFleetTest {
+    @Test
+    void reportsLiveStreamsAndSumsTurnAllocationsWithoutInventingZeros() {
+        fleet.register("sfu-01", false, () -> true, () -> 11);
+        assertEquals(11, fleet.status().getAsJsonObject("sfu-01").get("streams").getAsInt());
+        assertEquals(7, HostMonitor.allocations("""
+                # TYPE turn_total_allocations gauge
+                turn_total_allocations{type="TCP"} 3.0
+                turn_total_allocations{type="UDP"} 4
+                turn_total_allocations_old 88
+                """));
+        assertEquals(0, HostMonitor.allocations("turn_total_allocations 0"));
+        assertEquals(-1, HostMonitor.allocations("turn_total_allocations NaN"));
+        assertEquals(-1, HostMonitor.allocations("other 14"));
+    }
+
     private final ServerFleet fleet = new ServerFleet();
 
     private void sample(String id, double load) {
@@ -27,6 +42,67 @@ class ServerFleetTest {
             fleet.register(id, false, () -> true);
             sample(id, 30);
         }
+    }
+
+    @Test
+    void localTestKeepsRealMetricsAndRequiresAHealthyUnpausedEngine() {
+        var running = new java.util.concurrent.atomic.AtomicBoolean(true);
+        fleet.register("sfu-01", true, running::get);
+        fleet.register("sfu-02", true, () -> false);
+        var stats = new JsonObject();
+        stats.addProperty("time", System.currentTimeMillis());
+        stats.addProperty("cpu", 25);
+        stats.addProperty("ram", 73);
+        stats.addProperty("disk", 82.76);
+        fleet.sample("backend", stats);
+        try (var opening = fleet.opening()) {
+            assertEquals("SFU_UNAVAILABLE", assertThrows(RoomException.class,
+                    () -> opening.choose(RoomType.MEETING)).code());
+        }
+        fleet.configureLocalLoadBypass(true);
+        var status = fleet.status().getAsJsonObject("sfu-01");
+        assertTrue(status.get("newRooms").getAsBoolean());
+        assertEquals(82.76, status.get("peak").getAsDouble());
+        try (var opening = fleet.opening()) {
+            assertEquals("sfu-01", opening.choose(RoomType.MEETING));
+            opening.commit("local-room");
+        }
+        sample("backend", 98);
+        assertTrue(fleet.backendAllowed());
+        assertFalse(fleet.status().getAsJsonObject("backend").get("automatic").getAsBoolean());
+        assertDoesNotThrow(() -> fleet.requireJoin("local-room"));
+        fleet.manual("backend", true, 1);
+        assertFalse(fleet.backendAllowed());
+        fleet.manual("backend", false, 2);
+        fleet.manual("sfu-01", true, 1);
+        assertThrows(RoomException.class, () -> fleet.requireJoin("local-room"));
+        fleet.manual("sfu-01", false, 2);
+        running.set(false);
+        try (var opening = fleet.opening()) {
+            assertThrows(RoomException.class, () -> opening.choose(RoomType.MEETING));
+        }
+        fleet.configureLocalLoadBypass(false);
+        assertFalse(fleet.backendAllowed());
+    }
+
+    @Test
+    void localTestCannotBypassRemoteLimitsOrMissingHealthReports() {
+        fleet.register("sfu-01", true, () -> true);
+        fleet.configureLocalLoadBypass(true);
+        try (var opening = fleet.opening()) {
+            assertThrows(RoomException.class, () -> opening.choose(RoomType.MEETING));
+        }
+        sample("stun", 95);
+        assertFalse(fleet.iceAllowed());
+        fleet.register("sfu-02", false, () -> true);
+        fleet.configureLocalLoadBypass(true);
+        sample("backend", 85);
+        sample("sfu-02", 85);
+        try (var opening = fleet.opening()) {
+            assertThrows(RoomException.class, () -> opening.choose(RoomType.MEETING));
+        }
+        sample("backend", 95);
+        assertFalse(fleet.backendAllowed());
     }
 
     @Test

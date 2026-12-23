@@ -32,6 +32,8 @@ class ShareDrawingRegressionTest {
                 var window = new Stage(); fixture[0]=window; window.setTitle("Drawing-fixture-"+UUID.randomUUID());
                 var display=Screen.getPrimary().getVisualBounds();
                 window.setScene(new Scene(new Label("Nguồn chia sẻ kiểm thử"),display.getWidth()-80,display.getHeight()-60));
+                // Keep the test source below the overlay but above unrelated desktop windows.
+                window.setAlwaysOnTop(true);
                 window.setX(40); window.setY(0); window.show();
                 var choice = new ScreenVideoInput.Choice("test",WindowsDesktop.ownWindow(window.getTitle()),true);
                 ui[0]=new FloatingShareControls(session,controller,() -> choice,() -> {},() -> {}); ui[0].show(); ui[0].setDrawing(true);
@@ -58,8 +60,8 @@ class ShareDrawingRegressionTest {
             });
             Thread.sleep(150);
             fx(() -> {
-                // Closing a native popup can restore a different application's foreground window.
-                fixture[0].toFront(); toolbar[0].toFront();
+                // Raising the source here could hide a drawing surface that still captures input.
+                surface[0].toFront(); toolbar[0].toFront();
                 long surfaceHandle=WindowsDesktop.ownWindow(surface[0].getTitle());
                 assertEquals(WindowsDesktop.ownWindow(fixture[0].getTitle()),WindowsDesktop.topLevelAt(surfaceHandle,.4,.6),"Operation mode must release mouse to shared application");
                 fixture[0].setIconified(true);

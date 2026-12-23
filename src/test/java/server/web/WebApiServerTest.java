@@ -1,5 +1,8 @@
 package server.web;
 
+import server.api.ApiRouter;
+import server.api.ApiServer;
+import server.api.middleware.WebOrigins;
 import common.auth.AuthResponse;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -14,14 +17,67 @@ import static org.junit.jupiter.api.Assertions.*;
 class WebApiServerTest {
     @TempDir Path directory;
 
+    @Test void routesSeparatePublicConfigAndMonitorFromUserSessions() throws Exception {
+        var reads = new AtomicInteger();
+        var valid = new AtomicBoolean(true);
+        var router = new ApiRouter(null, WebTestSupport.validator(valid, reads),
+                null, null, null, "wss://meeting.test/signaling");
+        try (var api = new ApiServer(WebTestSupport.serverTls(directory), new InetSocketAddress("127.0.0.1", 0),
+                new WebOrigins("https://meeting.test"), router, new StaticFileHandler(directory));
+             var client = HttpClient.newBuilder().sslContext(WebTestSupport.clientTls()).build()) {
+            api.start();
+            String base = "https://localhost:" + api.port() + "/api/";
+            var config = HttpRequest.newBuilder(URI.create(base + "v1/config")).build();
+            var response = client.send(config, HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, response.statusCode());
+            var json = com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
+            assertEquals("wss://meeting.test/signaling", json.get("signalingUrl").getAsString());
+            assertFalse(json.get("serverFiles").getAsBoolean());
+            var monitor = HttpRequest.newBuilder(URI.create(base + "monitor/sfu-01"))
+                    .POST(HttpRequest.BodyPublishers.noBody()).build();
+            assertEquals(403, client.send(monitor, HttpResponse.BodyHandlers.discarding()).statusCode());
+            assertEquals(0, reads.get());
+
+            var transfer = HttpRequest.newBuilder(URI.create(base + "v1/transfers"))
+                    .header("Authorization", "Bearer " + WebTestSupport.TOKEN)
+                    .POST(HttpRequest.BodyPublishers.noBody()).build();
+            var disabled = client.send(transfer, HttpResponse.BodyHandlers.ofString());
+            assertEquals(503, disabled.statusCode());
+            assertTrue(disabled.body().contains("FILES_DISABLED"));
+            valid.set(false);
+            assertEquals(401, client.send(transfer, HttpResponse.BodyHandlers.discarding()).statusCode());
+            assertEquals(2, reads.get());
+        }
+    }
+
+    @Test void roomPinLimitPersistsAcrossRequests() throws Exception {
+        var router = new ApiRouter(null, WebTestSupport.validator(new AtomicBoolean(true)),
+                null, null, null, "wss://meeting.test/signaling");
+        try (var api = new ApiServer(WebTestSupport.serverTls(directory), new InetSocketAddress("127.0.0.1", 0),
+                new WebOrigins("https://meeting.test"), router, new StaticFileHandler(directory));
+             var client = HttpClient.newBuilder().sslContext(WebTestSupport.clientTls()).build()) {
+            api.start();
+            URI rooms = URI.create("https://localhost:" + api.port() + "/api/v1/rooms");
+            // Missing joinCode fails validation without creating a room or touching a live database.
+            var lookup = HttpRequest.newBuilder(rooms).header("Content-Type", "application/json")
+                    .header("Authorization", "Bearer " + WebTestSupport.TOKEN)
+                    .POST(HttpRequest.BodyPublishers.ofString("{\"action\":\"LOOKUP_ROOM\"}")).build();
+            for (int i = 0; i < 5; i++)
+                assertEquals(400, client.send(lookup, HttpResponse.BodyHandlers.discarding()).statusCode());
+            var limited = client.send(lookup, HttpResponse.BodyHandlers.ofString());
+            assertEquals(429, limited.statusCode());
+            assertTrue(limited.body().contains("PIN_RATE_LIMIT"));
+        }
+    }
+
     @Test void pageRevalidatesRecordingAssetsAfterLiveRebuild() throws Exception {
         Files.writeString(directory.resolve("index.html"), "<base href=\"/\" data-versioned>");
         var recording = Files.writeString(directory.resolve("meeting_recording.js"), "old()");
         Files.setLastModifiedTime(recording, java.nio.file.attribute.FileTime.fromMillis(1000));
-        try (var api = new WebApiServer(WebTestSupport.serverTls(directory), new InetSocketAddress("127.0.0.1", 0),
-                request -> AuthResponse.ok("ok", null, null, null),
-                WebTestSupport.validator(new AtomicBoolean(true)), null, null, null,
-                new WebOrigins("https://meeting.test"), "wss://meeting.test/signaling", directory);
+        var router = new ApiRouter(request -> AuthResponse.ok("ok", null, null, null),
+                WebTestSupport.validator(new AtomicBoolean(true)), null, null, null, "wss://meeting.test/signaling");
+        try (var api = new ApiServer(WebTestSupport.serverTls(directory), new InetSocketAddress("127.0.0.1", 0),
+                new WebOrigins("https://meeting.test"), router, new StaticFileHandler(directory));
              var client = HttpClient.newBuilder().sslContext(WebTestSupport.clientTls()).build()) {
             api.start();
             String base = "https://localhost:" + api.port();
@@ -46,13 +102,13 @@ class WebApiServerTest {
         Files.writeString(directory.resolve("index.html"), "<base href=\"/\"><title>MiniMeeting</title>");
         Files.writeString(directory.resolve("main.dart.js"), "app()");
         Files.writeString(directory.resolve("flutter_bootstrap.js"), "bootstrap()");
-        try (var api = new WebApiServer(WebTestSupport.serverTls(directory), new InetSocketAddress("127.0.0.1", 0),
-                request -> {
-                    captured.set(request);
-                    if ("FAIL".equals(request.action())) throw new java.sql.SQLException("secret-do-not-expose");
-                    return AuthResponse.ok("ok", null, null, null);
-                }, WebTestSupport.validator(new AtomicBoolean(true)), null, null, null,
-                new WebOrigins("https://meeting.test"), "wss://meeting.test/signaling", directory);
+        var router = new ApiRouter(request -> {
+            captured.set(request);
+            if ("FAIL".equals(request.action())) throw new java.sql.SQLException("secret-do-not-expose");
+            return AuthResponse.ok("ok", null, null, null);
+        }, WebTestSupport.validator(new AtomicBoolean(true)), null, null, null, "wss://meeting.test/signaling");
+        try (var api = new ApiServer(WebTestSupport.serverTls(directory), new InetSocketAddress("127.0.0.1", 0),
+                new WebOrigins("https://meeting.test"), router, new StaticFileHandler(directory));
              var client = HttpClient.newBuilder().sslContext(WebTestSupport.clientTls()).build()) {
             api.start();
             String base = "https://localhost:" + api.port();

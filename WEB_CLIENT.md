@@ -15,13 +15,19 @@ desktop hiện tại cần vẫn phải có sẵn. Server không tự tạo/sử
 5. Dùng chung file service, phục hồi kết nối, kiểm thử responsive và tài liệu vận hành.
 
 ```text
-Flutter Web ── HTTPS :9443 ── WebApiServer ── AuthService / RoomService ── MySQL
+Flutter Web ── HTTPS :9443 ── ApiServer ── ApiRouter ── Controllers ── Services ── MySQL
             ├─ WSS :9444 ─── WebSignalServer ── SignalingServer / MeetingHandler
             └─ WebRTC ──── Cá nhân qua P2P hoặc TURN, các phòng khác qua Go/Pion SFU
 
 JavaFX ── TCP/TLS :8443/:8444 ── các service/connection nói trên
        └─ TCP/TLS :9001 ──────── FileTransferService / storage dùng chung với HTTPS
 ```
+
+`server.web.WebGateway` khởi tạo các kết nối từ cấu hình `web.*` hiện có.
+`server.api.ApiRouter` điều phối các yêu cầu `/api/` đến `server.api.controllers`.
+`server.api.middleware` kiểm tra Origin, phiên đăng nhập và giới hạn yêu cầu.
+`server.api.websocket.WebSignalServer` nhận WSS tại `/signaling`.
+`server.web.StaticFileHandler` phục vụ bản build Flutter trên cùng cổng HTTPS.
 
 `web.enabled=true` là mặc định. Các lệnh `start-server.ps1` và `start-meeting-server.ps1` chuẩn bị web qua `start-web-meeting-server.ps1`; dùng `-SkipWebBuild` khi đã có bản build. Khi tắt web bằng cấu hình ở lần chạy Java trực tiếp, hành vi chia sẻ tệp trực tiếp của
 desktop được giữ lại. Khi bật web cùng `file.transfer.enabled=true`, server thông báo
@@ -82,7 +88,9 @@ Chạy lệnh chuẩn bị ở thư mục gốc trước khi build Flutter thủ
 
 Trong **Khám phá**, chọn một sticker để chỉnh vị trí, kích thước và cử chỉ. Đánh dấu **Bật theo cử chỉ** để cử chỉ tạm thay sticker đang chọn. Chọn **Tắt** trong thư viện nếu chỉ muốn dùng cử chỉ. Với mẫu cá nhân, chọn ít nhất hai ảnh cùng tư thế thấy rõ đầu, vai và tay. Ứng dụng so khớp các điểm tư thế, không nhận dạng danh tính. Tab **Phông nền** cho phép ghép ảnh và chữ rồi kéo để đặt vị trí. Bấm **Thử với camera** để xem riêng và **Lưu thư viện** để giữ thiết kế.
 
-Desktop lưu thư viện trong SQLite tại `%LOCALAPPDATA%\MiniMeetingRoom\effects.db`. Web dùng IndexedDB của trình duyệt theo tài khoản và origin. Hai thư viện độc lập. Xóa dữ liệu trang sẽ xóa thư viện web. Ảnh mẫu tư thế được xử lý cục bộ, chỉ các điểm đặc trưng được lưu. Ảnh sticker và phông được lưu cùng thư viện.
+Sau khi quản trị viên [đồng bộ danh mục hệ thống](README.md#khám-phá), Desktop và Web dùng chung các mẫu đã phát hành. Mở **Khám phá** để xem mẫu mới. Khi đang mở trang này, danh mục cũng cập nhật sau mỗi lần phát hành. Chọn **Tạo bản riêng để chỉnh sửa** nếu muốn sửa sticker hoặc phông nền hệ thống. Khi chỉnh filter hệ thống, ứng dụng tự tạo bản riêng. Bấm **Lưu thư viện** để giữ những bản riêng này trên thiết bị.
+
+Desktop lưu thư viện cá nhân trong SQLite tại `%LOCALAPPDATA%\MiniMeetingRoom\effects.db`. Web dùng IndexedDB của trình duyệt theo tài khoản và origin. Hai thư viện cá nhân độc lập. Xóa dữ liệu trang sẽ xóa thư viện web. Ảnh mẫu tư thế được xử lý cục bộ, chỉ các điểm đặc trưng được lưu. Ảnh sticker và phông riêng được lưu cùng thư viện.
 
 Trong phòng, chủ phòng mở menu thành viên để cấp hoặc thu quyền sticker. Người dùng mở **Hiệu ứng camera** rồi bấm **Áp dụng**. Filter và phông nền dùng được ngay cả khi chưa có quyền sticker. Client ghép hiệu ứng trước khi mã hóa video. Người xem nhận luồng video đã ghép. Quyền này điều khiển client chính thức, không thể chặn hình đã được chỉnh từ phần mềm camera bên ngoài.
 

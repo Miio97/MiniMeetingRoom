@@ -12,7 +12,7 @@ VoidCallback listenBoardPaste(void Function(PickedFile) paste) => () {};
 MeetingMedia createMedia(SignalingClient signal, ApiClient api) =>
     _UnavailableMedia();
 Widget mediaView(MediaFeed feed, {Key? key, String? label}) => const SizedBox();
-Widget effectStudio(String user, String catalog, {bool meeting = false}) => const SizedBox();
+Widget effectStudio(String user, SignalingClient signal, {bool meeting = false}) => const SizedBox();
 void effectPermission(bool allowed, bool leave) {}
 void applyCameraPolicy(int kbps, int fps, int height) {}
 void refreshApplication() {}

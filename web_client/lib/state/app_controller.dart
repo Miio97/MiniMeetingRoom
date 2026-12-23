@@ -1926,6 +1926,9 @@ class AppController extends ChangeNotifier {
     boardPermission = {'open': true, 'editors': <String>[]};
     _clearReactions();
     room = null;
+    if (user != null && application.isNotEmpty) {
+      await syncApplication(application);
+    }
     self = null;
     pendingRoom = null;
     waiting = false;
@@ -1954,6 +1957,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> _event(JsonMap message) async {
     final type = message['type'] as String, body = message['body'] as JsonMap;
+    if (type == 'EFFECTS_CHANGED') return;
     if (type == 'APP_CHANGED') {
       await syncApplication(body);
       return;

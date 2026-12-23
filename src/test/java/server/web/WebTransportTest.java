@@ -1,5 +1,8 @@
 package server.web;
 
+import server.api.middleware.WebOrigins;
+import server.api.websocket.WebSignalServer;
+
 import com.google.gson.*;
 import common.signaling.*;
 import org.junit.jupiter.api.Test;

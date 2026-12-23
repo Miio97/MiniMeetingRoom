@@ -7,6 +7,7 @@ import client.auth.AuthClient;
 import client.auth.DeviceSessionStore;
 import client.auth.LobbyCache;
 import client.filetransfer.FileTransferClient;
+import client.recording.RecordingLibrary;
 
 import common.auth.AuthResponse;
 import common.auth.AuthUser;
@@ -782,6 +783,7 @@ public final class SceneManager {
         lobbyCache = sessionStore.lobbyCache(server, response.user().id());
         cacheWorker.execute(lobbyCache::load);
         authenticatedUser = response.user();
+        recordingLibrary = RecordingLibrary.local(authenticatedUser.id());
         localVideos.clear();
         sessionToken = response.token();
         pendingToken = null;
@@ -1083,7 +1085,11 @@ public final class SceneManager {
             return;
         }
         Parent current = currentView();
-        if (current instanceof MeetingScreen && roomJoined) meeting();
+        if (current instanceof client.UI.admin.AdminScreen) {
+            var session = sfuSession();
+            var admin = new client.UI.admin.AdminScreen(session, appProfile.get(), user(), this::logout);
+            show(admin, 1380, 860, true, admin::dispose);
+        } else if (current instanceof MeetingScreen && roomJoined) meeting();
         else if (current instanceof PreJoinScreen && roomJoined) preJoin(roomInfo);
         else if (current instanceof LobbyScreen) lobby();
         else if (current instanceof ExploreWorkspace) explore();
@@ -1110,6 +1116,7 @@ public final class SceneManager {
         closeSfuSession();
         sessionExpiresAt = null;
         authenticatedUser = null;
+        recordingLibrary = null;
         localVideos.clear();
         sessionToken = null;
         preferences.clear();
@@ -1144,9 +1151,10 @@ public final class SceneManager {
             currentView().setDisable(true);
             if (currentView() instanceof AuthScreen auth) auth.clearSecrets();
         }
-        // A dead server must not keep a window alive indefinitely. Normal closure waits for the
-        // ROOM_LEFT reply.
-        closeDeadline = new PauseTransition(Duration.seconds(15));
+        // Leave the room and flush local MP4s concurrently. Keep FX alive for a pending start.
+        var saves = recordingLibrary == null ? CompletableFuture.completedFuture(null)
+                : recordingLibrary.pendingSaves();
+        closeDeadline = new PauseTransition(Duration.seconds(saves.isDone() ? 15 : 20));
         closeDeadline.setOnFinished(event -> finishClose());
         closeDeadline.play();
         authWorker.execute(
@@ -1168,11 +1176,13 @@ public final class SceneManager {
                     if (!sessionStore.isPersistent()) revokeQuietly(token);
                     revokeQuietly(pendingToken);
                     pendingToken = null;
-                    if (!closed)
+                    saves.thenRun(() -> {
+                        if (closed) return;
                         Platform.runLater(
                                 () -> {
                                     if (!closed) finishClose();
                                 });
+                    });
                 });
     }
 
@@ -1306,12 +1316,6 @@ public final class SceneManager {
     public void afterAuthentication() {
         if (legacyMeetingUi && !"admin".equals(System.getProperty("mmr.desktop"))) { lobby(); return; }
         var session = sfuSession();
-        session.onApplicationChange(update -> {
-            if (session != sfuSession || closing || !hasSession()) return;
-            appProfile.set(update);
-            client.UI.admin.ApplicationProfile.apply(update, stage, session.snapshot() != null);
-            if (currentView() instanceof client.UI.admin.AdminScreen admin) admin.settingsChanged(update);
-        });
         currentView().setDisable(true);
         fetchProfile(session);
     }
@@ -1364,6 +1368,20 @@ public final class SceneManager {
                             : meetingFactory.apply(sessionToken, sessionExpiresAt);
             sfuSession.roomProperty().addListener(meetingListener);
             var owner = sfuSession;
+            owner.onApplicationChange(update -> {
+                if (owner != sfuSession || closing || authenticatedUser == null) return;
+                appProfile.set(update);
+                client.UI.admin.ApplicationProfile.apply(update, stage, owner.snapshot() != null);
+                if (currentView() instanceof client.UI.admin.AdminScreen admin)
+                    admin.settingsChanged(update);
+            });
+            owner.roomProperty().addListener((ignored, before, after) -> {
+                if (before != null && after == null && owner == sfuSession && !closing
+                        && authenticatedUser != null && !appProfile.get().entrySet().isEmpty()) {
+                    client.UI.admin.ApplicationProfile.apply(appProfile.get(), stage, false);
+                }
+            });
+            if (!appProfile.get().entrySet().isEmpty()) owner.refreshApplication();
             sfuSession.inboxProperty().addListener((o, old, data) -> {
                 if (owner != sfuSession) return;
                 if (data.has("avatarVersion") && authenticatedUser != null)
@@ -1588,6 +1606,9 @@ public final class SceneManager {
     }
 
     private final java.util.Map<java.nio.file.Path, RecordingsScreen.Video> localVideos = new java.util.LinkedHashMap<>();
+    private RecordingLibrary recordingLibrary;
+
+    public RecordingLibrary recordingLibrary() { return recordingLibrary; }
 
     public void recordings() {
         if (hasSession()) workspace(new RecordingsScreen(this, localVideos));

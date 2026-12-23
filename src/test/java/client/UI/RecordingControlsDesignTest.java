@@ -1,9 +1,13 @@
 package client.UI;
 
 import client.UI.components.*;
+import client.auth.AuthClient;
+import client.filetransfer.FileTransferClient;
 import client.meeting.MeetingSession;
 import client.recording.RecordingProfile;
 import com.google.gson.JsonObject;
+import common.auth.AuthResponse;
+import common.auth.AuthUser;
 import common.meeting.*;
 import javafx.application.Platform;
 import javafx.beans.property.ReadOnlyObjectWrapper;
@@ -15,6 +19,7 @@ import javafx.stage.Stage;
 import org.junit.jupiter.api.*;
 
 import java.time.Instant;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.*;
 
@@ -28,6 +33,25 @@ class RecordingControlsDesignTest {
     private static void field(Object owner, String name, Object value) {
         try { var field = owner.getClass().getDeclaredField(name); field.setAccessible(true); field.set(owner, value); }
         catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
+    }
+
+    @Test void closingApplicationWaitsForAllLocalSavesWithoutBlockingFx() throws Exception {
+        var auth = new AuthClient("127.0.0.1", 1, javax.net.ssl.SSLContext.getDefault(), 100);
+        var exiting = new CountDownLatch(1);
+        var first = new CompletableFuture<Path>();
+        var last = new CompletableFuture<Path>();
+        fx(() -> {
+            var manager = new SceneManager(new Stage(), auth, new FileTransferClient(), null, exiting::countDown);
+            manager.acceptSession(AuthResponse.ok("OK", new AuthUser(42, "test", "Test", null),
+                    "test-session", Instant.now().plusSeconds(900).toString()));
+            manager.recordingLibrary().track(first);
+            manager.recordingLibrary().track(last);
+            manager.closeApplication();
+        });
+        last.completeExceptionally(new java.io.IOException("Simulated failed save"));
+        assertFalse(exiting.await(500, TimeUnit.MILLISECONDS));
+        first.complete(Path.of("meeting.mp4"));
+        assertTrue(exiting.await(5, TimeUnit.SECONDS));
     }
     @SuppressWarnings("unchecked")
     private static <T> ReadOnlyObjectWrapper<T> property(MeetingSession session, String name) {
@@ -57,7 +81,8 @@ class RecordingControlsDesignTest {
             RecordingControlsDesignTest.<MeetingSession.State>property(session, "state").set(MeetingSession.State.CONNECTED);
             var controls = new ControlBar(false, false, () -> {}, () -> {}, () -> {}, () -> {}, () -> {}, () -> {}, () -> {});
             controls.compact(); controls.addExtra("smile", "Cảm xúc", () -> {}); controls.addExtra("hand", "Giơ tay", () -> {});
-            recording = new RecordingControls(session, new StackPane(), ignored -> {});
+            recording = new RecordingControls(session, new StackPane(), client.recording.RecordingLibrary.local(1),
+                    ignored -> {}, (title, detail) -> {});
             footer = new MeetingToolbar(controls, new Label(), new IconButton("grid", "Bố cục"), new IconButton("pen", "Bảng trắng"), new IconButton("file", "Tài liệu"), recording);
             root.getStyleClass().add("meeting-screen"); root.setBottom(footer);
             var scene = new Scene(root, 1100, 850);

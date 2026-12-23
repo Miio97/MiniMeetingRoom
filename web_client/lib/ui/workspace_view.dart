@@ -88,7 +88,7 @@ class _WorkspaceState extends State<_Workspace> {
               key: const ValueKey('effects-studio'),
               child: effectStudio(
                 app.user!['id'].toString(),
-                app.signal.effectCatalog,
+                app.signal,
               ),
             ),
           ),

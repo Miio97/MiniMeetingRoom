@@ -1,5 +1,10 @@
 package server.web;
 
+import server.api.ApiRouter;
+import server.api.ApiServer;
+import server.api.middleware.WebOrigins;
+import server.api.websocket.WebSignalServer;
+
 import client.signalingapi.SignalingClient;
 import com.google.gson.*;
 import common.auth.AuthResponse;
@@ -220,7 +225,7 @@ public class WebRoomInteropTest {
             sql.execute("CREATE TABLE Quan_Tri_Vien(Ma_Nguoi_Dung BIGINT PRIMARY KEY)");
             sql.execute("INSERT INTO Quan_Tri_Vien VALUES (1), (2)");
             sql.execute("CREATE TABLE MMR_Admin_Settings(Id INT PRIMARY KEY,Revision BIGINT,Data_Json TEXT)");
-            sql.execute("INSERT INTO MMR_Admin_Settings VALUES (1,0,'{}')");
+            sql.execute("INSERT INTO MMR_Admin_Settings VALUES (1,0,'{}'),(2,0,'{}')");
             sql.execute("CREATE TABLE MMR_Admin_Log(Actor BIGINT,Action_Name VARCHAR(64),Detail VARCHAR(700))");
             sql.execute("CREATE TABLE MMR_Server_Control(Node_ID VARCHAR(64) PRIMARY KEY,Paused BOOLEAN,Revision BIGINT)");
             sql.execute("INSERT INTO MMR_Server_Control VALUES ('backend',false,0)");
@@ -293,6 +298,40 @@ public class WebRoomInteropTest {
                         "options", obj("warmth", 52))).get(8, TimeUnit.SECONDS);
                 var filters = desktop.applicationRequest("ADMIN_EFFECT_LIST", filterPage).get(8, TimeUnit.SECONDS);
                 assertEquals("Nắng", filters.getAsJsonArray("items").get(0).getAsJsonObject().get("name").getAsString());
+                assertTrue(web.request("EFFECT_PAGE", null, filterPage).getAsJsonArray("items").isEmpty());
+                var preview = desktop.applicationRequest("ADMIN_SYNC_PREVIEW", obj()).get(8, TimeUnit.SECONDS);
+                assertEquals("ADMIN_REQUIRED", assertThrows(SignalException.class,
+                        () -> web.request("ADMIN_SYNC", null, preview)).code());
+                String logo = client.UI.admin.LogoImageTest.preparedLogo(directory);
+                desktop.applicationRequest("ADMIN_SAVE", obj("revision", 0, "name", "Họp chung", "logo", logo,
+                        "theme", "DARK", "faq", "Cách tham gia", "FPS", 24)).get(8, TimeUnit.SECONDS);
+                var beforePublish = web.request("APP_PROFILE", null, obj());
+                assertFalse(beforePublish.has("name"));
+                assertFalse(beforePublish.has("logo"));
+                assertEquals(logo, desktop.applicationRequest("ADMIN_DRAFT", obj())
+                        .get(8, TimeUnit.SECONDS).get("logo").getAsString());
+                var stale = assertThrows(ExecutionException.class,
+                        () -> desktop.applicationRequest("ADMIN_SYNC", preview).get(8, TimeUnit.SECONDS));
+                assertEquals("STALE_SETTINGS", assertInstanceOf(SignalException.class, stale.getCause()).code());
+                var current = desktop.applicationRequest("ADMIN_SYNC_PREVIEW", obj()).get(8, TimeUnit.SECONDS);
+                var desktopProfile = new java.util.concurrent.CompletableFuture<JsonObject>();
+                desktop.onApplicationChange(desktopProfile::complete);
+                var effectsChanged = new java.util.concurrent.CompletableFuture<Void>();
+                desktop.effectRevisionProperty().addListener(c -> effectsChanged.complete(null));
+                desktop.applicationRequest("ADMIN_SYNC", current).get(8, TimeUnit.SECONDS);
+                var profile = web.nextEvent("APP_CHANGED");
+                assertEquals(logo, profile.get("logo").getAsString());
+                assertEquals("DARK", profile.get("theme").getAsString());
+                assertEquals("Cách tham gia", profile.get("faq").getAsString());
+                assertEquals(24, profile.get("FPS").getAsInt());
+                assertEquals(profile, desktopProfile.get(8, TimeUnit.SECONDS));
+                assertNotNull(web.nextEvent("EFFECTS_CHANGED"));
+                effectsChanged.get(8, TimeUnit.SECONDS);
+                assertEquals("Họp chung", web.request("APP_PROFILE", null, obj()).get("name").getAsString());
+                assertEquals("Nắng", web.request("EFFECT_PAGE", null, filterPage)
+                        .getAsJsonArray("items").get(0).getAsJsonObject().get("name").getAsString());
+                assertTrue(desktop.applicationRequest("ADMIN_SYNC_PREVIEW", obj())
+                        .get(8, TimeUnit.SECONDS).getAsJsonArray("changes").isEmpty());
                 int size = empty.get("chunkBytes").getAsInt();
                 var chunk = obj("offset", 0, "data", Base64.getEncoder().encodeToString(new byte[size]));
                 assertEquals("ADMIN_REQUIRED", assertThrows(SignalException.class,
@@ -363,9 +402,11 @@ public class WebRoomInteropTest {
                      new SessionValidator(connections, Clock.systemUTC()), handler, rooms.serverEpoch(), SignalingServer.Options.defaults());
              var wss = new WebSignalServer(tls, new InetSocketAddress("127.0.0.1", 0), signaling,
                      new WebOrigins("https://meeting.test"), SignalWire.DEFAULT_MAX_BYTES);
-             var api = new WebApiServer(tls, new InetSocketAddress("127.0.0.1", 0),
-                     request -> AuthResponse.ok("ok", null, null, null), new SessionValidator(connections, Clock.systemUTC()),
-                     rooms, null, null, new WebOrigins("https://meeting.test"), "wss://meeting.test/signaling", directory);
+             var api = new ApiServer(tls, new InetSocketAddress("127.0.0.1", 0),
+                     new WebOrigins("https://meeting.test"),
+                     new ApiRouter(request -> AuthResponse.ok("ok", null, null, null),
+                             new SessionValidator(connections, Clock.systemUTC()), rooms, null, null,
+                             "wss://meeting.test/signaling"), new StaticFileHandler(directory));
              var auth = new server.AuthServer(tls, new InetSocketAddress("127.0.0.1", 0),
                      request -> AuthResponse.ok("ok", null, null, null), rooms);
              var http = HttpClient.newBuilder().sslContext(clientTls).build();

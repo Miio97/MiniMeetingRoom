@@ -12,6 +12,9 @@ no-tlsv1
 no-tlsv1_1
 no-multicast-peers
 no-cli
+# Optional for Admin. Restrict the metrics port to loopback at the host firewall first.
+# prometheus
+# prometheus-port=9641
 no-software-attribute
 log-file=stdout
 pidfile=/tmp/turnserver.pid

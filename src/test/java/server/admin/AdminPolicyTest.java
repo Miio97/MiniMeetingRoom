@@ -14,6 +14,23 @@ import java.util.TreeMap;
 
 class AdminPolicyTest {
     @Test
+    void imageReaderValidatesBothLogoFormatsAndRejectsInvalidDimensions() throws Exception {
+        for (String format : java.util.List.of("png", "jpeg")) {
+            for (int width : new int[] {1600, 1601}) {
+                var image = new java.awt.image.BufferedImage(width, 8, java.awt.image.BufferedImage.TYPE_INT_RGB);
+                var out = new java.io.ByteArrayOutputStream();
+                assertTrue(javax.imageio.ImageIO.write(image, format, out));
+                var patch = new JsonObject();
+                patch.addProperty("logo", java.util.Base64.getEncoder().encodeToString(out.toByteArray()));
+                if (width == 1600) AdminPolicy.validate(patch);
+                else assertEquals("INVALID_IMAGE", assertThrows(SignalException.class,
+                        () -> AdminPolicy.validate(patch)).code());
+            }
+        }
+        assertThrows(SignalException.class, () -> AdminPolicy.checkImage("YWJj"));
+    }
+
+    @Test
     void rejectUnsafeSettingsAndInvalidMaintenanceWindows() throws Exception {
         var patch = new JsonObject();
         patch.addProperty("mode", "BLOCK");

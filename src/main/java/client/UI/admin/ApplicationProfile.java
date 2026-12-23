@@ -39,7 +39,7 @@ public final class ApplicationProfile {
             height = p.has("HEIGHT") ? num(p, "HEIGHT") : 720;
         }
         String notice = yes(p, "maintenance") ? "Bảo trì · " + str(p, "notice") : "";
-        if (!inMeeting && available(p))
+        if (!inMeeting && available(p) && canVerify())
             notice += "  Đã có phiên bản " + str(p, "version") + " trong Cài đặt → Trợ giúp.";
         if (!notice.isBlank() && !notice.equals(lastNotice)) {
             var dialog =
@@ -63,6 +63,10 @@ public final class ApplicationProfile {
                         Arrays.stream(version.split("[.]")).mapToInt(Integer::parseInt).toArray(),
                         Arrays.stream(current.split("[.]")).mapToInt(Integer::parseInt).toArray())
                 > 0;
+    }
+
+    static boolean canVerify() {
+        return ApplicationProfile.class.getResource("/update-public.der") != null;
     }
 
     static Path download(JsonObject p) throws Exception {

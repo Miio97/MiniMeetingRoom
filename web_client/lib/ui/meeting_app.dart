@@ -357,6 +357,10 @@ class _Home extends StatelessWidget {
                 if (!inMeeting && app.user != null && _webUpdate(app.application))
                   ListTile(
                     title: Text('Đã có phiên bản ${app.application['webVersion']}'),
+                    subtitle: (app.application['notes'] as String? ?? '').isEmpty
+                        ? null
+                        : Text(app.application['notes'] as String,
+                            maxLines: 3, overflow: TextOverflow.ellipsis),
                     trailing: TextButton(
                       onPressed: refreshApplication, child: const Text('Tải lại')),
                   ),

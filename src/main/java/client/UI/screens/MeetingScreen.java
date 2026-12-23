@@ -480,7 +480,8 @@ public final class MeetingScreen extends BorderPane {
         updatePanelButtons();
         panel.expandedProperty().addListener((o, a, b) -> updatePanelButtons());
         if (videoRoom) {
-            recordingControls = new RecordingControls(mediaSession, canvas, toasts::error, toasts::success);
+            recordingControls = new RecordingControls(mediaSession, canvas, manager.recordingLibrary(),
+                    toasts::error, toasts::success);
             var recordingStatus = new Label(); recordingStatus.setId("meeting-recording-status");
             recordingStatus.setMaxWidth(380);
             var recordingTip = new Tooltip(); recordingTip.textProperty().bind(recordingControls.statusProperty());

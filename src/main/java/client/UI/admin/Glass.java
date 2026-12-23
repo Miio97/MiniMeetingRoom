@@ -134,6 +134,17 @@ final class Glass {
     static boolean confirm(Node node, String title, String detail) {
         var a = new Alert(Alert.AlertType.CONFIRMATION, detail, ButtonType.CANCEL, ButtonType.OK);
         styleDialog(a);
+        if (detail.lines().count() > 8) {
+            var list = new Label(detail);
+            list.setWrapText(true);
+            list.setMinHeight(Region.USE_PREF_SIZE);
+            var pane = new ScrollPane(list);
+            pane.setFitToWidth(true);
+            pane.setPrefViewportWidth(460);
+            pane.setPrefViewportHeight(300);
+            a.getDialogPane().setContent(pane);
+            a.setResizable(true);
+        }
         a.setHeaderText(title);
         a.setTitle("Xác nhận");
         a.initOwner(node.getScene().getWindow());

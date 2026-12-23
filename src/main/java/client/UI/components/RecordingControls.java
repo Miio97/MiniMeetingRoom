@@ -12,10 +12,7 @@ import javafx.geometry.Side;
 import javafx.scene.Node;
 import javafx.scene.control.*;
 import javafx.scene.layout.*;
-import javafx.stage.FileChooser;
 import javafx.util.Duration;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 
@@ -23,6 +20,7 @@ import java.util.function.Consumer;
 public final class RecordingControls extends MenuButton implements AutoCloseable {
     private final MeetingSession session;
     private final Node content;
+    private final RecordingLibrary library;
     private final Consumer<String> notice;
     private final java.util.function.BiConsumer<String, String> success;
     private DesktopRecorder recorder;
@@ -32,7 +30,7 @@ public final class RecordingControls extends MenuButton implements AutoCloseable
     public void setRecordingShare(MeetingFrameCapture.Share share) {
         this.share = share;
     }
-    private boolean busy, closed, manuallyPaused;
+    private boolean busy, closed, manuallyPaused, startConfirmed;
     private long command;
     private long generation;
     private Timeline capture;
@@ -57,12 +55,9 @@ public final class RecordingControls extends MenuButton implements AutoCloseable
                 || a.participants().size() != b.participants().size()) refresh();
     };
     private final ChangeListener<MeetingSession.State> connection = (o, a, b) -> connectionChanged(b);
-    public RecordingControls(MeetingSession session, Node content, Consumer<String> notice) {
-        this(session, content, notice, (title, detail) -> notice.accept(title + " · " + detail));
-    }
-
-    public RecordingControls(MeetingSession session, Node content, Consumer<String> notice,
+    public RecordingControls(MeetingSession session, Node content, RecordingLibrary library, Consumer<String> notice,
             java.util.function.BiConsumer<String, String> success) {
+        this.library = library;
         this.success = success;
         this.session = session; this.content = content; this.notice = notice;
         setId("meeting-recording"); setAccessibleText("Ghi hình và quyền ghi hình");
@@ -120,7 +115,7 @@ public final class RecordingControls extends MenuButton implements AutoCloseable
             if (busy || recorder == null) return;
             manuallyPaused = !recorder.isPaused();
             if (manuallyPaused) pauseCapture();
-            changeRecording(manuallyPaused ? "RECORDING_PAUSE" : "RECORDING_RESUME");
+            changeRecording(manuallyPaused ? "RECORDING_PAUSE" : resumeCommand());
         });
         var scroll = Ui.scroll(permissionList);
         permissionScroll = scroll;
@@ -196,7 +191,7 @@ public final class RecordingControls extends MenuButton implements AutoCloseable
         action.setDisable(busy || !connected || pending);
         permissionHint.setText(recorder != null && recorder.isPaused() ? "Tiếp tục để ghi thêm vào cùng tệp."
                 : recorder != null ? "Tệp được hoàn tất khi bạn dừng ghi hình."
-                : allowed() ? "Mặc định: Cân bằng · 720p/20. Chọn nơi lưu khi bắt đầu."
+                : allowed() ? "Video tự lưu trên máy. Xem lại trong mục Bản ghi."
                 : pending ? "Đang chờ chủ phòng duyệt yêu cầu của bạn." : "Cần chủ phòng cho phép trước khi ghi hình.");
         permissions.setVisible(session.isHost()); permissions.setManaged(permissions.isVisible());
         permissionList.getChildren().clear();
@@ -237,6 +232,11 @@ public final class RecordingControls extends MenuButton implements AutoCloseable
         recorder.pause();
     }
 
+    private String resumeCommand() {
+        // The link may drop before the server acknowledges the first START.
+        return startConfirmed ? "RECORDING_RESUME" : "RECORDING_START";
+    }
+
     private void connectionChanged(MeetingSession.State state) {
         if (state == MeetingSession.State.RECONNECTING && recorder != null) {
             // MeetingSession owns the two-minute deadline and reports a terminal state on expiry.
@@ -245,7 +245,7 @@ public final class RecordingControls extends MenuButton implements AutoCloseable
             pauseCapture();
         } else if (state == MeetingSession.State.CONNECTED) {
             if (recorder != null && recorder.isPaused())
-                changeRecording(manuallyPaused ? "RECORDING_PAUSE" : "RECORDING_RESUME");
+                changeRecording(manuallyPaused ? "RECORDING_PAUSE" : resumeCommand());
         } else stop();
         refresh();
     }
@@ -274,7 +274,8 @@ public final class RecordingControls extends MenuButton implements AutoCloseable
                 return;
             }
             if (!allowed()) { stop(); return; }
-            if (type.equals("RECORDING_RESUME")) {
+            if (type.equals("RECORDING_START")) startConfirmed = true;
+            if (!manuallyPaused && recorder.isPaused()) {
                 snapshot(quality.getValue(), true);
                 if (recorder != null) capture.play();
             }
@@ -283,29 +284,28 @@ public final class RecordingControls extends MenuButton implements AutoCloseable
     }
 
     private void start(RecordingProfile profile) {
-        if (busy || closed || !allowed()) return;
-        try { DesktopRecorder.ffmpeg(); } catch (Exception e) { notice.accept(e.getMessage()); return; }
-        var chooser = new FileChooser(); chooser.setTitle("Lưu bản ghi cuộc họp");
-        chooser.setInitialFileName("MiniMeeting-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + ".mp4");
-        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("MP4", "*.mp4"));
-        var file = chooser.showSaveDialog(getScene().getWindow()); if (file == null) return;
-        if (file.exists()) { notice.accept("Hãy chọn tên tệp mới để giữ bản ghi đã có."); return; }
-        begin(file.toPath(), profile);
-    }
-    private void begin(java.nio.file.Path destination, RecordingProfile profile) {
-        if (closed || !allowed() || !session.recordingConnected()) return;
+        if (busy || closed || !allowed() || !session.recordingConnected()) return;
+        var room = session.snapshot();
+        if (room == null) return;
         busy = true; long attempt = ++generation; refresh();
-        CompletableFuture.supplyAsync(() -> {
-            try { return new DesktopRecorder(destination, profile, message -> Platform.runLater(() -> {
+        var opening = CompletableFuture.supplyAsync(() -> {
+            try { return new DesktopRecorder(library.destination(room.name()), profile, message -> Platform.runLater(() -> {
                 if (!closed && attempt == generation) finish(message);
             })); }
             catch (Exception e) { throw new java.util.concurrent.CompletionException(e); }
-        }).whenComplete((created, error) -> Platform.runLater(() -> {
+        });
+        library.track(opening.thenCompose(DesktopRecorder::completion));
+        opening.whenComplete((created, error) -> Platform.runLater(() -> {
             if (error != null) {
-                if (!closed && attempt == generation) { busy = false; notice.accept(error.getCause().getMessage()); refresh(); }
+                if (!closed && attempt == generation) {
+                    busy = false;
+                    notice.accept("Không thể bắt đầu ghi hình: " + error.getCause().getMessage());
+                    refresh();
+                }
                 return;
             }
-            if (closed || attempt != generation || !allowed()) { created.close(); busy = false; refresh(); return; }
+            if (closed || attempt != generation) { created.close(); return; }
+            if (!allowed() || !session.recordingConnected()) { created.close(); busy = false; refresh(); return; }
             recorder = created;
             compositor = new MeetingFrameCapture();
             capture = new Timeline(new KeyFrame(Duration.millis(1000.0 / profile.fps), e -> snapshot(profile, false)));
@@ -315,7 +315,7 @@ public final class RecordingControls extends MenuButton implements AutoCloseable
             created.ready().whenComplete((v, failure) -> Platform.runLater(() -> {
                 if (closed || attempt != generation) return;
                 if (failure != null) finish("Không bắt đầu được ghi hình: " + failure.getMessage());
-                else if (!created.isPaused()) changeRecording("RECORDING_START");
+                else if (!created.isPaused() && !startConfirmed) changeRecording("RECORDING_START");
             }));
         }));
     }
@@ -337,6 +337,7 @@ public final class RecordingControls extends MenuButton implements AutoCloseable
         generation++;
         command++;
         manuallyPaused = false;
+        startConfirmed = false;
         long finishing = generation;
         if (capture != null) { capture.stop(); capture = null; }
         compositor = null;

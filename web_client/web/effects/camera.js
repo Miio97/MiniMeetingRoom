@@ -267,7 +267,7 @@
   }
 
   function stop(stream) { streams.get(stream)?.(); }
-  function mount(frame, user, meeting, catalog) {
+  function mount(frame, user, meeting, catalog, fetchEffect) {
     const win = frame.contentWindow, element = win.document.getElementById('camera');
     const local = {settings:null, meeting, error:message => {
       win.document.getElementById('status').textContent = message;
@@ -283,6 +283,7 @@
     studios.set(frame, local);
     win.startStudio(async (method, value) => {
       if (disposed) return;
+      if (method === 'page' || method === 'image') return fetchEffect(method, value);
       if (method === 'catalog') return fetch(new URL('studio.json', base)).then(response => response.text());
       if (method === 'load') return library(user);
       if (method === 'save') return library(user, value);
@@ -316,10 +317,11 @@
           }
         }
       }
-    }, meeting, allowed, false, catalog);
+    }, meeting, allowed, false, catalog, fetchEffect ? 'member' : undefined);
   }
 
   window.mmrEffects = {
+    refresh: frame => frame.contentWindow?.refreshEffects?.(),
     mount, unmount: frame => studios.get(frame)?.close(), camera, stop,
     permission(granted, leave) {
       allowed = granted;

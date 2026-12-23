@@ -12,11 +12,11 @@ import javafx.scene.control.ContentDisplay;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressBar;
 import javafx.scene.control.ScrollPane;
-import javafx.scene.control.TextField;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.Region;
 import javafx.scene.paint.Color;
+import javafx.scene.web.WebView;
 
 import org.junit.jupiter.api.Test;
 
@@ -45,7 +45,7 @@ class AdminScreenTest {
         FxTestSupport.start();
         var overview = JsonParser.parseString("""
                 {"users":13,"rooms":24,"schedules":11,"idleUsers":0,"idleRooms":0,"storedRooms":24,
-                 "online":1,"meeting":0,"activeRooms":0,"peakRooms":2,"waiting":0,
+                 "online":1,"meeting":0,"activeRooms":0,"peakRooms":2,"waiting":0,"feedback":3,"trash":5,
                  "upcomingSchedules":2,"completedSchedules":9,
                  "scheduleDays":[0,0,1,0,0,2,1,3,0,0,0,1,0,1],
                  "hosts":{"backend":{"online":true,"peak":84,"ram":84,"cpu":27.9,"disk":40,"up":1.25,"down":3.4},
@@ -124,6 +124,9 @@ class AdminScreenTest {
                 screen.getStyleClass().remove("light-mode");
                 screen.applyCss();
                 screen.layout();
+                assertEquals("Khám phá", button(screen, "Khám phá").getText());
+                assertEquals("Trợ giúp và phản hồi · 3", button(screen, "Trợ giúp và phản hồi").getText());
+                assertEquals("Thùng rác · 5", button(screen, "Thùng rác").getText());
                 assertEquals(Color.web("#0D1C17"), screen.getBackground().getFills().getFirst().getFill());
                 if (Boolean.getBoolean("mmr.snapshot"))
                     FxTestSupport.snapshot(screen, "target/admin-overview-dark.png");
@@ -177,7 +180,7 @@ class AdminScreenTest {
     void adminPagesShareSingleLineControlSizes() throws Exception {
         FxTestSupport.start();
         var screen = fx(() -> {
-            var view = new AdminScreen((action, body) -> action.equals("APP_PROFILE")
+            var view = new AdminScreen((action, body) -> action.equals("ADMIN_DRAFT")
                     ? CompletableFuture.completedFuture(new JsonObject()) : new CompletableFuture<>(),
                     new JsonObject(), "Quản trị", () -> {});
             var scene = new Scene(view, 1230, 800);
@@ -199,6 +202,64 @@ class AdminScreenTest {
                     return null;
                 });
             }
+        } finally {
+            fx(() -> { screen.dispose(); return null; });
+        }
+    }
+
+    @Test
+    void olderServerStagesLogoLocallyUntilConfirmation(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+            throws Exception {
+        FxTestSupport.start();
+        var encoded = LogoImageTest.preparedLogo(dir);
+        var sent = new CompletableFuture<JsonObject>();
+        var profile = JsonParser.parseString("{\"revision\":4,\"name\":\"MiniMeeting\",\"admin\":true}")
+                .getAsJsonObject();
+        var screen = fx(() -> {
+            var root = new AdminScreen((type, body) -> switch (type) {
+                case "ADMIN_DRAFT", "ADMIN_SYNC_PREVIEW" ->
+                        CompletableFuture.failedFuture(new common.signaling.SignalException("UNKNOWN_OPERATION"));
+                case "ADMIN_SAVE" -> {
+                    sent.complete(body);
+                    yield CompletableFuture.completedFuture(new JsonObject());
+                }
+                default -> new CompletableFuture<>();
+            }, profile, "Quản trị viên", () -> {});
+            new Scene(root, 1380, 860);
+            root.applyCss();
+            root.layout();
+            button(root, "Cấu hình và cập nhật").fire();
+            return root;
+        });
+        try {
+            fx(() -> {
+                screen.applyCss();
+                screen.layout();
+                assertTrue(screen.localDraft());
+                assertFalse(button(screen, "Chọn logo").isDisabled());
+                assertTrue(screen.lookupAll(".label").stream().anyMatch(n ->
+                        n instanceof javafx.scene.control.Label l && l.getText().contains("200 KB")));
+                if (Boolean.getBoolean("mmr.snapshot")) FxTestSupport.snapshot(screen, "target/admin-logo.png");
+                var patch = new JsonObject();
+                patch.addProperty("revision", 4);
+                patch.addProperty("logo", encoded);
+                screen.saveDraft(patch);
+                return null;
+            });
+            var preview = new CompletableFuture<JsonObject>();
+            fx(() -> {
+                assertFalse(sent.isDone());
+                screen.load("ADMIN_SYNC_PREVIEW", new JsonObject(), preview::complete);
+                return null;
+            });
+            var confirmed = preview.get(5, TimeUnit.SECONDS);
+            assertFalse(sent.isDone());
+            assertEquals("[\"logo\"]", confirmed.get("changes").toString());
+            fx(() -> { screen.publishConfirmed(confirmed); return null; });
+            var patch = sent.get(5, TimeUnit.SECONDS);
+            assertEquals(encoded, patch.get("logo").getAsString());
+            assertEquals(4, patch.get("revision").getAsInt());
+            assertFalse(patch.has("admin"));
         } finally {
             fx(() -> { screen.dispose(); return null; });
         }
@@ -338,38 +399,51 @@ class AdminScreenTest {
     void exploreKeepsCategoryAndRevisionAndIgnoresLateReplies() throws Exception {
         FxTestSupport.start();
         var delayed = new CompletableFuture<JsonObject>();
+        var opened = new CompletableFuture<Void>();
+        var filters = new CompletableFuture<Void>();
         var saved = new CompletableFuture<JsonObject>();
         var view = fx(() -> {
             var screen = new AdminScreen((action, body) -> {
                 if (action.equals("ADMIN_EFFECT_LIST")) {
-                    if (body.get("kind").getAsString().equals("STICKER")) return delayed;
+                    if (body.get("kind").getAsString().equals("STICKER")) {
+                        opened.complete(null);
+                        return delayed;
+                    }
+                    filters.complete(null);
                     return CompletableFuture.completedFuture(JsonParser.parseString(
                             "{\"items\":[],\"revision\":9,\"chunkBytes\":73728}").getAsJsonObject());
                 }
                 if (action.equals("ADMIN_EFFECT_CHANGE")) saved.complete(body);
                 return new CompletableFuture<>();
             }, new JsonObject(), "Hà", () -> {});
-            new Scene(screen, 1050, 710);
+            var stage = new javafx.stage.Stage();
+            stage.setOpacity(0);
+            stage.setScene(new Scene(screen, 1320, 850));
+            stage.show();
             screen.applyCss();
             screen.layout();
             button(screen, "Khám phá").fire();
-            button(screen, "Filter").fire();
             return screen;
         });
         try {
+            opened.get(12, TimeUnit.SECONDS);
+            var engine = fx(() -> ((WebView) view.lookup("#effects-studio")).getEngine());
+            fx(() -> engine.executeScript("document.querySelector('#tabFilter').click()"));
+            filters.get(8, TimeUnit.SECONDS);
             delayed.complete(JsonParser.parseString(
                     "{\"items\":[],\"revision\":2,\"chunkBytes\":73728}").getAsJsonObject());
+            for (int i = 0; i < 100 && fx(() -> (Boolean) engine.executeScript("el('contents').disabled")); i++)
+                Thread.sleep(25);
             fx(() -> {
-                button(view, "+ Thêm filter").fire();
-                view.applyCss();
-                view.layout();
                 assertControlHeights(view);
-                assertEquals(13, view.lookupAll(".slider").size());
-                var name = view.lookupAll(".text-field").stream()
-                        .filter(n -> n instanceof TextField f && "Tên hiệu ứng".equals(f.getPromptText()))
-                        .map(TextField.class::cast).findFirst().orElseThrow();
-                name.setText("Nắng nhẹ");
-                button(view, "Lưu").fire();
+                assertEquals("FILTER", engine.executeScript("adminKind"));
+                assertEquals(13, engine.executeScript("document.querySelectorAll('#adjustments input').length"));
+                engine.executeScript("""
+                        el('newFilter').click();
+                        el('filterName').value = 'Nắng nhẹ';
+                        el('filterName').dispatchEvent(new Event('input'));
+                        el('save').click();
+                        """);
                 return null;
             });
             var request = saved.get(2, TimeUnit.SECONDS);
@@ -378,7 +452,60 @@ class AdminScreenTest {
             assertEquals("Nắng nhẹ", request.get("name").getAsString());
             assertEquals(100, request.getAsJsonObject("options").get("amount").getAsInt());
         } finally {
-            fx(() -> { view.dispose(); return null; });
+            fx(() -> { view.dispose(); view.getScene().getWindow().hide(); return null; });
+        }
+    }
+
+    @Test
+    void systemGalleryUsesDraftStickerAndCanChangeItsVisibility() throws Exception {
+        FxTestSupport.start();
+        var ready = new CompletableFuture<Void>();
+        var saved = new CompletableFuture<JsonObject>();
+        var screen = fx(() -> {
+            var root = new AdminScreen((action, body) -> {
+                if (action.equals("ADMIN_EFFECT_LIST")) {
+                    ready.complete(null);
+                    return CompletableFuture.completedFuture(JsonParser.parseString("""
+                            {"revision":8,"chunkBytes":73728,"items":[
+                              {"id":"glasses","name":"Kính ngầu","visible":true,
+                               "options":{"art":"glasses","scale":1,"anchor":"eyes","trigger":"Victory"}},
+                              {"id":"crown","name":"Vương miện","visible":true,
+                               "options":{"art":"crown","scale":1,"anchor":"top","trigger":"Thumb_Up"}},
+                              {"id":"heart","name":"Mắt tim","visible":true,
+                               "options":{"art":"heart","scale":1,"anchor":"eyes","trigger":"ILoveYou"}}]}
+                            """).getAsJsonObject());
+                }
+                if (action.equals("ADMIN_EFFECT_CHANGE")) saved.complete(body);
+                return new CompletableFuture<>();
+            }, new JsonObject(), "Quản trị viên", () -> {});
+            var stage = new javafx.stage.Stage();
+            stage.setOpacity(0);
+            stage.setScene(new Scene(root, 1380, 860));
+            stage.show();
+            root.applyCss();
+            root.layout();
+            button(root, "Khám phá").fire();
+            return root;
+        });
+        try {
+            ready.get(12, TimeUnit.SECONDS);
+            var engine = fx(() -> ((WebView) screen.lookup("#effects-studio")).getEngine());
+            for (int i = 0; i < 150 && fx(() -> (Boolean) engine.executeScript("el('contents').disabled")); i++)
+                Thread.sleep(25);
+            fx(() -> engine.executeScript("el('gallery').children[1].click()"));
+            if (Boolean.getBoolean("mmr.snapshot")) {
+                Thread.sleep(400);
+                fx(() -> { FxTestSupport.snapshot(screen, "target/admin-studio.png"); return null; });
+            }
+            fx(() -> engine.executeScript("el('visible').click(); el('save').click()"));
+            var change = saved.get(5, TimeUnit.SECONDS);
+            assertEquals(8, change.get("revision").getAsInt());
+            assertEquals("glasses", change.get("id").getAsString());
+            assertFalse(change.get("visible").getAsBoolean());
+            assertEquals("Victory", change.getAsJsonObject("options").get("trigger").getAsString());
+            assertFalse(change.has("upload"));
+        } finally {
+            fx(() -> { screen.dispose(); screen.getScene().getWindow().hide(); return null; });
         }
     }
 

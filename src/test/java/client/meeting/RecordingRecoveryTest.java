@@ -2,7 +2,7 @@ package client.meeting;
 
 import client.UI.components.RecordingControls;
 import client.recording.DesktopRecorder;
-import client.recording.RecordingProfile;
+import client.recording.RecordingLibrary;
 import client.signalingapi.SignalingClient;
 import com.google.gson.*;
 import common.meeting.CreateRoomParams;
@@ -47,10 +47,11 @@ class RecordingRecoveryTest {
         }
     }
 
-    private static RecordingControls controls(MeetingSession session) throws Exception {
+    private RecordingControls controls(MeetingSession session) throws Exception {
         return fx(() -> {
             var content = new StackPane();
-            var controls = new RecordingControls(session, content, System.out::println);
+            var controls = new RecordingControls(session, content, new RecordingLibrary(directory, 42),
+                    System.out::println, (title, detail) -> System.out.println(title + " · " + detail));
             var root = new BorderPane(content, null, null, controls, null);
             var scene = new Scene(root, 640, 420);
             scene.getStylesheets().add(RecordingControls.class.getResource("/styles/app.css").toExternalForm());
@@ -60,18 +61,18 @@ class RecordingRecoveryTest {
         });
     }
 
-    // Bypass only the native save dialog; use real FX frames, TLS, room recovery and FFmpeg.
-    private DesktopRecorder start(RecordingControls panel, String filename) throws Exception {
+    private DesktopRecorder start(RecordingControls panel) throws Exception {
         var field = RecordingControls.class.getDeclaredField("recorder");
         field.setAccessible(true);
         fx(() -> {
-            var begin = RecordingControls.class.getDeclaredMethod("begin", Path.class, RecordingProfile.class);
-            begin.setAccessible(true);
-            begin.invoke(panel, directory.resolve(filename), RecordingProfile.BALANCED);
+            var menu = ((CustomMenuItem) panel.getItems().getFirst()).getContent();
+            ((Button) menu.lookup("#recording-primary-action")).fire();
             return null;
         });
         await(() -> field.get(panel) != null && !panel.isDisabled());
         var recorder = fx(() -> (DesktopRecorder) field.get(panel));
+        assertEquals(directory.resolve("minimeeting/record/42"), recorder.destination.getParent());
+        assertTrue(recorder.destination.getFileName().toString().matches("Recording_\\d{8}_\\d{6}_\\d{3}\\.mp4"));
         Thread.sleep(350);
         return recorder;
     }
@@ -129,7 +130,7 @@ class RecordingRecoveryTest {
                 try {
                     await(() -> guest.recordingProperty().get().has("allowed")
                             && guest.recordingProperty().get().getAsJsonArray("allowed").size() == 1);
-                    var first = start(panel, "first.mp4");
+                    var first = start(panel);
                     link.get().close();
                     await(() -> first.isPaused() && guest.stateProperty().get() == MeetingSession.State.RECONNECTING);
                     await(() -> !first.isPaused() && guest.recordingConnected());
@@ -152,7 +153,8 @@ class RecordingRecoveryTest {
                     permission.addProperty("allowed", true);
                     host.recordingRequest("RECORDING_PERMISSION", permission).get(10, TimeUnit.SECONDS);
                     await(() -> guest.recordingProperty().get().getAsJsonArray("allowed").size() == 1);
-                    var second = start(panel, "leave.mp4");
+                    var second = start(panel);
+                    assertNotEquals(first.destination, second.destination);
                     toggle(panel, true);
                     guest.leave().get(10, TimeUnit.SECONDS);
                     assertTrue(Files.size(second.completion().get(15, TimeUnit.SECONDS)) > 0);
@@ -166,7 +168,7 @@ class RecordingRecoveryTest {
                 try {
                     await(() -> guest.recordingProperty().get().has("allowed")
                             && guest.recordingProperty().get().getAsJsonArray("allowed").size() == 1);
-                    var timeout = start(last, "timeout.mp4");
+                    var timeout = start(last);
                     offline.set(true);
                     link.get().close();
                     await(timeout::isPaused);

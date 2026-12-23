@@ -5,6 +5,7 @@ import client.auth.AuthClient;
 import client.auth.DeviceSessionStore;
 import client.filetransfer.FileTransferClient;
 import client.meeting.MeetingSession;
+import client.recording.RecordingLibrary;
 import common.auth.AuthResponse;
 import common.auth.AuthUser;
 import javafx.application.Platform;
@@ -71,6 +72,31 @@ class WorkspaceTest {
         Files.move(path, folder.resolve("moved.mp4"));
         assertFalse(RecordingsScreen.readable(path));
         assertFalse(RecordingsScreen.readable(Files.createFile(folder.resolve("x.mp4.exe"))));
+    }
+
+    @Test void savedRecordingsAreRediscoveredPerAccount(@TempDir Path root) throws Exception {
+        var library = new RecordingLibrary(root, 101);
+        var saved = Files.write(library.destination("Họp nhóm: 1/2?"), new byte[]{1, 2, 3});
+        assertEquals(root.resolve("minimeeting/record/101"), saved.getParent());
+        assertTrue(saved.getFileName().toString().startsWith("Họp nhóm- 1-2-"));
+        var other = Files.write(new RecordingLibrary(root, 102).destination("Riêng"), new byte[]{1});
+        var outside = Files.write(root.resolve("external.mp4"), new byte[]{1});
+        var text = Files.createFile(library.directory().resolve("notes.txt"));
+        Files.createFile(library.directory().resolve("empty.mp4"));
+        Files.createDirectory(library.directory().resolve("folder.mp4"));
+        var videos = RecordingsScreen.scan(new RecordingLibrary(root, 101));
+        assertEquals(1, videos.size());
+        assertEquals(saved, videos.getFirst().path());
+        assertEquals(3, videos.getFirst().bytes());
+        assertEquals(videos, RecordingsScreen.filter(videos, "HỌP NHÓM", true));
+        var day = client.UI.VietnamTime.formatDateTime(videos.getFirst().added().toString()).substring(0, 10);
+        assertEquals(videos, RecordingsScreen.filter(videos, day, true));
+        for (var file : List.of(other, outside, text, library.directory().resolve("../102").resolve(other.getFileName()))) {
+            assertThrows(IOException.class, () -> library.moveToTrash(file));
+            assertTrue(Files.exists(file));
+        }
+        Files.move(saved, root.resolve("moved.mp4"));
+        assertTrue(RecordingsScreen.scan(library).isEmpty());
     }
 
     @Test void responsiveCardCounts() throws Exception {

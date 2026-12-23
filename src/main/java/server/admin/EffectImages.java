@@ -186,6 +186,17 @@ final class EffectImages {
         }
     }
 
+    byte[] read(String name, int offset, int length) throws SignalException {
+        try (var in = Files.newInputStream(path(name), LinkOption.NOFOLLOW_LINKS)) {
+            in.skipNBytes(offset);
+            var data = in.readNBytes(length);
+            if (data.length != length) throw new EOFException();
+            return data;
+        } catch (IOException e) {
+            throw new SignalException("EFFECT_STORAGE");
+        }
+    }
+
     // File names are server-generated, never reused or assignable by clients.
     boolean removeUnused(Connection db, String name) {
         if (name == null) return true;
@@ -194,6 +205,7 @@ final class EffectImages {
                         """
                         SELECT 1 FROM MMR_Tai_Nguyen_Hieu_Ung t WHERE t.Ten_Tep=?
                         AND NOT EXISTS (SELECT 1 FROM MMR_Hieu_Ung h WHERE h.Ten_Tep=t.Ten_Tep)
+                        AND NOT EXISTS (SELECT 1 FROM MMR_Effect_Public p WHERE p.Ten_Tep=t.Ten_Tep)
                         """)) {
             check.setString(1, name);
             try (var rows = check.executeQuery()) {
@@ -219,6 +231,7 @@ final class EffectImages {
 SELECT t.Ten_Tep FROM MMR_Tai_Nguyen_Hieu_Ung t
 WHERE t.Ngay_Tao < TIMESTAMPADD(HOUR,-1,CURRENT_TIMESTAMP)
 AND NOT EXISTS (SELECT 1 FROM MMR_Hieu_Ung h WHERE h.Ten_Tep=t.Ten_Tep)
+AND NOT EXISTS (SELECT 1 FROM MMR_Effect_Public p WHERE p.Ten_Tep=t.Ten_Tep)
 LIMIT 25
 """);
                 var rows = query.executeQuery()) {

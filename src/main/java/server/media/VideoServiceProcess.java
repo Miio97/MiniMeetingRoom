@@ -134,14 +134,16 @@ public final class VideoServiceProcess implements AutoCloseable {
         boolean loopback = "127.0.0.1".equals(bind);
         if (!loopback && (!bind.matches("[0-9.]+") || !java.net.InetAddress.getByName(bind).isSiteLocalAddress()))
             throw new IllegalArgumentException("media.control.bind requires 127.0.0.1 or a private IPv4");
-        URI endpoint = URI.create((loopback ? "http://" : "https://") + bind + ":" + port);
+        boolean useTls = !loopback || (node != null
+                && Boolean.parseBoolean(ServerConfig.get("media.control.tls", "false")));
+        URI endpoint = URI.create((useTls ? "https://" : "http://") + bind + ":" + port);
         ProcessBuilder builder = new ProcessBuilder(binary.toString()).directory(root.toFile());
         SSLContext tls = null;
-        if (!loopback) {
+        if (useTls) {
             String cert = ServerConfig.get("media.tls.cert", "");
             String key = ServerConfig.get("media.tls.key", "");
             if (!Files.isRegularFile(Path.of(cert)) || !Files.isRegularFile(Path.of(key)))
-                throw new IllegalArgumentException("LAN SFU requires media.tls.cert and media.tls.key");
+                throw new IllegalArgumentException("HTTPS SFU requires media.tls.cert and media.tls.key");
             builder.environment().put("MMR_MEDIA_TLS_CERT", cert);
             builder.environment().put("MMR_MEDIA_TLS_KEY", key);
             tls = trust(cert);

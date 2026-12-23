@@ -46,7 +46,8 @@ func main() {
 	}
 	var listener net.Listener
 	address := net.JoinHostPort(host.String(), strconv.Itoa(port))
-	if host.IsLoopback() {
+	// A local launcher can also provide a pinned TLS certificate. Never fall back on a partial pair.
+	if host.IsLoopback() && os.Getenv("MMR_MEDIA_TLS_CERT") == "" && os.Getenv("MMR_MEDIA_TLS_KEY") == "" {
 		listener, err = net.Listen("tcp4", address)
 	} else {
 		cert, loadErr := tls.LoadX509KeyPair(os.Getenv("MMR_MEDIA_TLS_CERT"), os.Getenv("MMR_MEDIA_TLS_KEY"))

@@ -466,31 +466,37 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets('Workspace fills the browser without internal tabs across destinations', (t) async {
-    signedIn();
-    await t.binding.setSurfaceSize(const Size(1440, 900));
-    await t.pumpWidget(MeetingApp(controller: app));
-    await t.pumpWorkspace();
-    final backdrop = field('workspace-backdrop');
-    expect(backdrop, findsOneWidget);
-    final lobbyRect = t.getRect(backdrop);
-    expect(lobbyRect.top, 0);
-    expect(field('room-tab-strip'), findsNothing);
-    expect(find.byTooltip('Thêm phòng'), findsNothing);
-    expect(lobbyRect.bottom, 900);
-    expect(lobbyRect.width, 1440);
-    expect(lobbyRect.contains(t.getCenter(field('brand-wordmark'))), isTrue);
-    for (final label in ['Lịch', 'Cài đặt', 'Khám phá']) {
-      await tap(t, find.byTooltip(label));
-      expect(backdrop, findsOneWidget, reason: label);
-      expect(t.getRect(backdrop), lobbyRect, reason: label);
-    }
-    expect(find.byKey(const ValueKey('effects-studio')), findsOneWidget);
-    await tap(t, find.byTooltip('Tài khoản'));
-    await tap(t, find.text('Thiết lập tài khoản').last);
-    expect(backdrop, findsNothing);
-    await t.pumpWidget(const SizedBox());
-  });
+  for (final dark in [false, true]) {
+    final theme = dark ? 'dark' : 'light';
+    testWidgets('Workspace fills the browser with the $theme lobby background without internal tabs', (
+      t,
+    ) async {
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      signedIn();
+      app.darkMode = dark;
+      const size = Size(1440, 900);
+      await render(t, size);
+      final color = dark ? const Color(0xff0d1c17) : const Color(0xffe9efea);
+      final background = field('workspace-backdrop');
+      expect(background, findsOneWidget);
+      expect(t.widget<ColoredBox>(background).color, color);
+      expect(field('room-tab-strip'), findsNothing);
+      expect(find.byTooltip('Thêm phòng'), findsNothing);
+      final bounds = t.getRect(background);
+      expect(bounds, Offset.zero & size);
+      expect(bounds.contains(t.getCenter(field('brand-wordmark'))), isTrue);
+      for (final label in ['Lịch', 'Cài đặt', 'Khám phá']) {
+        await tap(t, find.byTooltip(label));
+        expect(background, findsOneWidget, reason: label);
+        expect(t.getRect(background), bounds, reason: label);
+      }
+      expect(find.byKey(const ValueKey('effects-studio')), findsOneWidget);
+      await tap(t, find.byTooltip('Tài khoản'));
+      await tap(t, find.text('Thiết lập tài khoản').last);
+      expect(background, findsNothing);
+      await t.pumpWidget(const SizedBox());
+    });
+  }
 
   testWidgets('Header navigation and account menu at two sizes', (t) async {
     signedIn();

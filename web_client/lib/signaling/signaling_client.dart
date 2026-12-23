@@ -27,6 +27,7 @@ class SignalingClient {
   Completer<void>? _welcomed;
   Timer? _heartbeat;
   int _generation = 0;
+  bool _hasConnected = false;
   bool connected = false;
   String? roomId;
   bool serverFiles = false, rtcFiles = false;
@@ -85,6 +86,10 @@ class SignalingClient {
       await _welcomed!.future.timeout(const Duration(seconds: 12));
       await request('AUTHENTICATE', {'token': token, 'maxFrameBytes': 131072});
       connected = true;
+      if (_hasConnected) {
+        _events.add({'type': 'EFFECTS_CHANGED', 'body': <String, dynamic>{}});
+      }
+      _hasConnected = true;
       _heartbeat = Timer.periodic(const Duration(seconds: 7), (_) {
         request('HEARTBEAT', {}).catchError((Object _) {
           _lost(generation);

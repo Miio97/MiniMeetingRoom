@@ -43,6 +43,7 @@ exit /b %MMR_EXIT%
 "@
         [IO.File]::WriteAllText((Join-Path $taskPackage "Start-$taskRole.cmd"), $taskLauncher.Replace("`r", "").Replace("`n", "`r`n"))
         if ($taskRole -eq 'Client') {
+            New-Item -ItemType Directory -Path (Join-Path $taskPackage 'minimeeting/record') -Force | Out-Null
             $taskFfmpeg = Join-Path $projectRoot '.tools/bin/ffmpeg.exe'
             if (-not (Test-Path -LiteralPath $taskFfmpeg)) {
                 $taskFfmpegCommand = Get-Command ffmpeg.exe -ErrorAction SilentlyContinue
@@ -79,6 +80,8 @@ Khong co tai khoan dang nhap san hoac cau hinh database trong goi nay.
 Khong gui du lieu phien dang nhap cho nguoi khac.
 Giu nguyen cac thu muc app, lib, javafx, runtime, config va tools khi chep sang may khac.
 Ghi hinh can tools/ffmpeg.exe.
+Video tu luu trong minimeeting/record/<ma-tai-khoan>. Mo Ban ghi > Mo thu muc de xem trong File Explorer.
+Giu lai thu muc minimeeting/record khi cap nhat. Khong gui thu muc nay khi chia se goi ung dung.
 "@
         } else {
             New-Item -ItemType Directory -Path (Join-Path $taskPackage '.tools/bin'), (Join-Path $taskPackage 'media/video') -Force | Out-Null

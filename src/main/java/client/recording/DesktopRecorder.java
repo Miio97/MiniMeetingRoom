@@ -140,7 +140,9 @@ public final class DesktopRecorder implements AutoCloseable {
         synchronized (this) { audio.close(); notifyAll(); }
         try { videoPort.close(); } catch (IOException ignored) { }
         try { audioPort.close(); } catch (IOException ignored) { }
-        workers.submit(() -> {
+        // Application.stop() can run without a window close request. Keep the JVM alive
+        // for the bounded flush even if the FX thread has already stopped.
+        Thread.ofPlatform().daemon(false).name("meeting-recorder-save").start(() -> {
             try {
                 if (!encoder.waitFor(15, TimeUnit.SECONDS)) { encoder.destroyForcibly(); throw new IOException("Hết thời gian hoàn tất bản ghi."); }
                 if (encoder.exitValue() != 0 || !Files.isRegularFile(destination) || Files.size(destination) == 0)

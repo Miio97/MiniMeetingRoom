@@ -26,6 +26,19 @@ Cần JDK 21 trở lên và bộ Go của dự án cho hai lớp SFU Windows. `B
 
 Khi chạy cùng máy, mỗi SFU đọc `config/sfu-01/server.properties` hoặc `config/sfu-02/server.properties`. Dùng `media.control.bind=127.0.0.1`, `monitor.enabled=false` và hai cổng riêng. Backend đọc `media.sfu-01.url=http://127.0.0.1:8767` và `media.sfu-02.url=http://127.0.0.1:8768`. Hai SFU dùng số liệu tài nguyên của Backend. Cấu hình cũ có `media.control.url` và chưa có `media.sfu-01.url` chỉ dùng một SFU theo `media.primary`.
 
+### Thử tạo phòng khi máy phát triển có tải cao
+
+Đặt `media.ignore.local.load=true` trong `config/backend/server.properties` khi dùng
+`BackendMain`, hoặc trong `config/auth-server.properties` khi dùng `server.Main`.
+Khởi động lại backend để áp dụng. Biến môi trường `MMR_MEDIA_IGNORE_LOCAL_LOAD`
+được ưu tiên. Mặc định là `false`.
+
+Khi tất cả SFU dùng địa chỉ điều khiển `127.0.0.1`, tùy chọn này cho phép backend
+và SFU nhận phòng và thành viên mới cả khi vượt ngưỡng 80% và 92%. Số đo và
+cảnh báo vẫn hoạt động. Lệnh tạm ngừng của Admin, bảo trì, giới hạn phòng,
+kiểm tra kết nối và độ mới của số liệu vẫn áp dụng. Nếu có SFU ở máy khác,
+cả cụm dùng ngưỡng bình thường. Tắt tùy chọn sau khi thử để tránh quá tải máy.
+
 ### Khóa kết nối
 
 | Trên mỗi SFU | Trên Backend cho SFU 01 | Trên Backend cho SFU 02 |
@@ -55,6 +68,8 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=192.168.1.28" -ad
 Tạo bản web mới trước mỗi lần phát hành backend. Ví dụ dưới đây dùng PowerShell với Docker hỗ trợ Linux amd64. Có thể thực hiện ở máy build riêng.
 
 ```powershell
+java scripts/PrepareEffects.java web
+if ($LASTEXITCODE -ne 0) { throw 'Không chuẩn bị được hiệu ứng camera.' }
 Push-Location web_client
 flutter build web --release --no-web-resources-cdn
 Pop-Location
@@ -76,6 +91,10 @@ Profile `mvn -Pbackend package` tạo `target/backend/backend.jar` và `lib/` ri
 ## Phân bổ và ngừng nhận mới
 
 Trước khi khởi động phiên bản này, kiểm tra đã có bản 016, dừng backend, sao lưu cả dữ liệu và procedure rồi chạy [017-resource-routing.sql](../scripts/017-resource-routing.sql) trong database ứng dụng. Bản 017 cần quyền tạo bảng, thay đổi cột, tạo trigger và procedure. Tài khoản chạy backend cần quyền thực thi các procedure mới và đọc, ghi bảng phân bổ, bảng điều khiển.
+
+Sau 017, giữ backend ở trạng thái dừng và sao lưu cả thư mục `storage/effects/`. Chạy [018-publish-admin.sql](../scripts/018-publish-admin.sql) trên cùng database. Kiểm tra tài khoản backend có quyền đọc, ghi các bảng cấu hình và hiệu ứng mới. Khởi động backend mới, triển khai lại Web và cập nhật Desktop, kể cả máy Admin. Dùng bản Admin mới để kiểm tra danh mục trước lần **Đồng bộ** đầu tiên. Các lần đổi mẫu, giao diện mặc định, FAQ, bảo trì và giới hạn về sau chỉ cần lưu bản nháp rồi đồng bộ. Xem [quy trình quản trị](../README.md#bảng-quản-trị-javafx).
+
+Để theo dõi phiên TURN, chỉ cho phép máy cục bộ truy cập cổng số liệu, mặc định TCP 9641. Sau đó bật Prometheus trong [cấu hình Coturn](stun-turn/turnserver.conf.example) nếu bản cài có hỗ trợ. Đặt `TURN_METRICS_PORT` theo cổng đã chọn cho agent. Khi không đọc được số liệu, Admin hiển thị dấu gạch ngang.
 
 Backend dùng giá trị cao nhất trong CPU, RAM, dung lượng đĩa đã dùng và phần trăm băng thông từng chiều có cấu hình. Khi chưa biết tốc độ đường truyền, chỉ số Mbps vẫn được hiển thị nhưng không kích hoạt ngưỡng mạng. Agent gửi mẫu mỗi 5 giây. SFU cần phản hồi kênh điều khiển và có mẫu dưới 20 giây để nhận thêm người.
 

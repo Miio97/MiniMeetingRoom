@@ -18,8 +18,30 @@ không mở thêm micro, không đăng ký thêm luồng SFU. Không thu sidebar
   Chỉ báo đang ghi vẫn xuất hiện khi thanh này ẩn.
 - **Tạm dừng ghi** ngừng thu cả hình và tiếng, đồng thời dừng đồng hồ. **Tiếp tục ghi**
   nối nội dung vào cùng tệp MP4. Khoảng tạm dừng không tính vào thời lượng.
-- **Dừng và lưu bản ghi** hoàn tất tệp. Rời phòng, đóng phòng hoặc bị thu hồi quyền
-  đều tự động lưu phần đã ghi, kể cả khi đang tạm dừng.
+- **Dừng và lưu bản ghi** hoàn tất tệp. Rời phòng, đóng phòng, thoát ứng dụng
+  hoặc bị thu hồi quyền đều tự lưu phần đã ghi, kể cả khi đang tạm dừng.
+
+## Vị trí lưu và xem lại
+
+Khi bấm **Bắt đầu ghi hình**, ứng dụng tự đặt tên theo tên phòng và thời điểm
+bắt đầu, ví dụ `Họp nhóm_20261221_143000_125.mp4`. Video được ghi trực tiếp vào
+`minimeeting/record/<mã tài khoản>/` cạnh `MiniMeetingRoom.exe` hoặc
+`Start-Client.cmd`. Khi chạy từ Maven, thư mục nằm ở gốc dự án. Cần giải nén
+ứng dụng vào thư mục có quyền ghi. Video không được tải lên máy chủ.
+
+- Vào **Bản ghi** để tìm theo tên phòng, tên tệp hoặc ngày hiển thị. Mỗi lần mở,
+  ứng dụng đọc lại MP4 của tài khoản hiện tại, kể cả sau khi đăng nhập lại.
+- **Phát** mở trình phát mặc định. **Mở thư mục** mở File Explorer để xem
+  và sao chép các tệp MP4. **Chọn video** vẫn mở được các tệp đã lưu ở nơi khác
+  và chỉ nhớ lựa chọn đó trong phiên đăng nhập hiện tại.
+- **Xóa** chỉ có cho MP4 trong thư mục tài khoản. Sau khi xác nhận, ứng dụng
+  yêu cầu Windows chuyển tệp vào Thùng rác. Nếu thao tác thất bại, ứng dụng
+  báo lỗi và không thử xóa vĩnh viễn.
+
+Việc phân chia thư mục theo tài khoản chỉ giới hạn danh sách trong ứng dụng.
+Người có quyền đọc thư mục trên Windows vẫn có thể mở video qua File Explorer.
+Khi đổi thư mục cài đặt, hãy giữ lại `minimeeting/record` và chuyển sang thư mục
+mới nếu muốn xem lại. Tránh gửi kèm bản ghi khi chia sẻ ứng dụng.
 
 ## Mất kết nối
 
@@ -60,8 +82,10 @@ xem trước khi chọn nguồn không được đưa vào bản ghi.
 ## Desktop
 
 Tệp MP4 dùng H.264 (`libx264`, `veryfast`, 2 encoder threads, `yuv420p`) và AAC.
-Chọn tên tệp mới trong hộp thoại lưu. Bản ghi phân mảnh giúp giữ những đoạn đã
-ghi nếu ứng dụng bị gián đoạn. Tệp được hoàn tất trên luồng nền khi dừng.
+Bản ghi phân mảnh giúp giữ những đoạn đã ghi nếu ứng dụng bị gián đoạn.
+Khi đóng ứng dụng bình thường, desktop chờ FFmpeg hoàn tất trên luồng nền
+song song với việc rời phòng. Nếu mất điện hoặc tiến trình bị buộc dừng,
+tệp có thể thiếu đoạn cuối hoặc chưa phát được.
 Thu nhỏ cửa sổ sẽ dừng ghi để tránh lưu hình đứng mà không báo.
 
 Desktop mở một micro khi luồng thoại được thiết lập. Sau khi chuyển về PCM
@@ -88,9 +112,7 @@ Web hiển thị tên người đang ghi và người tạm dừng. Chủ phòng
 hoặc thu hồi quyền. Số trên nút **Trong cuộc họp** báo số yêu cầu đang chờ.
 Việc tạo tệp MP4 vẫn chỉ có trên ứng dụng desktop.
 
-Trong phòng, web hiển thị trạng thái ghi hình. Để xem lại video đã quay trên desktop, mở **Bản ghi** ở sảnh và chọn tệp trên máy. Trình duyệt phát video cục bộ nếu hỗ trợ định dạng và codec của tệp.
-
-Thư viện lưu tên tệp, dung lượng và ngày thêm theo tài khoản trên trình duyệt, tối đa 100 mục. Video vẫn nằm trên máy của bạn. Sau khi tải lại trang hoặc rời sảnh để vào phòng, hãy chọn lại tệp để phát. Xóa một mục trong thư viện vẫn giữ nguyên tệp gốc.
+Thư viện **Bản ghi** và chức năng tự lưu MP4 thuộc ứng dụng desktop.
 
 ## Signaling và tài nguyên
 
@@ -108,7 +130,7 @@ có giới hạn, encoder và ghi đĩa không chạy trên luồng UI/callback.
 
 ## Kiểm chứng
 
-- `mvn "-Dtest=FfmpegLocatorTest,RecordingPermissionsTest,RecordingAudioTest,MicrophoneCaptureTest,MeetingFrameCaptureTest,DesktopRecorderTest,DesktopSceneRecordingTest,RecordingControlsDesignTest,RecordingRecoveryTest,WebRoomInteropTest" test`
+- `mvn "-Dtest=FfmpegLocatorTest,RecordingPermissionsTest,RecordingAudioTest,MicrophoneCaptureTest,MeetingFrameCaptureTest,DesktopRecorderTest,DesktopSceneRecordingTest,RecordingControlsDesignTest,RecordingRecoveryTest,WorkspaceTest,WebRoomInteropTest" test`
 - `RecordingRecoveryTest` ngắt kết nối TLS khi ghi và khi tạm dừng, kiểm tra
   kết nối lại, thu hồi quyền trong thời gian chờ, rời phòng và hết hạn.
   Bài kiểm thử rút thời gian chờ xuống 6 giây. Ứng dụng dùng 2 phút.

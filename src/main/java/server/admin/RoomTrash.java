@@ -14,15 +14,16 @@ final class RoomTrash {
     private static final String ELIGIBLE =
             """
 FROM Phong_Hop p JOIN MMR_Phong_Van_Hanh x ON x.Ma_Phong=p.Ma_Phong
-LEFT JOIN Lich_Hen l ON l.Ma_Phong=p.Ma_Phong AND l.Ngay_Xoa IS NULL
+LEFT JOIN Lich_Hen l ON l.Ma_Phong=p.Ma_Phong AND (l.Ngay_Xoa IS NULL OR x.Server_Epoch='reserved')
 WHERE p.Trang_Thai='DA_DONG'
   AND NOT EXISTS (SELECT 1 FROM MMR_Admin_Trash t WHERE t.Room_Id=p.Ma_Phong)
   AND NOT EXISTS (SELECT 1 FROM Thanh_Vien_Phong v WHERE v.Ma_Phong=p.Ma_Phong AND v.Roi_Phong_Luc IS NULL)
   AND NOT EXISTS (SELECT 1 FROM Phan_Bo_Phong_SFU a WHERE a.Ma_Phong=p.Ma_Phong AND a.Dang_Phan_Bo=1)
   AND ((x.Server_Epoch<>'reserved' AND p.Ngay_Dong<=TIMESTAMPADD(DAY,?,UTC_TIMESTAMP()))
     OR (x.Server_Epoch='reserved' AND l.Ma_Lich_Hen IS NOT NULL
-        AND l.Bat_Dau_Luc<=TIMESTAMPADD(MINUTE,?,UTC_TIMESTAMP())))
-  AND NOT EXISTS (SELECT 1 FROM Lich_Hen f WHERE f.Ma_Phong=p.Ma_Phong AND f.Ngay_Xoa IS NULL
+        AND (l.Ngay_Xoa IS NOT NULL OR l.Bat_Dau_Luc<=TIMESTAMPADD(MINUTE,?,UTC_TIMESTAMP()))))
+  AND NOT EXISTS (SELECT 1 FROM Lich_Hen f WHERE f.Ma_Phong=p.Ma_Phong
+                  AND (f.Ngay_Xoa IS NULL OR x.Server_Epoch='reserved')
                   AND f.Ma_Lich_Hen<>l.Ma_Lich_Hen)
 """;
 
@@ -49,7 +50,7 @@ WHERE p.Trang_Thai='DA_DONG'
                 var hide =
                         db.prepareStatement(
                                 "UPDATE Lich_Hen SET Ngay_Xoa=UTC_TIMESTAMP() WHERE"
-                                    + " Ma_Lich_Hen=?")) {
+                                    + " Ma_Lich_Hen=? AND Ngay_Xoa IS NULL")) {
             for (long id : ids) {
                 bind(q);
                 q.setLong(3, id);
