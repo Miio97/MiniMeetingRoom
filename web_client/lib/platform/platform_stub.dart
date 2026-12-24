@@ -12,6 +12,8 @@ VoidCallback listenBoardPaste(void Function(PickedFile) paste) => () {};
 MeetingMedia createMedia(SignalingClient signal, ApiClient api) =>
     _UnavailableMedia();
 Widget mediaView(MediaFeed feed, {Key? key, String? label}) => const SizedBox();
+bool openScreenScan(MediaFeed feed, bool dark) => false;
+void closeScreenScan() {}
 Widget effectStudio(String user, SignalingClient signal, {bool meeting = false}) => const SizedBox();
 void effectPermission(bool allowed, bool leave) {}
 void applyCameraPolicy(int kbps, int fps, int height) {}
@@ -117,6 +119,15 @@ class _UnavailableMedia extends MeetingMedia {
 Widget localVideo(PickedFile file) => const SizedBox();
 Future<bool> requestNotices() async => false;
 void desktopNotice(String title, String detail) {}
+void assistantNotice(String room, String text, bool mention, bool desktop) {}
+JsonMap assistantSync(MeetingMedia media, bool face, bool palm, bool remote, bool mic) => {};
+Future<bool> startLocalGestures(String id) async => false;
+void stopLocalGestures() {}
+void assistantReset(MeetingMedia media) {}
+JsonMap replaySync(MeetingMedia media, bool record, bool listening, double volume) => {};
+void replayPlay(int time, double speed, double volume, bool trim) {}
+void replayPause() {}
+void replayReset(MeetingMedia media) {}
 
 VoidCallback listenNoteDrop(void Function(PickedFile) onDrop) => () {};
 

@@ -334,7 +334,7 @@ final class RoomTabs extends BorderPane {
             tab.setText(badge + item.tabTitle);
             boolean listening = item.tabListening();
             var kind = item.tabKind();
-            String status = kind.label + " · " + item.tabTitle
+            String status = (item.mentioned ? "Được gọi tên · " : "") + kind.label + " · " + item.tabTitle
                     + (listening ? " · Loa bật" : " · Loa tắt") + (mic ? " · Mic bật" : " · Tắt mic")
                     + (sharing ? " · Đang chia sẻ màn hình" : "");
             if (status.equals(tab.getAccessibleText())) return;
@@ -345,6 +345,7 @@ final class RoomTabs extends BorderPane {
             type.setMinSize(20, 20);
             type.setMaxSize(20, 20);
             var icons = Ui.row(4, type);
+            if (item.mentioned) icons.getChildren().add(new javafx.scene.shape.Circle(4, javafx.scene.paint.Color.RED));
             if (listening) icons.getChildren().add(smallIcon("volume"));
             if (mic) icons.getChildren().add(smallIcon("mic"));
             getStyleClass().remove("tab-sharing");
@@ -373,6 +374,19 @@ final class RoomTabs extends BorderPane {
         });
     }
 
+    void assistantNotice(SceneManager item, String title, String body, boolean mention, Runnable action) {
+        if (closed || !rooms.contains(item)) return;
+        if (mention && (active != item || item.stage().isIconified())) {
+            item.mentioned = true;
+            refresh(item);
+        }
+        Runnable visit = () -> {
+            if (!closed && rooms.contains(item)) select(item, action);
+        };
+        active.notices().show(title, body, visit);
+        client.UI.components.InboxView.systemNotice(item, title + " · " + body, visit);
+    }
+
     private void select(SceneManager target, Runnable then) {
         if (busy || closed) return;
         if (target == active) { then.run(); return; }
@@ -391,7 +405,9 @@ final class RoomTabs extends BorderPane {
                 active.tabWarning("Chưa dừng được thiết bị. Hãy thử chuyển phòng lại.");
                 return;
             }
+            var previousView = active.tabView;
             active = target == home || rooms.contains(target) ? target : home;
+            active.mentioned = false;
             active.unread = 0;
             render();
             if (active != home) reveal(active);
@@ -399,6 +415,7 @@ final class RoomTabs extends BorderPane {
                 Platform.runLater(() -> target.tabWarning("Hãy bật lại mic hoặc camera."));
                 return null;
             });
+            if (previousView instanceof MeetingScreen meeting) meeting.remindSharing();
             if (active == target) then.run();
         }));
     }

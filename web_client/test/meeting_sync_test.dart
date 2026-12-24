@@ -535,6 +535,81 @@ void main() {
     },
   );
 
+  test('Catch-up is opt-in, keeps markers on resume and purges a missed revocation', () async {
+    await app.joinRoom('code', 'pin');
+    final c = app.catchUp;
+    expect(c.allowed, isFalse);
+    c.toggle();
+    expect(c.capturing, isFalse);
+    signal.replies['RECORDING_CATCHUP'] = (body) => {
+      'revision': 1, 'catchUp': body['allowed'], 'catchUpEpoch': 1,
+    };
+    await c.grant(true);
+    expect(signal.sent('RECORDING_CATCHUP').single, {'allowed': true});
+    expect(c.capturing, isFalse);
+    c.setAuto(true);
+    await app.focusRoom(false);
+    expect(c.capturing, isTrue);
+    c.mark('Gọi tên');
+    c.lost();
+    expect(c.allowed, isFalse);
+    expect(c.capturing, isFalse);
+    signal.push('RECORDING_CHANGED', {'revision': 2, 'catchUp': true, 'catchUpEpoch': 1});
+    c.reconnected();
+    expect(c.marks.single.label, 'Gọi tên');
+    await app.focusRoom(true);
+    expect(c.returning, isTrue);
+    c.lost();
+    signal.push('RECORDING_CHANGED', {'revision': 4, 'catchUp': true, 'catchUpEpoch': 3});
+    c.reconnected();
+    expect(c.marks, isEmpty);
+    expect(c.returning, isFalse);
+    c.toggle();
+    c.mark('Câu hỏi');
+    expect(c.capturing, isTrue);
+    signal.push('RECORDING_CHANGED', {'revision': 5, 'catchUp': false, 'catchUpEpoch': 4});
+    signal.push('RECORDING_CHANGED', {'revision': 3, 'catchUp': true, 'catchUpEpoch': 3});
+    expect(c.allowed, isFalse);
+    expect(c.capturing, isFalse);
+    expect(c.marks, isEmpty);
+    expect(signal.sent('RECORDING_START'), isEmpty);
+    c.setAuto(false);
+    app.dispose();
+  });
+
+  testWidgets('Meeting settings expose opt-in and the return prompt', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await app.joinRoom('code', 'pin');
+    signal.replies['RECORDING_CATCHUP'] = (body) => {
+      'revision': 1, 'catchUp': body['allowed'], 'catchUpEpoch': 1,
+    };
+    await tester.pumpWidget(MeetingApp(controller: app));
+    await tester.tap(find.byTooltip('Cài đặt'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Nghe bù'));
+    await tap(tester, 'Nghe bù');
+    await tester.pumpAndSettle();
+    await tap(tester, 'Cho phép cả phòng nghe bù');
+    expect(app.catchUp.allowed, isTrue);
+    await tap(tester, 'Tự lưu khi chuyển sang tab khác');
+    await tap(tester, 'Xong');
+    await tester.tap(find.byTooltip('Đóng').last);
+    await tester.pumpAndSettle();
+    await app.focusRoom(false);
+    await tester.pump();
+    await app.focusRoom(true);
+    await tester.pumpAndSettle();
+    expect(app.catchUp.manual, isFalse);
+    expect(find.text('Về trực tiếp'), findsOneWidget);
+    await tester.ensureVisible(find.text('Về trực tiếp'));
+    await tap(tester, 'Về trực tiếp');
+    expect(app.catchUp.returning, isFalse);
+    expect(app.catchUp.capturing, isFalse);
+    app.catchUp.setAuto(false);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('Web host grants, denies and revokes desktop recording', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1280, 800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -707,6 +782,9 @@ void main() {
         await tester.pumpWidget(MeetingApp(controller: app));
         final frame = find.byKey(const ValueKey('share-native-frame'));
         final before = tester.getRect(frame);
+        final scanner = find.byTooltip('Quét nội dung');
+        expect(scanner, findsOneWidget);
+        expect(before.contains(tester.getCenter(scanner)), isTrue);
         expect(before.width / before.height, closeTo(2.4, .001));
         if (size.width < 600) {
           expect(before.width, greaterThan(240));
@@ -982,6 +1060,35 @@ void main() {
     expect(app.room!['revision'], 9);
     expect(app.host, true);
     expect(signal.sent('GET_ADMISSION_VIEW'), hasLength(2));
+  });
+
+  testWidgets('Assistant questions are private and do not replay', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 760));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await app.joinRoom('code', 'pin');
+    await tester.pumpWidget(MeetingApp(controller: app));
+    final request = {...chat(1001), 'userId': 2, 'content': 'Khi nào demo?'};
+    signal.push('CHAT_MESSAGE', request);
+    signal.push('CHAT_MESSAGE', request);
+    signal.push('CHAT_MESSAGE', {...request, 'id': 1002, 'userId': 1});
+    await tester.pump();
+    expect(app.assistant.questions.keys, [1001]);
+    await tap(tester, '?  1');
+    await tap(tester, 'Đã trả lời');
+    await tap(tester, 'Đóng');
+    signal.push('CHAT_MESSAGE', request);
+    await tester.pump();
+    expect(app.assistant.questions, isEmpty);
+    expect(app.messages.where((m) => m['id'] == 1001), hasLength(1));
+    expect(signal.sent('CHAT_SEND'), isEmpty);
+    signal.push('CHAT_MESSAGE', {...request, 'id': 1003});
+    await tester.pump();
+    await tap(tester, '?  1');
+    await tap(tester, 'Không quan tâm ▾');
+    await tap(tester, 'Ẩn trong 5 phút');
+    expect(app.assistant.quiet, isTrue);
+    await tester.pumpWidget(const SizedBox());
+    app.dispose();
   });
 
   test(

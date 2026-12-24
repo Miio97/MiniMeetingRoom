@@ -23,6 +23,8 @@ node_modules/
 
 # Flutter generated state
 /web_client/web/effects/models/
+/web_client/web/assistant-assets/
+/web_client/web/scan-assets/
 .dart_tool/
 .flutter-plugins-dependencies
 

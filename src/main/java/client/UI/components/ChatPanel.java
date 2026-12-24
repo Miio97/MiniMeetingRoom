@@ -548,6 +548,17 @@ public final class ChatPanel extends BorderPane {
         enter.play();
     }
 
+    public boolean showMessage(long id) {
+        for (int i = 0; i < rows.size(); i++) {
+            var message = rows.get(i).message();
+            if (message != null && message.id() == id) {
+                virtualMessages.scrollTo(i);
+                return true;
+            }
+        }
+        return false;
+    }
+
     public void dispose() {
         disposed = true;
         freshRows.clear();

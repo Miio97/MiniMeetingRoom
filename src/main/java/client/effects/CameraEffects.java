@@ -10,6 +10,8 @@ import java.util.*;
 
 /** One user's selections for one preview or meeting. Permission is checked separately on every frame. */
 public final class CameraEffects {
+    public volatile boolean checkFace, checkPalm;
+    public volatile client.assistant.Assistant.Frame observation;
     private record Asset(String id, String src, String trigger, double[][] samples, double scale, String anchor) {}
     private record Selection(String manual, boolean auto, List<Asset> stickers, String background,
                              VideoFilter.Recipe filter) {}

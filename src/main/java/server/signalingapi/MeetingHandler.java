@@ -97,7 +97,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
     private final RoomInteractionStore interactions = new RoomInteractionStore();
     private final RecordingPermissions recordings = new RecordingPermissions();
     private static final java.util.Set<String> RECORDING_ACTIONS = java.util.Set.of(
-            "RECORDING_SYNC", "RECORDING_REQUEST", "RECORDING_PERMISSION", "RECORDING_START",
+            "RECORDING_SYNC", "RECORDING_CATCHUP", "RECORDING_REQUEST", "RECORDING_PERMISSION", "RECORDING_START",
             "RECORDING_PAUSE", "RECORDING_RESUME", "RECORDING_STOP");
     private record BoardView(long version, boolean watching) {}
     private final ConcurrentHashMap<String, BoardView> boardViews = new ConcurrentHashMap<>();

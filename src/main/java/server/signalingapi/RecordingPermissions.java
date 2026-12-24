@@ -12,6 +12,8 @@ final class RecordingPermissions {
         Member(String participant) { this.participant = participant; }
     }
     private final Map<String, Map<String, Member>> rooms = new HashMap<>();
+    // Increment on each grant or revocation so a resumed client can detect a missed off/on.
+    private final Map<String, Long> catchUpEpoch = new HashMap<>();
     private final Map<String, Long> revisions = new HashMap<>();
 
     synchronized JsonObject apply(String room, String connection, String participant, boolean host,
@@ -20,6 +22,11 @@ final class RecordingPermissions {
         var me = members.computeIfAbsent(connection, k -> new Member(participant));
         switch (action) {
             case "RECORDING_SYNC" -> { return snapshot(room); }
+            case "RECORDING_CATCHUP" -> {
+                if (!host) throw new SignalException("HOST_REQUIRED");
+                long epoch = catchUpEpoch.getOrDefault(room, 0L);
+                if (allowed != ((epoch & 1) != 0)) catchUpEpoch.put(room, epoch + 1);
+            }
             case "RECORDING_REQUEST" -> { if (!me.allowed) me.requested = true; }
             case "RECORDING_PERMISSION" -> {
                 if (!host) throw new SignalException("HOST_REQUIRED");
@@ -45,6 +52,9 @@ final class RecordingPermissions {
     synchronized JsonObject snapshot(String room) {
         var out = new JsonObject();
         out.addProperty("revision", revisions.getOrDefault(room, 0L));
+        long epoch = catchUpEpoch.getOrDefault(room, 0L);
+        out.addProperty("catchUp", (epoch & 1) != 0);
+        out.addProperty("catchUpEpoch", epoch);
         for (String kind : List.of("requested", "allowed", "active", "paused")) {
             var ids = new JsonArray();
             for (var m : rooms.getOrDefault(room, Map.of()).values())
@@ -68,5 +78,5 @@ final class RecordingPermissions {
         revisions.merge(room, 1L, Long::sum);
         return true;
     }
-    synchronized void removeRoom(String room) { rooms.remove(room); revisions.remove(room); }
+    synchronized void removeRoom(String room) { rooms.remove(room); revisions.remove(room); catchUpEpoch.remove(room); }
 }

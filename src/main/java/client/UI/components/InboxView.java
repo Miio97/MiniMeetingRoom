@@ -189,7 +189,11 @@ public final class InboxView {
     public static void incoming(SceneManager manager, String detail) {
         if (detail == null || manager.stage().getScene() == null) return;
         manager.notices().show("Thông báo", detail, () -> open(manager, false));
-        if (manager.stage().isFocused() || !java.awt.SystemTray.isSupported()) return;
+        systemNotice(manager, detail, () -> open(manager, false));
+    }
+
+    public static void systemNotice(SceneManager manager, String detail, Runnable action) {
+        if ((manager.stage().isFocused() && !manager.stage().isIconified()) || !java.awt.SystemTray.isSupported()) return;
         java.awt.EventQueue.invokeLater(() -> {
             try {
                 var tray = java.awt.SystemTray.getSystemTray();
@@ -202,6 +206,11 @@ public final class InboxView {
                 g.dispose();
                 var icon = new java.awt.TrayIcon(image, "Mini Meeting Room");
                 icon.setImageAutoSize(true);
+                icon.addActionListener(e -> javafx.application.Platform.runLater(() -> {
+                    manager.stage().setIconified(false);
+                    manager.stage().toFront();
+                    action.run();
+                }));
                 tray.add(icon);
                 icon.displayMessage("Mini Meeting Room", detail, java.awt.TrayIcon.MessageType.INFO);
                 java.util.concurrent.CompletableFuture.delayedExecutor(10, java.util.concurrent.TimeUnit.SECONDS)

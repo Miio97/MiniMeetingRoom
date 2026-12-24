@@ -262,7 +262,14 @@ final class SystemAudioController implements AutoCloseable {
         }
     }
 
-    private volatile boolean background;
+    private volatile boolean background, listeningBack;
+    private volatile client.catchup.OpusReplay catchUp;
+    void catchUp(client.catchup.OpusReplay next, boolean listening) {
+        var previous = catchUp;
+        catchUp = next;
+        listeningBack = listening;
+        if (previous != next && background && entered && connected) roomFocus(false);
+    }
 
     boolean receivingAudio() {
         return !background && !paused && connected && subscriptions.values().stream()
@@ -296,7 +303,7 @@ final class SystemAudioController implements AutoCloseable {
             report(new IllegalStateException("SYSTEM_AUDIO_FAILED"));
         }
         reconcile();
-        if (paused || background && !DirectMedia.enabled(signaling)) {
+        if (paused || background && catchUp == null && !DirectMedia.enabled(signaling)) {
             closeReceivers();
             return;
         }
@@ -324,7 +331,7 @@ final class SystemAudioController implements AutoCloseable {
             receive = null;
         }
         for (var source : sources.entrySet()) {
-            if (paused || background && !DirectMedia.enabled(signaling)) return;
+            if (paused || background && catchUp == null && !DirectMedia.enabled(signaling)) return;
             String target = source.getKey();
             if (target.equals(self.get()) || subscriptions.containsKey(target) || closed.get())
                 continue;
@@ -337,6 +344,12 @@ final class SystemAudioController implements AutoCloseable {
                             count ->
                                     received.computeIfAbsent(target, ignored -> new AtomicLong())
                                             .addAndGet(count));
+            peer.silenceLive = () -> listeningBack || background;
+            peer.voiceOutput = (data, bits, rate, channels, frames) -> {
+                var replay = catchUp;
+                if (replay != null && !paused && connected && !closed.get())
+                    replay.offer(peer, data, bits, rate, channels, frames, 1.0);
+            };
             String transport = UUID.randomUUID().toString();
             try {
                 var body = new JsonObject();

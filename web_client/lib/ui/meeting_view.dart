@@ -41,6 +41,45 @@ class _MeetingState extends State<_Meeting> {
   bool showPanel = false, whiteboard = false, controls = true;
   final chat = TextEditingController();
   final chatScroll = ScrollController();
+  final questionTarget = GlobalKey();
+  int? questionId;
+
+  Future<void> _jumpQuestion(int id) async {
+    if (!app.messages.any((m) => m['id'] == id)) {
+      app.warning('Tin nhắn không còn trong phần chat đã tải.');
+      return;
+    }
+    _builtChatIds.clear();
+    setState(() {
+      questionId = id;
+      panel = 0;
+      showPanel = true;
+    });
+    // Chat rows have variable heights. Seek by visible message IDs, then align the exact row.
+    for (int attempt = 0; attempt < 16; attempt++) {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted || questionId != id || !chatScroll.hasClients) return;
+      final target = questionTarget.currentContext;
+      if (target != null && target.mounted) {
+        await Scrollable.ensureVisible(target, alignment: .5);
+        if (mounted && questionId == id) setState(() => questionId = null);
+        return;
+      }
+      final index = app.messages.reversed.toList().indexWhere((m) => m['id'] == id);
+      if (index < 0) return;
+      final pos = chatScroll.position;
+      var next = pos.maxScrollExtent * index / math.max(1, app.messages.length - 1);
+      if (attempt > 0) {
+        final first = _builtChatIds.isEmpty ? null : _builtChatIds.reduce(math.min);
+        if (first == null) return;
+        next = pos.pixels + (id < first ? 1 : -1) * pos.viewportDimension;
+      }
+      _builtChatIds.clear();
+      chatScroll.jumpTo(next.clamp(0.0, pos.maxScrollExtent));
+    }
+    if (mounted && questionId == id) setState(() => questionId = null);
+  }
+  final _builtChatIds = <int>{};
   Timer? timer;
   Timer? headerIdle, headerDwell, footerIdle;
   bool footerHover = false, footerFocus = false;
@@ -113,7 +152,7 @@ class _MeetingState extends State<_Meeting> {
   @override
   void initState() {
     super.initState();
-
+    app.assistant.start();
     chatScroll.addListener(() {
       if (chatScroll.position.extentAfter < 80) app.loadOlderMessages();
     });
@@ -124,6 +163,8 @@ class _MeetingState extends State<_Meeting> {
 
   @override
   void dispose() {
+    closeScreenScan();
+    app.assistant.detach();
     footerIdle?.cancel();
     timer?.cancel();
     headerIdle?.cancel();
@@ -361,6 +402,7 @@ class _MeetingState extends State<_Meeting> {
                         : 'Mất kết nối với phòng họp',
                   ),
                 ),
+              _CatchUpBar(app),
               AnimatedSize(
                 duration: duration,
                 curve: controls ? Curves.easeOut : Curves.easeIn,
@@ -401,7 +443,7 @@ class _MeetingState extends State<_Meeting> {
           fit: StackFit.expand,
           children: [
             stage!,
-            if (!controls)
+            if (!controls && !app.catchUp.showBar)
               Positioned(
                 left: 0,
                 right: 0,
@@ -722,7 +764,14 @@ class _MeetingState extends State<_Meeting> {
               left: 12,
               child: Align(
                 alignment: Alignment.topRight,
-                child: _MeetingNotifications(key: notifications, app: app),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _AssistantBar(app, _jumpQuestion),
+                    _MeetingNotifications(key: notifications, app: app),
+                  ],
+                ),
               ),
             ),
           ],
@@ -1086,6 +1135,22 @@ class _MeetingState extends State<_Meeting> {
                   ),
           ),
         ),
+        Positioned(
+          top: 8,
+          right: 8,
+          child: IconButton.filled(
+            tooltip: 'Quét nội dung',
+            icon: const Icon(Icons.document_scanner_outlined),
+            onPressed: () {
+              if (!openScreenScan(screen, app.darkMode)) {
+                app.perform(() async => throw const MeetingException(
+                  'SCREEN_NOT_READY',
+                  'Chưa có hình ảnh chia sẻ. Vui lòng thử lại.',
+                ));
+              }
+            },
+          ),
+        ),
       ],
     );
     final ratio = screen.aspectRatio;
@@ -1346,7 +1411,17 @@ class _MeetingState extends State<_Meeting> {
               ),
               onPressed: disabled
                   ? null
-                  : () => app.perform(() => app.media.toggle(kind)),
+                  : () => app.perform(() async {
+                      if (mic && !on && app.catchUp.listening) {
+                        final room = app.signal.roomId;
+                        if (!await _confirmAudio(context, 'Về trực tiếp và bật micro?') ||
+                            app.signal.roomId != room || app.recovering) {
+                          return;
+                        }
+                        app.catchUp.live();
+                      }
+                      await app.media.toggle(kind);
+                    }),
               icon: Icon(
                 mic
                     ? (on ? Icons.mic : Icons.mic_off_outlined)
@@ -1729,8 +1804,9 @@ class _MeetingState extends State<_Meeting> {
                     );
                   }
                   final message = app.messages[app.messages.length - 1 - i];
+                  if (questionId != null) _builtChatIds.add(message['id'] as int);
                   return Padding(
-                    key: ValueKey(message['id']),
+                    key: message['id'] == questionId ? questionTarget : ValueKey(message['id']),
                     padding: const EdgeInsets.only(bottom: 18),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,

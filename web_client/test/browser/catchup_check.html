@@ -1,0 +1,69 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- Serve this page and web/catchup*.js at the same localhost origin. No devices needed. -->
+<button id="test">Test catch-up</button>
+<pre id="result"></pre>
+<script src="/catchup.js"></script>
+<script>
+const button = document.getElementById('test');
+const result = document.getElementById('result');
+const log = text => result.textContent += text+'\n';
+button.onclick = async () => {
+  button.disabled = true;
+  const ctx = new AudioContext();
+  const sender = new RTCPeerConnection(), receiver = new RTCPeerConnection();
+  const api = window.mmrCatchUp;
+  const check = (v,msg) => { if (!v) throw Error(msg); };
+  try {
+    // A silent WebRTC track arrives through a real loopback PeerConnection.
+    const silent = ctx.createMediaStreamDestination().stream;
+    sender.addTrack(silent.getAudioTracks()[0],silent);
+    const remote = new Promise(resolve => {
+      receiver.ontrack = event => resolve(new MediaStream([event.track]));
+    });
+    const gather = async (pc,description) => {
+      await pc.setLocalDescription(description);
+      if (pc.iceGatheringState !== 'complete') {
+        await new Promise(resolve => {
+          pc.onicegatheringstatechange = () => {
+            if (pc.iceGatheringState === 'complete') resolve();
+          };
+        });
+      }
+      return pc.localDescription;
+    };
+    await receiver.setRemoteDescription(await gather(sender,await sender.createOffer()));
+    await sender.setRemoteDescription(await gather(receiver,await receiver.createAnswer()));
+    const stream = await remote;
+    const sync = () => JSON.parse(api.sync(true,[stream],0));
+    const wait = async condition => {
+      for (let i=0;i<140;i++) {
+        const s=sync();
+        check(!s.problem,s.problem);
+        if (condition(s)) return s;
+        await new Promise(resolve => setTimeout(resolve,100));
+      }
+      throw Error('timed out');
+    };
+    const s = await wait(s => s.bytes>=12000);
+    log('encoded='+s.bytes+' duration='+(s.end-s.first));
+    api.play(s.first,2,0,false);
+    await wait(x => x.cursor>s.first+1300);
+    api.stopPlayer();
+    check(!sync().playing,'pause');
+    api.play(s.first+1000,3,0,false);
+    await wait(x => x.caught);
+    api.reset();
+    const after = JSON.parse(api.sync(false,[],0));
+    check(after.bytes===0 && after.first===-1 && !after.playing,'revoke');
+    log('end:ok');
+  } catch (e) { log('end:'+e); }
+  finally {
+    api.reset();
+    sender.close();
+    receiver.close();
+    await ctx.close();
+    button.disabled = false;
+  }
+};
+</script>

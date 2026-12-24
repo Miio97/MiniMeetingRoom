@@ -398,6 +398,29 @@ public final class AudioCallController implements AutoCloseable {
     }
 
     private volatile boolean background;
+    private volatile client.assistant.LocalSpeech speech;
+    private volatile boolean listenRemote, listenMic;
+    private volatile client.catchup.OpusReplay catchUp;
+    private volatile boolean listeningBack;
+
+    public void catchUp(client.catchup.OpusReplay next, boolean listening) {
+        var previous = catchUp;
+        catchUp = next;
+        listeningBack = listening;
+        if (previous != next && background && entered && !closed.get()) scheduleReceive();
+    }
+
+    public CompletableFuture<Void> muteForReplay() {
+        resumeMic = false;
+        return microphone.stop(active, () -> submit(() -> { stop(true, true); return null; }));
+    }
+    public void assistant(client.assistant.LocalSpeech next, boolean remote, boolean mic) {
+        boolean changed = listenRemote != remote;
+        listenRemote = remote;
+        listenMic = mic;
+        speech = next;
+        if (changed && entered && !closed.get()) scheduleReceive();
+    }
     private volatile boolean resumeMic;
 
     void hostStopped() {
@@ -465,7 +488,7 @@ public final class AudioCallController implements AutoCloseable {
     }
 
     private void wanted() {
-        if (background || !microphone.wanted() || closed.get()) throw new CancellationException();
+        if (background || listeningBack || !microphone.wanted() || closed.get()) throw new CancellationException();
     }
 
     private void start() throws Exception {
@@ -489,6 +512,11 @@ public final class AudioCallController implements AutoCloseable {
             if (!canReusePublisher()) {
                 releaseRetained(true);
                 capture = sessions.create(headless, true, selectedMicrophone, null);
+                capture.voiceInput = pcm -> {
+                    var engine = speech;
+                    if (engine != null && listenMic && active && controlConnected && !background)
+                        engine.offer("", pcm, 16, 48000, 1, pcm.length / 2);
+                };
             }
             if (capture != null) {
                 capture.aiNoiseSuppression(saved.aiNoiseSuppression());
@@ -711,7 +739,11 @@ public final class AudioCallController implements AutoCloseable {
     }
 
     private void synchronize() throws Exception {
-        if (!controlConnected || background && !DirectMedia.enabled(signaling)) return;
+        if (!controlConnected) return;
+        if (background && !DirectMedia.enabled(signaling)) {
+            if (listenRemote || catchUp != null) scheduleReceive();
+            return;
+        }
         RoomSnapshot snapshot = room.get();
         if (snapshot == null) {
             disconnect();
@@ -814,7 +846,7 @@ public final class AudioCallController implements AutoCloseable {
         if (receiveReset.getAndSet(false)) disposeReceived();
         if (!controlConnected || closed.get()) return;
         RoomSnapshot snapshot = room.get();
-        if (snapshot == null || background && !DirectMedia.enabled(signaling)) {
+        if (snapshot == null || background && !listenRemote && catchUp == null && !DirectMedia.enabled(signaling)) {
             disposeReceived();
             return;
         }
@@ -883,6 +915,15 @@ public final class AudioCallController implements AutoCloseable {
                                                 source.getKey(), ignored -> new AtomicLong())
                                         .addAndGet(count);
                             });
+            peer.silenceLive = () -> listeningBack || background;
+            peer.voiceOutput = (data, bits, rate, channels, frames) -> {
+                var replay = catchUp;
+                if (replay != null && controlConnected && !closed.get())
+                    replay.offer(peer, data, bits, rate, channels, frames, personVolume(source.getKey()));
+                var engine = speech;
+                if (engine != null && listenRemote && controlConnected)
+                    engine.offer(source.getKey(), data, bits, rate, channels, frames);
+            };
             String transport = null;
             try {
                 JsonObject body = new JsonObject();

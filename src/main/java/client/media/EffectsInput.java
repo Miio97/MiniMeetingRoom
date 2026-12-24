@@ -33,7 +33,7 @@ final class EffectsInput implements VideoInput, VideoTrackSink {
     private Trigger trigger = new Trigger();
     private BufferedImage image, backdrop, original;
     private byte[] pixels;
-    private volatile long retryAfter;
+    private volatile long retryAfter, nextCheck;
 
     EffectsInput(PeerConnectionFactory factory, VideoInput input, CameraEffects effects, BooleanSupplier permission) {
         this.input = input;
@@ -54,12 +54,15 @@ final class EffectsInput implements VideoInput, VideoTrackSink {
             if (closed.get()) return;
             Settings settings = effects.settings();
             boolean allowed = permission.getAsBoolean();
-            if (!settings.active(allowed)) {
+            boolean face = effects.checkFace, palm = effects.checkPalm;
+            if (!settings.active(allowed) && !face && !palm) {
                 output.pushFrame(frame);
                 return;
             }
             long now = System.nanoTime() / 1_000_000;
-            if ((settings.face(allowed) || settings.pose(allowed)) && now >= retryAfter && busy.compareAndSet(false, true)) {
+            if ((settings.face(allowed) || settings.pose(allowed) || ((face || palm) && now >= nextCheck))
+                    && now >= retryAfter && busy.compareAndSet(false, true)) {
+                nextCheck = now + 150;
                 try {
                     int w = frame.buffer.getWidth(), h = frame.buffer.getHeight();
                     int sw = Math.min(480, w), sh = Math.max(2, (h * sw / w) & ~1);
@@ -71,7 +74,7 @@ final class EffectsInput implements VideoInput, VideoTrackSink {
                     } finally {
                         if (resize) small.release();
                     }
-                    worker.execute(() -> detect(settings, allowed, rgba, sw, sh, now));
+                    worker.execute(() -> detect(settings, allowed, rgba, sw, sh, now, face, palm));
                 } catch (Exception e) {
                     busy.set(false);
                     throw e;
@@ -89,7 +92,7 @@ final class EffectsInput implements VideoInput, VideoTrackSink {
         }
     }
 
-    private void detect(Settings settings, boolean allowed, byte[] rgba, int w, int h, long now) {
+    private void detect(Settings settings, boolean allowed, byte[] rgba, int w, int h, long now, boolean face, boolean palm) {
         try {
             boolean mask = settings.background() != null;
             if (detector != null && masking != mask) {
@@ -98,7 +101,13 @@ final class EffectsInput implements VideoInput, VideoTrackSink {
             }
             if (detector == null) detector = new MediaPipe(mask);
             masking = mask;
-            var detection = detector.detect(rgba, w, h, settings.hands(allowed), settings.pose(allowed), settings.face(allowed));
+            var detection = detector.detect(rgba, w, h, palm || settings.hands(allowed),
+                    settings.pose(allowed), face || settings.face(allowed));
+            if ((face || palm) && !closed.get() && face == effects.checkFace && palm == effects.checkPalm) {
+                boolean open = detection.hands().stream().anyMatch(hand ->
+                        "Open_Palm".equals(hand.gesture()) && hand.score() >= .65);
+                effects.observation = new client.assistant.Assistant.Frame(now, detection.face() != null, open);
+            }
             if (latest == null || latest.settings != settings || !allowed || now - latest.captured > 350)
                 trigger = new Trigger();
             Sticker sticker = allowed ? trigger.update(settings, detection, now) : null;
@@ -188,6 +197,7 @@ final class EffectsInput implements VideoInput, VideoTrackSink {
 
     @Override public void close() {
         if (!closed.compareAndSet(false, true)) return;
+        effects.observation = null;
         camera.removeSink(this);
         camera.dispose();
         input.close();

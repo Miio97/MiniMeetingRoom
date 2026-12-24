@@ -44,6 +44,15 @@ public final class SceneManager {
     Parent tabView;
     String tabTitle, tabCode;
     int unread;
+    boolean mentioned;
+    public void clearMention() {
+        if (mentioned) { mentioned = false; refreshTabs(); }
+    }
+    public void assistantNotice(String title, String detail, boolean mention, Runnable action) {
+        if (closing) return;
+        if (roomTab) tabs.assistantNotice(this, title, detail, mention, action);
+        else notices().show(title, detail, action);
+    }
     private boolean roomTab;
 
     public Parent currentView() {

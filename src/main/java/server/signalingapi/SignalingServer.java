@@ -133,7 +133,7 @@ public final class SignalingServer implements AutoCloseable {
                     "HAND_SET", "HAND_LOWER", "REACTION_SEND",
                     "GAME_OPEN", "GAME_START", "GAME_CLOSE",
                     "WB_STROKE", "WB_UNDO", "WB_ERASE", "WB_CLEAR", "WB_PERMISSION", "WB_TEXT_UPDATE", "DOC_GET", "DOC_SAVE", "INTERACTION_SYNC",
-                    "RECORDING_SYNC", "RECORDING_REQUEST", "RECORDING_PERMISSION", "RECORDING_START",
+                    "RECORDING_SYNC", "RECORDING_CATCHUP", "RECORDING_REQUEST", "RECORDING_PERMISSION", "RECORDING_START",
                     "RECORDING_PAUSE", "RECORDING_RESUME", "RECORDING_STOP");
     private static final java.util.Set<String> DATABASE_GRACE_ACTIONS =
             java.util.Set.of(

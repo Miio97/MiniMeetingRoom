@@ -26,6 +26,8 @@ part 'schedule_quick.dart';
 part 'schedule_view.dart';
 part 'schedule_week.dart';
 part 'meeting_view.dart';
+part 'assistant_view.dart';
+part 'catch_up_view.dart';
 part 'screen_ink_view.dart';
 part 'mini_game.dart';
 part 'game_art.dart';

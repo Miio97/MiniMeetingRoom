@@ -136,6 +136,8 @@ public final class NativeAudioSession implements AutoCloseable {
                 track, false, (data, bits, rate, channels, frames) -> received.accept(frames));
     }
 
+    volatile java.util.function.Consumer<byte[]> voiceInput;
+
     public void push(byte[] pcm) {
         pushPcm(pcm, 1);
     }
@@ -150,6 +152,8 @@ public final class NativeAudioSession implements AutoCloseable {
         for (Peer peer : peers) {
             if (peer.sending && !peer.inputPaused && !peer.closing.get()) {
                 source.pushAudio(pcm, 16, 48000, channels, 480);
+                var listener = voiceInput;
+                if (channels == 1 && listener != null) listener.accept(pcm);
                 client.recording.RecordingAudio.offer(this, pcm, 16, 48000, channels, 480, 1.0);
                 return;
             }
@@ -171,6 +175,8 @@ public final class NativeAudioSession implements AutoCloseable {
         private RTCRtpSender sender;
         private volatile boolean inputPaused;
         private volatile boolean presentationPaused;
+        volatile AudioTrackSink voiceOutput;
+        volatile java.util.function.BooleanSupplier silenceLive;
         private volatile double gain = 1.0;
         private SourceDataLine playbackLine;
         private int playbackRate, playbackChannels;
@@ -195,10 +201,14 @@ public final class NativeAudioSession implements AutoCloseable {
 
             this.binding =
                     (data, bits, rate, channels, frames) -> {
+                        var listener = voiceOutput;
+                        if (!closing.get() && listener != null && frames > 0)
+                            listener.onData(data, bits, rate, channels, frames);
                         if (!closing.get() && !presentationPaused && frames > 0) {
                             if (!publisher) client.recording.RecordingAudio.offer(this, data, bits, rate, channels, frames, gain);
                             sink.onData(data, bits, rate, channels, frames);
-                            if (physicalPlayback && !publisher) {
+                            var muted = silenceLive;
+                            if (physicalPlayback && !publisher && (muted == null || !muted.getAsBoolean())) {
                                 writeScaledPcm(data, bits, rate, channels, frames);
                             }
                         }
