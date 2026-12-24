@@ -61,6 +61,10 @@ public final class ScreenCallController implements AutoCloseable {
     private final AtomicBoolean sourcesQueued = new AtomicBoolean();
     private volatile boolean background;
 
+    public void catchUp(client.catchup.OpusReplay replay, boolean listening) {
+        systemAudio.catchUp(replay, listening);
+    }
+
     public boolean receivingAudio() { return systemAudio.receivingAudio(); }
 
     void roomFocus(boolean focused) {
@@ -284,6 +288,8 @@ public final class ScreenCallController implements AutoCloseable {
                     });
     }
 
+    public boolean sharingNow() { return active && !closed.get(); }
+
     public ReadOnlyBooleanProperty requestedProperty() {
         return requested.getReadOnlyProperty();
     }
@@ -326,6 +332,14 @@ public final class ScreenCallController implements AutoCloseable {
 
     public CompletableFuture<Void> closeComplete() {
         return closeComplete;
+    }
+
+    /** Identity changes when the sender switches source or a new subscription replaces it. */
+    public Object scanSource(String participant) {
+        if (closed.get() || !entered || !controlConnected || background) return null;
+        if (participant.equals(self.get())) return publishedFrame() == null ? null : selectedSource;
+        var sub = subscriptions.get(participant);
+        return sub == null || sub.peer().presentationPaused() ? null : sub;
     }
 
     public VideoFrameMailbox frames(String participant) {

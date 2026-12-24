@@ -27,6 +27,7 @@ public class IconButton extends Button {
                             "mic-off",
                             "M9 5a3 3 0 0 1 6 0v7 M5 10v2a7 7 0 0 0 12 5 M12 19v3 M8 22h8 M2 2l20"
                                     + " 20"),
+                    Map.entry("scan", "M3 8V3h5 M16 3h5v5 M21 16v5h-5 M8 21H3v-5 M3 12h18 M8 8h8 M8 16h8"),
                     Map.entry("camera", "M3 6h12v12H3z M15 10l6-4v12l-6-4z"),
                     Map.entry("effects", "M9 4L11 10L17 12L11 14L9 20L7 14L1 12L7 10Z M18 2V8 M15 5H21 M19 16V22 M16 19H22"),
                     Map.entry("camera-off", "M3 6h12v12H3z M15 10l6-4v12l-6-4 M2 2l20 20"),

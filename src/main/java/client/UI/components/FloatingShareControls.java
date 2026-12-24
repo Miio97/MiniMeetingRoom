@@ -132,6 +132,10 @@ public final class FloatingShareControls implements AutoCloseable {
         }));
     }
 
+    private java.util.function.Consumer<Window> scanAction;
+
+    public void setScanAction(java.util.function.Consumer<Window> action) { scanAction = action; }
+
     private ContextMenu operationMenu(Runnable stop, Runnable showMeeting) {
         var menu = new ContextMenu(); menu.getStyleClass().add("share-menu");
         var pause = new MenuItem(controller.sharingPausedProperty().get() ? "Tiếp tục chia sẻ" : "Tạm dừng chia sẻ", ShareUi.icon("pause"));
@@ -155,6 +159,12 @@ public final class FloatingShareControls implements AutoCloseable {
         var meeting = new MenuItem("Về cuộc họp", ShareUi.icon("meeting")); meeting.setOnAction(e -> showMeeting.run());
         var finish = new MenuItem("Dừng chia sẻ", ShareUi.icon("stop")); finish.getStyleClass().add("share-danger"); finish.setOnAction(e -> stop.run());
         menu.getItems().add(pause);
+        if (scanAction != null) {
+            var scan = new MenuItem("Quét nội dung", IconButton.icon("scan"));
+            scan.setDisable(controller.sharingPausedProperty().get());
+            scan.setOnAction(e -> scanAction.accept(toolbar));
+            menu.getItems().add(scan);
+        }
         if (session != null) menu.getItems().add(everyone);
         menu.getItems().addAll(hide, settings, meeting, new SeparatorMenuItem(), finish);
         return menu;

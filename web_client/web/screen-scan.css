@@ -1,0 +1,39 @@
+.mmr-scan {
+  --panel:#fff; --text:#202733; --line:#d8e1df; --sub:#546762;
+  --action:#087658; --on-action:white; --soft:#eaf7f1;
+  color-scheme:light; font:15px/1.4 system-ui,sans-serif;
+  width:min(1130px,95vw); height:min(740px,94dvh);
+  padding:18px; background:var(--panel); color:var(--text);
+  border:1px solid var(--line); border-radius:18px; box-sizing:border-box;
+}
+.mmr-scan.dark {
+  color-scheme:dark; --panel:#102b25; --text:#f2fff8; --sub:#b9d5cc; --line:#355148;
+  --action:#c5f875; --on-action:#123121; --soft:#23483e;
+}
+.mmr-scan::backdrop { background:#061717a6; }
+.mmr-scan[open], .mmr-scan aside { display:flex; flex-direction:column; gap:12px; }
+.mmr-scan header, .mmr-scan .tools { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.mmr-scan header { justify-content:space-between; font-size:18px; }
+.mmr-scan button, .mmr-scan textarea {
+  background:var(--panel); color:inherit; border:1px solid var(--line); font:inherit;
+  border-radius:10px; padding:9px 12px; box-sizing:border-box;
+}
+.mmr-scan button { cursor:pointer; font-size:14px; font-weight:600; }
+.mmr-scan button:disabled { opacity:.52; cursor:default; }
+.mmr-scan button:enabled:hover, .mmr-scan button[aria-pressed=true] { background:var(--soft); border-color:var(--action); }
+.mmr-scan button.primary, .mmr-scan button.primary:enabled:hover { background:var(--action); color:var(--on-action); border-color:transparent; }
+.mmr-scan .body { flex:1; min-height:0; display:grid; gap:16px; grid-template-columns:minmax(0,1fr) minmax(285px,33%); grid-template-rows:minmax(0,1fr); }
+.mmr-scan .photo { display:flex; align-items:center; justify-content:center; background:#091915; border-radius:12px; overflow:hidden; }
+.mmr-scan canvas { max-width:100%; max-height:100%; object-fit:contain; cursor:crosshair; touch-action:none; }
+.mmr-scan aside { min-height:0; overflow:auto; }
+.mmr-scan .results { display:grid; grid-template-columns:minmax(0,1fr); gap:5px; max-height:33%; overflow:auto; }
+.mmr-scan .results button { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; min-height:39px; }
+.mmr-scan .status, .mmr-scan .privacy { font-size:14px; color:var(--sub); margin:0; }
+.mmr-scan textarea { width:100%; flex:1; min-height:90px; resize:none; user-select:text; }
+.mmr-scan textarea[wrap=off] { font-family:Consolas,monospace; }
+@media (max-width:760px), (max-height:500px) {
+  .mmr-scan { padding:10px; }
+  .mmr-scan[open], .mmr-scan aside { gap:7px; }
+  .mmr-scan button { padding:6px 8px; font-size:13px; }
+  .mmr-scan .body { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(150px,46%) minmax(220px,1fr); gap:8px; overflow:auto; }
+}

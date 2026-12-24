@@ -56,11 +56,28 @@ function expressions(scores, l, r, nose, aspect, now) {
   return labels;
 }
 
-self.onmessage = async ({data: {image, hands, facial, background, timestamp}}) => {
+self.onmessage = async ({data: {image, hands, facial, background, timestamp, assistant}}) => {
   try {
     const {FilesetResolver, GestureRecognizer, PoseLandmarker, FaceLandmarker} = await vision;
     const runningMode = timestamp == null ? 'IMAGE' : 'VIDEO';
     wasm ??= await FilesetResolver.forVisionTasks(new URL('models/wasm', self.location).href);
+    if (assistant) {
+      let present = false, palm = false;
+      if (facial) {
+        face ??= await FaceLandmarker.createFromOptions(wasm, {
+          baseOptions: model('face_landmarker'), numFaces: 1, runningMode
+        });
+        present = face.detect(image).faceLandmarks.length > 0;
+      }
+      if (hands) {
+        gestures ??= await GestureRecognizer.createFromOptions(wasm, {
+          baseOptions: model('gesture_recognizer'), numHands: 2, runningMode
+        });
+        palm = gestures.recognize(image).gestures.some(([g]) => g?.categoryName === 'Open_Palm' && g.score >= .65);
+      }
+      self.postMessage({present, palm});
+      return;
+    }
     if (facial) {
       face ??= await FaceLandmarker.createFromOptions(wasm, {
         baseOptions:model('face_landmarker'), numFaces:1, runningMode, outputFaceBlendshapes:true

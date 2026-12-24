@@ -111,7 +111,8 @@ public final class SettingsScreen extends Workspace {
                 Ui.label("Chọn chế độ hiển thị cho MiniMeeting.", "muted"), theme);
         var notifications = sheet(Ui.label("Thông báo", "section-title"),
                 Ui.button("Quản lý thông báo", "secondary", () -> InboxView.open(manager, true)));
-        var left = Ui.column(16, appearance, notifications);
+        var left = Ui.column(16, appearance, notifications,
+                Ui.button("Trợ lý thông minh", "secondary", () -> MeetingAssistant.settings(manager, null)));
         var preview = new javafx.scene.image.ImageView();
         preview.setFitHeight(144);
         preview.setFitWidth(208);

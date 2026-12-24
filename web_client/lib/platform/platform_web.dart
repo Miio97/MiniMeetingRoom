@@ -15,6 +15,77 @@ import '../signaling/signaling_client.dart';
 
 part 'browser_files.dart';
 
+@JS('mmrCatchUp.sync')
+external String _replaySync(bool enabled, JSArray<web.MediaStream> streams, double volume);
+@JS('mmrCatchUp.play')
+external void _playReplay(int time, double speed, double volume, bool trim, String speaker);
+void replayPlay(int time, double speed, double volume, bool trim) =>
+    _playReplay(time, speed, volume, trim, BrowserVideo.outputId);
+@JS('mmrCatchUp.stopPlayer')
+external void replayPause();
+@JS('mmrCatchUp.reset')
+external void _resetReplay();
+
+JsonMap replaySync(MeetingMedia media, bool record, bool listening, double volume) {
+  if (media is! BrowserMedia) return {};
+  media._listen(record, replay: true);
+  media._setPlayback(listening);
+  final streams = <web.MediaStream>[];
+  if (record) {
+    for (final peer in media._subscribers.values) {
+      if ((peer.kind == 'AUDIO' || peer.kind == 'SCREEN_AUDIO') && peer.stream != null) {
+        streams.add(peer.stream!);
+      }
+    }
+  }
+  return jsonDecode(_replaySync(record, streams.toJS, volume)) as JsonMap;
+}
+
+void replayReset(MeetingMedia media) {
+  if (media is BrowserMedia) {
+    media._listen(false, replay: true);
+    media._setPlayback(false);
+    _resetReplay();
+  }
+}
+
+@JS('mmrAssistant.notice')
+external void assistantNotice(String room, String text, bool mention, bool desktop);
+@JS('mmrAssistant.sync')
+external String _assistantSync(web.MediaStream? camera, bool face, bool palm,
+    bool listen, web.MediaStream? mic, JSArray<web.MediaStream> sources);
+@JS('mmrAssistant.startLocal')
+external JSPromise<JSBoolean> _startLocalGestures(String id);
+@JS('mmrAssistant.stopLocal')
+external void stopLocalGestures();
+@JS('mmrAssistant.reset')
+external void _resetAssistant();
+@JS('mmrAssistant.camera')
+external void _assistantCamera(web.MediaStream output, web.MediaStream raw);
+
+Future<bool> startLocalGestures(String id) async =>
+    (await _startLocalGestures(id).toDart).toDart;
+
+void assistantReset(MeetingMedia media) {
+  if (media is BrowserMedia) media._listen(false);
+  _resetAssistant();
+}
+
+JsonMap assistantSync(MeetingMedia media, bool face, bool palm, bool remote, bool mic) {
+  if (media is! BrowserMedia) return {};
+  final streams = <web.MediaStream>[];
+  if (remote) {
+    for (final p in media._subscribers.values) {
+      if (p.kind == 'AUDIO' && p.stream != null) streams.add(p.stream!);
+    }
+  }
+  final result = jsonDecode(_assistantSync(
+      media._publishers['VIDEO']?.stream, face, palm, remote || mic,
+      mic ? media._publishers['AUDIO']?.stream : null, streams.toJS)) as JsonMap;
+  media._listen(remote && result['voice'] == 'ready');
+  return result;
+}
+
 @JS('mmrEffects.camera')
 external JSPromise<web.MediaStream> _cameraWithEffects(web.MediaStream stream);
 @JS('mmrUsesTurn')
@@ -654,7 +725,8 @@ class BrowserMedia extends MeetingMedia {
   }
 
   @override
-  List<MediaFeed> get feeds => List.unmodifiable(_feeds.values);
+  List<MediaFeed> get feeds => List.unmodifiable(_feeds.values.where((f) =>
+      (_foreground && !_listeningBack) || (f.kind != 'AUDIO' && f.kind != 'SCREEN_AUDIO')));
   @override
   Set<String> get publishing => Set.unmodifiable(_publishers.keys);
   @override
@@ -710,6 +782,51 @@ class BrowserMedia extends MeetingMedia {
   }
 
   bool _foreground = true;
+  bool _backgroundSpeech = false, _replay = false, _listeningBack = false;
+  bool _keep(String kind) => (kind == 'AUDIO' && (_backgroundSpeech || _replay)) ||
+      (kind == 'SCREEN_AUDIO' && _replay);
+
+  void _setPlayback(bool listening) {
+    if (_listeningBack == listening) return;
+    _listeningBack = listening;
+    if (listening) {
+      _resumeKinds.remove('AUDIO');
+      _opening.remove('AUDIO')?.close();
+    }
+    _muteLiveElements();
+  }
+
+  // A hidden tab may not get a Flutter frame to dispose the audio widgets.
+  void _muteLiveElements() {
+    final elements = web.document.querySelectorAll('video[data-meeting-audio]');
+    for (int i = 0; i < elements.length; i++) {
+      final element = elements.item(i) as web.HTMLVideoElement;
+      element.muted = !_foreground || _listeningBack;
+    }
+  }
+
+  void _listen(bool enabled, {bool replay = false}) {
+    if ((replay ? _replay : _backgroundSpeech) == enabled || _disposed) return;
+    if (replay) {
+      _replay = enabled;
+    } else {
+      _backgroundSpeech = enabled;
+    }
+    if (_foreground) return;
+    if (!_personal) _focusEpoch++;
+    for (final entry in _subscribers.entries.toList()) {
+      final p = entry.value;
+      if (p.kind != 'AUDIO' && p.kind != 'SCREEN_AUDIO') continue;
+      p.receiving(_keep(p.kind));
+      if (!_keep(p.kind) && !p.direct) {
+        _subscribers.remove(entry.key);
+        _feeds.remove(entry.key);
+        p.close();
+        _unsubscribe(p.kind, [p.transport]);
+      }
+    }
+    if ((_backgroundSpeech || _replay) && _desiredSources != null) unawaited(_reconcile(_desiredSources!));
+  }
   int _focusEpoch = 0;
   final _resumeKinds = <String>{};
   final _opening = <String, _PendingPublisher>{};
@@ -736,20 +853,22 @@ class BrowserMedia extends MeetingMedia {
   @override
   Future<void> roomFocus(bool active) async {
     if (_disposed || _foreground == active) return;
+    if (!active) closeScreenScan();
     _foreground = active;
+    _muteLiveElements();
     final focus = ++_focusEpoch;
     final epoch = _epoch;
     final pending = _pendingReceiver;
     if (pending != null) {
       if (pending.direct) {
-        pending.receiving(active);
+        pending.receiving(active || _keep(pending.kind));
       } else if (!active) {
         pending.close();
         _feeds.remove('${pending.kind}-${pending.participant}');
       }
     }
     for (final peer in _subscribers.values.where((p) => p.direct)) {
-      peer.receiving(active);
+      peer.receiving(active || _keep(peer.kind));
     }
     if (!active) {
       // Detach capture synchronously before any signaling awaits. Screen share
@@ -764,7 +883,7 @@ class BrowserMedia extends MeetingMedia {
       _subscriptionRetry?.cancel();
       final retired = <String, List<String>>{};
       _subscribers.removeWhere((key, peer) {
-        if (peer.direct) return false;
+        if (peer.direct || _keep(peer.kind)) return false;
         peer.close();
         _feeds.remove(key);
         (retired[peer.kind] ??= []).add(peer.transport);
@@ -772,6 +891,7 @@ class BrowserMedia extends MeetingMedia {
       });
       retired.forEach(_unsubscribe);
       notifyListeners();
+      if ((_backgroundSpeech || _replay) && _desiredSources != null) unawaited(_reconcile(_desiredSources!));
       await Future.wait(stops);
     } else {
       if (_desiredSources != null) unawaited(_reconcile(_desiredSources!));
@@ -787,8 +907,9 @@ class BrowserMedia extends MeetingMedia {
 
   @override
   Future<void> toggle(String kind) async {
-    if (_disposed || !_foreground || !_toggling.add(kind)) return;
+    if (_disposed || !_foreground || (kind == 'AUDIO' && _listeningBack) || !_toggling.add(kind)) return;
     try {
+      if (kind == 'VIDEO') stopLocalGestures();
       if (_publishers.containsKey(kind)) {
         await stop(kind);
         return;
@@ -802,7 +923,8 @@ class BrowserMedia extends MeetingMedia {
   Future<void> _publish(String kind, web.MediaStream? retained) async {
     final epoch = _epoch;
     final focus = _focusEpoch;
-    if (_disposed || (!_foreground && (kind != 'SCREEN' || retained == null))) {
+    if (_disposed || (kind == 'AUDIO' && _listeningBack) ||
+        (!_foreground && (kind != 'SCREEN' || retained == null))) {
       _releaseStream(kind, retained);
       return;
     }
@@ -856,7 +978,9 @@ class BrowserMedia extends MeetingMedia {
       pending.stream = stream;
       if (cancelled()) throw const MeetingException('MEDIA_CLOSED');
       if (kind == 'VIDEO' && retained == null) {
+        final rawCamera = stream;
         stream = await _cameraWithEffects(stream).toDart;
+        _assistantCamera(stream, rawCamera);
         pending.stream = stream;
       }
       if (cancelled()) throw const MeetingException('MEDIA_CLOSED');
@@ -1067,7 +1191,7 @@ class BrowserMedia extends MeetingMedia {
 
   void _retrySubscriptions(int epoch) {
     if (epoch != _epoch ||
-        (!_foreground && !_personal) ||
+        (!_foreground && !_personal && !_backgroundSpeech && !_replay) ||
         !signal.connected ||
         _subscriptionRetry?.isActive == true) {
       return;
@@ -1084,7 +1208,7 @@ class BrowserMedia extends MeetingMedia {
   Future<void> _reconcile(JsonMap sources) async {
     // Keep only the latest SFU snapshot while hidden. Direct calls must still
     // answer new offers so the sending peer does not report an ICE failure.
-    if (_disposed || (!_foreground && !_personal)) return;
+    if (_disposed || (!_foreground && !_personal && !_backgroundSpeech && !_replay)) return;
     _latest = sources;
     // A slow ICE offer from the last visit must not block the current visit.
     // A personal call has a single continuous negotiation across visits.
@@ -1101,7 +1225,7 @@ class BrowserMedia extends MeetingMedia {
         final wanted =
             <String, ({String participant, String publication, String kind})>{};
         for (final kind in ['AUDIO', 'SCREEN_AUDIO', 'SCREEN', 'VIDEO']) {
-          if (!_foreground && !_personal) break;
+          if (!_foreground && !_personal && !_keep(kind)) continue;
           final entries = (latest[kind] as JsonMap? ?? {}).entries;
           for (final entry
               in (kind == 'VIDEO'
@@ -1167,7 +1291,8 @@ class BrowserMedia extends MeetingMedia {
           final target = entry.value;
           final direct = target.publication.startsWith('d_');
           bool stale() => epoch != _epoch ||
-              (!direct && (!_foreground || focus != _focusEpoch));
+              (!direct && (focus != _focusEpoch ||
+                  (!_foreground && !_keep(target.kind))));
           if (stale()) break;
           final layer = target.kind == 'VIDEO' && target.participant != _focus
               ? _galleryLayer
@@ -1223,7 +1348,7 @@ class BrowserMedia extends MeetingMedia {
                 event.track.stop();
                 return;
               }
-              event.track.enabled = _foreground;
+              event.track.enabled = _foreground || _keep(target.kind);
               final stream = web.MediaStream([event.track].toJS);
               owned.stream = stream;
               _feeds[entry.key] = MediaFeed(
@@ -1325,6 +1450,7 @@ class BrowserMedia extends MeetingMedia {
 
   @override
   Future<void> reset() async {
+    if (_foreground) closeScreenScan();
     _stopAutoVideo?.callAsFunction();
     _stopAutoVideo = null;
     _network = null;
@@ -1364,6 +1490,28 @@ class BrowserMedia extends MeetingMedia {
   }
 }
 
+@JS('mmrScan')
+external JSObject? get _scanner;
+@JS('mmrScan.open')
+external bool _scanFrame(web.HTMLVideoElement element, bool dark, bool local);
+@JS('mmrScan.reset')
+external void _resetScan();
+
+web.HTMLVideoElement? _sharedVideo;
+
+bool openScreenScan(MediaFeed feed, bool dark) {
+  final video = _sharedVideo;
+  return feed.kind == 'SCREEN' &&
+      video != null &&
+      video.srcObject == feed.stream &&
+      _scanner != null &&
+      _scanFrame(video, dark, feed.local);
+}
+
+void closeScreenScan() {
+  if (_scanner != null) _resetScan();
+}
+
 class BrowserVideo extends StatefulWidget {
   static String outputId = '';
   final MediaFeed feed;
@@ -1386,7 +1534,14 @@ class _BrowserVideoState extends State<BrowserVideo> {
 
   void _bind(web.HTMLVideoElement video) {
     video.autoplay = true;
-    video.muted = widget.feed.local;
+    final remoteAudio = !widget.feed.local &&
+        (widget.feed.kind == 'AUDIO' || widget.feed.kind == 'SCREEN_AUDIO');
+    if (remoteAudio) {
+      video.setAttribute('data-meeting-audio', '');
+    } else {
+      video.removeAttribute('data-meeting-audio');
+    }
+    video.muted = widget.feed.local || (remoteAudio && web.document.hidden);
     video.setAttribute('playsinline', '');
     video.setAttribute('data-meeting-media', widget.feed.id);
     video.setAttribute('data-meeting-local', widget.feed.local.toString());
@@ -1400,6 +1555,17 @@ class _BrowserVideoState extends State<BrowserVideo> {
         widget.feed.aspectRatio?.value = video.videoWidth / video.videoHeight;
       }
     }).toJS;
+    // Personal rooms render a second, smaller preview of the same stream.
+    if (widget.feed.kind == 'SCREEN' &&
+        widget.key == const ValueKey('main-screen-video')) {
+      if (_sharedVideo != video || video.srcObject != widget.feed.stream) {
+        closeScreenScan();
+      }
+      _sharedVideo = video;
+    } else if (_sharedVideo == video) {
+      closeScreenScan();
+      _sharedVideo = null;
+    }
     video.srcObject = widget.feed.stream as web.MediaStream;
     if (!widget.feed.local && BrowserVideo.outputId.isNotEmpty) {
       video
@@ -1420,6 +1586,10 @@ class _BrowserVideoState extends State<BrowserVideo> {
   );
   @override
   void dispose() {
+    if (_sharedVideo != null && _sharedVideo == element) {
+      closeScreenScan();
+      _sharedVideo = null;
+    }
     element?.pause();
     element?.srcObject = null;
     super.dispose();

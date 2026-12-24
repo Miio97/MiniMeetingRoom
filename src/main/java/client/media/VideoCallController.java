@@ -334,7 +334,52 @@ public final class VideoCallController implements AutoCloseable {
         return closeComplete;
     }
 
-    private volatile boolean activeCamera;
+    private volatile boolean activeCamera, gestureOnly;
+    private final java.util.concurrent.atomic.AtomicLong gestureRequest = new java.util.concurrent.atomic.AtomicLong();
+
+    public boolean gestureOnly() { return gestureOnly; }
+
+    /** This capture never enters the preview/publish path, including on tab resume. */
+    public CompletableFuture<Void> startGestures() {
+        long request = gestureRequest.incrementAndGet();
+        java.util.function.BooleanSupplier wanted = () -> request == gestureRequest.get()
+                && !closed.get() && !background && controlConnected && inMeeting && !activeCamera
+                && !cameraSwitch.pending() && !cameraSwitch.wanted() && effects.checkPalm;
+        // One-shot permission from the local capture dialog must not grant future publishing access.
+        return submitTo(discovery, () -> {
+                    requireWanted(wanted);
+                    var device = CameraSelection.choose(CameraSelection.physicalDevices(deviceProvider.get()),
+                            cameraConsent.read().preferredDevice());
+                    return java.util.Map.entry(device, CameraFormats.read(device));
+                }).orTimeout(10, TimeUnit.SECONDS).thenCompose(choice -> submit(() -> {
+                    requireWanted(wanted);
+                    stopLocalCamera();
+                    try {
+                        if (nativeSession == null) nativeSession = new NativeVideoSession();
+                        input = nativeSession.withEffects(new CameraVideoInput(choice.getKey(), choice.getValue()),
+                                effects, () -> false);
+                        input.start();
+                        inputStarted = true;
+                        gestureOnly = true;
+                        requireWanted(wanted);
+                    } catch (Exception | LinkageError e) {
+                        stopLocalCamera();
+                        throw e;
+                    }
+                    return null;
+                }));
+    }
+
+    public void stopGestures() {
+        gestureRequest.incrementAndGet();
+        if (gestureOnly) submit(() -> { if (gestureOnly) stopLocalCamera(); return null; });
+    }
+
+    public CompletableFuture<Void> privacyStop() {
+        gestureRequest.incrementAndGet();
+        resumeCamera = false;
+        return cameraSwitch.stop(activeCamera || gestureOnly, this::stopCamera);
+    }
     private long publishedAt;
     private boolean cameraRequestConfirmed;
     private NativeVideoSession nativeSession;
@@ -532,6 +577,7 @@ public final class VideoCallController implements AutoCloseable {
         // A previous release may have failed while the native queue was full.
         // Re-submit a stop on retry, preserving the user's original intent.
         if (focused && !background) return CompletableFuture.completedFuture(null);
+        if (!focused) gestureRequest.incrementAndGet();
         if (!focused && !background) resumeCamera = cameraSwitch.suspendForTab() && controlConnected;
         background = !focused;
         var sound = audio.roomFocus(focused);
@@ -918,6 +964,7 @@ public final class VideoCallController implements AutoCloseable {
     }
 
     private void stopLocalCamera() {
+        gestureOnly = false;
         activeCamera = false;
         publishedAt = 0;
         cameraRequestConfirmed = false;

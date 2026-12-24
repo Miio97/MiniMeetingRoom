@@ -1,0 +1,103 @@
+<!doctype html>
+<meta charset="utf-8">
+<base href="../../web/">
+<link rel="stylesheet" href="screen-scan.css">
+<script src="screen-scan.js"></script>
+<body><pre id="check">Running</pre>
+<script>
+(async () => {
+  const wait = async condition => {
+    for (let i=0; i<500; i++) {
+      if (condition()) return;
+      await new Promise(r => setTimeout(r,50));
+    }
+    throw Error('Timeout');
+  };
+  const check = (value, label) => { if (!value) throw Error(label); };
+  const source = document.createElement('canvas');
+  source.width = 1280; source.height = 720;
+  const ctx = source.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0,0,1280,720);
+  ctx.fillStyle = '#000'; ctx.font = '43px Arial';
+  ctx.fillText('Điểm danh lớp học mạng máy tính',55,90);
+  ctx.fillText('https://example.org/class',55,165);
+  ctx.fillText('teacher@example.org   0901 234 567',55,232);
+  ctx.font = '33px Consolas';
+  ctx.fillText('int main() {',55,480);
+  ctx.fillText('    return 0;',55,540);
+  ctx.fillText('}',55,600);
+  // QRCodeWriter, 25x25, one little-endian row per integer. Test data only.
+  [[33374847, 17152833, 24448605, 24410973, 24450141, 17102145, 33379711, 83968, 11157471, 9054774, 27910985, 17684009, 30866398, 11078803, 29140553, 18859421, 6257653, 3260160, 30738303, 19994689, 14679389, 32934749, 23118173, 20667713, 33453951],
+   [33324415, 17136193, 24437085, 24398173, 24450909, 17049153, 33379711, 89088, 24350031, 17689017, 5467727, 15351486, 2948729, 14487946, 16086978, 11243189, 8332488, 9517312, 32883327, 20027457, 33507421, 26206045, 10053981, 5828929, 30598527]].forEach((rows,i) =>
+    rows.forEach((row,y) => {
+      for(let x=0;x<25;x++) if (row & (1<<x)) ctx.fillRect(942+x*7,77+y*7+350*i,7,7);
+    }));
+  const video = document.createElement('video');
+  video.muted = true;
+  video.width = 320;
+  document.body.append(video);
+  const stream = video.srcObject = source.captureStream(5);
+  ctx.fillRect(0,0,1,1);
+  stream.getVideoTracks()[0].requestFrame();
+  await video.play();
+  const get = selector => document.querySelector('.mmr-scan ' + selector);
+  check(mmrScan.open(video,false,false),'frame unavailable');
+  check(get('canvas').width === 1280 && !get('.results').children.length,'freeze before mode');
+  ctx.fillStyle = 'white'; ctx.fillRect(0,0,1280,720);
+  stream.getVideoTracks()[0].requestFrame();
+  const pixel = document.createElement('canvas').getContext('2d', {willReadFrequently:true});
+  await wait(() => {
+    pixel.drawImage(video,0,0);
+    return pixel.getImageData(0,0,1,1).data[0] > 245;
+  });
+  const done = () => wait(() => !get('.retry').disabled);
+  get('.qr').click();
+  await done();
+  const list = get('.results');
+  check(list.children.length === 2,'two frozen QR codes');
+  check(!list.textContent.includes('test-only') && !get('textarea').value,'hide password');
+  const button = label => Array.from(list.children).find(b=>b.textContent.includes(label));
+  button('Website').click();
+  check(!get('.open').hidden && get('textarea').value === 'https://example.org/check-in','URL action');
+  button('Wi-Fi').click();
+  check(get('.open').hidden && get('textarea').value.includes('test-only'),'wifi selected');
+  for(const bad of ['javascript:alert(0)','https://someone@host.test','file:///test']) {
+    get('textarea').value = bad;
+    get('textarea').dispatchEvent(new Event('input'));
+    check(get('.open').hidden,'blocked scheme or credentials');
+  }
+  const canvas = get('canvas');
+  const rect = canvas.getBoundingClientRect();
+  check(Math.abs(rect.width/rect.height-16/9)<.01,'canvas aspect');
+  canvas.setPointerCapture = () => {};
+  function drag(x,y,dx,dy) {
+    const at = (x,y) => ({clientX:rect.x+x*rect.width/1280,clientY:rect.y+y*rect.height/720,button:0,isPrimary:true});
+    canvas.onpointerdown(at(x,y));
+    canvas.onpointerup(at(x+dx,y+dy));
+  }
+  get('.crop').click(); drag(880,10,350,340);
+  await done();
+  check(list.children.length===1 && button('Website'),'QR crop');
+  get('.ocr').click();
+  await done();
+  check(get('textarea').value.includes('lớp học') && button('Website'),'Vietnamese + URL');
+  get('.crop').click(); drag(0,0,825,340);
+  await done();
+  check(button('Email') && button('Điện thoại'),'OCR crop + reuse');
+  drag(50,40,120,60);
+  const output = get('textarea');
+  check(output.value.slice(output.selectionStart, output.selectionEnd).includes('Điểm'),'word selection');
+  get('.retry').click();
+  await done();
+  check(!output.value && !list.children.length,'retry uses latest frame');
+  get('.close').click();
+  check(!canvas.width && !document.querySelector('.mmr-scan'),'release');
+  check(mmrScan.open(video,true,true) && !get('.privacy').hidden,'presenter');
+  get('.ocr').click();
+  video.srcObject = null;
+  await wait(()=>!document.querySelector('.mmr-scan'));
+  mmrScan.reset();
+  stream.getTracks().forEach(t=>t.stop());
+  document.getElementById('check').textContent='OK';
+})().catch(e => document.getElementById('check').textContent='ERROR '+e.message);
+</script>

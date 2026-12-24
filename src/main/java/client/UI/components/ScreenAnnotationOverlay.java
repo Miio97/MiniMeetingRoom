@@ -116,6 +116,7 @@ public final class ScreenAnnotationOverlay extends StackPane
         bar.getStyleClass().add("screen-annot-bar");
         bar.setMaxSize(USE_PREF_SIZE, USE_PREF_SIZE);
         StackPane.setAlignment(bar, Pos.TOP_RIGHT);
+        if (!desktopSurface) StackPane.setMargin(bar, new javafx.geometry.Insets(0,58,0,0));
 
         getChildren().addAll(canvas, preview, bar);
         model.addListener(this);

@@ -241,6 +241,9 @@ class _DeviceSettingsState extends State<_DeviceSettings> {
               style: TextStyle(color: _muted(context), fontSize: 13),
             ),
             const SizedBox(height: 16),
+            if (!widget.prejoin) _assistantButton(context, widget.app),
+            if (!widget.prejoin && widget.app.room != null)
+              _catchUpButton(context, widget.app),
             if (loading) const LinearProgressIndicator(),
             if (error != null)
               Padding(
@@ -325,6 +328,9 @@ class _DeviceSettingsState extends State<_DeviceSettings> {
               style: TextStyle(color: _muted(context), fontSize: 13),
             ),
             const SizedBox(height: 16),
+            if (!widget.prejoin) _assistantButton(context, widget.app),
+            if (!widget.prejoin && widget.app.room != null)
+              _catchUpButton(context, widget.app),
             if (loading) const LinearProgressIndicator(),
             if (error != null)
               Padding(

@@ -6,6 +6,8 @@ $previousWebPassword = $env:MMR_WEB_KEYSTORE_PASSWORD
 Push-Location -LiteralPath $projectRoot
 try {
     if (-not $SkipWebBuild) {
+        & java scripts/PrepareScanner.java web
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot prepare the offline scanner.' }
         & java scripts/PrepareEffects.java web
         if ($LASTEXITCODE -ne 0) { throw 'Cannot prepare camera effects.' }
         Push-Location -LiteralPath (Join-Path $projectRoot 'web_client')

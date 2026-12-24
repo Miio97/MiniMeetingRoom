@@ -43,6 +43,9 @@ public final class MeetingScreen extends BorderPane {
 
     private final client.network.NetworkMonitor network;
     private final ChatPanel chatPanel;
+    private MeetingAssistant assistant;
+    private CatchUpBar catchUp;
+    public void remindSharing() { if (assistant != null) assistant.remindSharing(); }
     private final ObservableList<common.meeting.Participant> managedPeople =
             FXCollections.observableArrayList();
     private ParticipantPanel participantPanel;
@@ -142,6 +145,9 @@ public final class MeetingScreen extends BorderPane {
             new client.meeting.MeetingSession.ChatListener() {
                 @Override
                 public void onChatMessage(common.chat.ChatMessage m) {}
+                @Override public void onChatCleared() {
+                    Platform.runLater(() -> { if (!disposed && assistant != null) assistant.clearQuestions(); });
+                }
 
                 @Override
                 public void onChatMessage(common.chat.ChatMessage m, String nonce) {
@@ -165,6 +171,8 @@ public final class MeetingScreen extends BorderPane {
     private void connectionState(client.meeting.MeetingSession.State state) {
         if (disposed) return;
         boolean waiting = state == client.meeting.MeetingSession.State.RECONNECTING;
+        if (waiting) dismissScan();
+        if (catchUp != null) catchUp.connection(waiting);
         controls.mic.setDisable(waiting);
         controls.share.setDisable(waiting);
         controls.devicePicker(true).setDisable(waiting);
@@ -215,6 +223,30 @@ public final class MeetingScreen extends BorderPane {
     private FloatingShareControls floatingShare;
     private javafx.scene.image.ImageView screenImage;
     private ScreenAnnotationOverlay screenOverlay;
+    private client.scan.ScreenReader screenReader;
+    private ScreenScanDialog scanDialog;
+
+    private void dismissScan() {
+        if (scanDialog != null) scanDialog.close();
+        scanDialog = null;
+    }
+
+    private void openScan(String owner, javafx.stage.Window parent) {
+        if (disposed || reconnecting || (scanDialog != null && scanDialog.showing())) return;
+        var controller = mediaController.screen();
+        Object source = controller.scanSource(owner);
+        if (source != null) {
+            if (screenReader == null) screenReader = new client.scan.ScreenReader();
+            scanDialog = new ScreenScanDialog(parent, screenReader,
+                    () -> owner.equals(mediaSelf) ? controller.publishedFrame() : controller.frames(owner).imageProperty().get(),
+                    () -> !disposed && !reconnecting && activeLayoutKey != null &&
+                            owner.equals(activeLayoutKey.screenOwner()) && controller.scanSource(owner) == source,
+                    () -> scanDialog = null);
+            if (scanDialog.show()) return;
+            scanDialog = null;
+        }
+        toasts.warning("Chưa có hình ảnh chia sẻ. Vui lòng thử lại.");
+    }
     private CheckBox systemAudioToggle;
     private final javafx.beans.value.ChangeListener<Boolean> systemAudioListener =
             (o, b, a) -> {
@@ -232,9 +264,12 @@ public final class MeetingScreen extends BorderPane {
     private void updateShareButton(boolean active) {
         controls.share.active(active);
         if (active && !disposed) {
-            if (floatingShare == null) floatingShare = new FloatingShareControls(mediaSession,
-                    () -> screenAction(mediaController.screen().stopShare()),
-                    () -> { manager.stage().setIconified(false); manager.stage().show(); manager.stage().toFront(); });
+            if (floatingShare == null) {
+                floatingShare = new FloatingShareControls(mediaSession,
+                        () -> screenAction(mediaController.screen().stopShare()),
+                        () -> { manager.stage().setIconified(false); manager.stage().show(); manager.stage().toFront(); });
+                floatingShare.setScanAction(window -> openScan(mediaSelf, window));
+            }
             floatingShare.show();
         } else if (floatingShare != null) {
             floatingShare.close();
@@ -508,7 +543,10 @@ public final class MeetingScreen extends BorderPane {
         }
         bottom = videoRoom ? new MeetingToolbar(controls, null, boardButton, gameButton, recordingControls, effects)
                 : new MeetingToolbar(controls, null);
-        setBottom(bottom);
+        if (videoRoom) {
+            catchUp = new CatchUpBar(manager);
+            setBottom(new VBox(catchUp, bottom));
+        } else setBottom(bottom);
         addEventFilter(javafx.scene.input.MouseEvent.MOUSE_MOVED, event -> {
             if (autoHeader != null && event.getSceneY() <= 32) autoHeader.showHeader();
             // A clicked toolbar button must not keep its bar open after the pointer leaves.
@@ -526,6 +564,17 @@ public final class MeetingScreen extends BorderPane {
         StackPane.setMargin(toasts, new Insets(12, 24, 8, 12));
         Sounds.enabled(Boolean.parseBoolean(manager.preference("notifySound", "true")));
         if (videoRoom) {
+            assistant = new MeetingAssistant(manager, this::toggleShare, id -> {
+                if (disposed) return;
+                if (!panel.isExpanded() || tabs.getSelectionModel().getSelectedIndex() != 1) togglePanel(1);
+                Platform.runLater(() -> {
+                    if (!disposed && !chatPanel.showMessage(id)) toasts.warning("Tin nhắn không còn trong phần chat đã tải.");
+                });
+            });
+            assistant.onMarker(catchUp::marker);
+            videoArea.getChildren().add(assistant);
+            StackPane.setAlignment(assistant, Pos.TOP_RIGHT);
+            StackPane.setMargin(assistant, new Insets(10));
             var video = manager.sfuSession().video();
             deviceMenus = new MeetingDeviceMenus(controls, video, mediaSelf, this::deviceSettings);
             bottom.visibleProperty().addListener((o, before, visible) -> { if (!visible) deviceMenus.hide(); });
@@ -655,7 +704,7 @@ public final class MeetingScreen extends BorderPane {
     private void toggleMic() {
         if (videoRoom) {
             if (reconnecting || disposed) return;
-            audioControls.toggle();
+            if (catchUp == null || catchUp.beforeMic()) audioControls.toggle();
             return;
         }
         manager.mic(!manager.mic());
@@ -727,7 +776,11 @@ public final class MeetingScreen extends BorderPane {
         } catch (java.io.IOException | IllegalArgumentException ex) {
             link = null;
         }
-        return new client.UI.dialogs.RoomDetails(code, link);
+        var details = new client.UI.dialogs.RoomDetails(code, link);
+        if (catchUp != null) details.getChildren().add(Ui.button("Nghe bù cuộc họp", "secondary", catchUp::settings));
+        if (assistant != null) details.getChildren().add(Ui.button("Trợ lý thông minh", "secondary",
+                () -> MeetingAssistant.settings(manager, assistant)));
+        return details;
     }
 
     public javafx.scene.image.Image previewImage() {
@@ -859,6 +912,8 @@ public final class MeetingScreen extends BorderPane {
             }
             return;
         }
+        if (activeLayoutKey != null && !java.util.Objects.equals(activeLayoutKey.screenOwner(), screenOwner))
+            dismissScan();
         activeLayoutKey = nextKey;
         if (recordingControls != null) recordingControls.setRecordingShare(null);
         activeVideoTiles.clear();
@@ -966,6 +1021,13 @@ public final class MeetingScreen extends BorderPane {
                 screenOverlay = new ScreenAnnotationOverlay(mediaSession, screenImage);
                 shared.getChildren().add(screenOverlay);
             }
+            var scan = new IconButton("scan", "Quét nội dung");
+            scan.setId("scan-shared-screen");
+            scan.setMaxSize(42,42);
+            scan.setOnAction(e -> openScan(screenOwner, manager.stage()));
+            StackPane.setAlignment(scan,Pos.TOP_RIGHT);
+            StackPane.setMargin(scan,new Insets(6));
+            shared.getChildren().add(scan);
             HBox badge =
                     Ui.row(
                             8,
@@ -1157,6 +1219,9 @@ public final class MeetingScreen extends BorderPane {
     }
 
     public void tabActive(boolean active) {
+        if (!active) dismissScan();
+        if (catchUp != null) catchUp.focus(active);
+        if (!active && assistant != null) assistant.stopLocal();
         if (active) clock.play(); else clock.pause();
         if (whiteboard != null) whiteboard.foreground(active && whiteboardOpen);
         if (gamePane != null) gamePane.tabActive(active);
@@ -1360,6 +1425,7 @@ public final class MeetingScreen extends BorderPane {
 
     private void toggleHand() {
         if (reconnecting || disposed) return;
+        if (assistant != null) assistant.manual();
         boolean up = !mediaSession.interaction().hands().contains(mediaSelf);
         roomAction(mediaSession.setHand(up));
     }
@@ -1466,7 +1532,8 @@ public final class MeetingScreen extends BorderPane {
 
     private void chatArrived(common.chat.ChatMessage m) {
         if (disposed || m.userId() == manager.authenticatedUser().id()) return;
-        if (manager.backgroundMessage()) return;
+        boolean mentioned = assistant != null && assistant.chat(m);
+        if (manager.backgroundMessage() || mentioned) return;
         boolean watching = panel.isExpanded() && tabs.getSelectionModel().getSelectedIndex() == 1;
         if (watching) return;
         toasts.show(m.name(), m.text(), () -> togglePanel(1));
@@ -1511,6 +1578,10 @@ public final class MeetingScreen extends BorderPane {
     public void dispose() {
         bottom.stopIdle(); if (autoHeader != null) autoHeader.close();
         if (mediaController != null) mediaController.directNoticeProperty().removeListener(directNotice);
+        dismissScan();
+        if (screenReader != null) screenReader.close();
+        if (catchUp != null) catchUp.close();
+        if (assistant != null) assistant.close();
         toasts.dispose();
         if (recordingControls != null) recordingControls.close();
         if (deviceMenus != null) deviceMenus.close();

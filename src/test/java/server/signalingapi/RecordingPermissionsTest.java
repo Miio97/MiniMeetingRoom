@@ -5,6 +5,25 @@ import common.signaling.SignalException;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RecordingPermissionsTest {
+    @Test void catchUpGrantIsRoomScopedAndRevocationSurvivesResync() throws Exception {
+        var state = new RecordingPermissions();
+        assertFalse(state.snapshot("a").get("catchUp").getAsBoolean());
+        assertThrows(SignalException.class, () ->
+                state.apply("a", "g", "guest", false, "RECORDING_CATCHUP", null, true));
+        var first = state.apply("a", "h", "host", true, "RECORDING_CATCHUP", null, true);
+        assertTrue(first.get("catchUp").getAsBoolean());
+        assertFalse(state.snapshot("b").get("catchUp").getAsBoolean());
+        assertThrows(SignalException.class, () ->
+                state.apply("a", "g", "guest", false, "RECORDING_START", null, false));
+        state.connectionRemoved("a", "h", null);
+        assertTrue(state.snapshot("a").get("catchUp").getAsBoolean());
+        state.apply("a", "g", "guest", true, "RECORDING_CATCHUP", null, false);
+        var again = state.apply("a", "g", "guest", true, "RECORDING_CATCHUP", null, true);
+        assertNotEquals(first.get("catchUpEpoch"), again.get("catchUpEpoch"));
+        state.removeRoom("a");
+        assertFalse(state.snapshot("a").get("catchUp").getAsBoolean());
+    }
+
     @Test void pauseResumeAndRevocationWhilePaused() throws Exception {
         var state = new RecordingPermissions();
         state.apply("r", "g", "guest", false, "RECORDING_REQUEST", null, false);

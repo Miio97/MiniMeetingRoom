@@ -165,7 +165,7 @@ public final class VideoServiceProcess implements AutoCloseable {
         builder.environment().keySet().removeIf(key -> key.startsWith("MMR_") && !key.startsWith("MMR_MEDIA_"));
         builder.environment().put("MMR_MEDIA_CONTROL_BIND", bind);
         builder.redirectOutput(ProcessBuilder.Redirect.DISCARD);
-        builder.redirectError(ProcessBuilder.Redirect.DISCARD);
+        builder.redirectError(ProcessBuilder.Redirect.INHERIT);
         var candidate = new VideoEngineClient(endpoint, secret, tls);
         Process process = null;
         try {
@@ -173,14 +173,16 @@ public final class VideoServiceProcess implements AutoCloseable {
             long deadline = System.nanoTime() + Duration.ofSeconds(8).toNanos();
             while (process.isAlive() && System.nanoTime() < deadline) {
                 try {
-                    if (candidate.ownsProcess(process.pid()) && process.isAlive())
-                        return new VideoServiceProcess(process, candidate);
+                    if (!candidate.ownsProcess(process.pid()))
+                        throw new IllegalStateException(
+                                "SFU already running at " + endpoint + " (PID " + candidate.processId() + ")");
+                    if (process.isAlive()) return new VideoServiceProcess(process, candidate);
                     break;
                 } catch (java.net.ConnectException notReady) {
                     Thread.sleep(100);
                 }
             }
-            throw new IllegalStateException("VIDEO_SERVICE_UNAVAILABLE");
+            throw new IllegalStateException("VIDEO_SERVICE_UNAVAILABLE at " + endpoint);
         } catch (Exception failure) {
             if (process != null && process.isAlive()) process.destroyForcibly();
             candidate.close();

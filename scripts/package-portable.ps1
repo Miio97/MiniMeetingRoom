@@ -12,6 +12,12 @@ $taskMaven = Resolve-Maven
 New-Item -ItemType Directory -Path $taskOutput | Out-Null
 Push-Location -LiteralPath $projectRoot
 try {
+    if ($Roles -contains 'Client') {
+        $scannerArgs = @('scripts/PrepareScanner.java', 'desktop')
+        if ($Offline) { $scannerArgs += 'offline' }
+        & (Join-Path $JavaHome 'bin/java.exe') @scannerArgs
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot prepare the offline scanner.' }
+    }
     $taskBuildArguments = @('-B', '-DskipTests', 'package', 'dependency:copy-dependencies', '-DincludeScope=runtime', "-DoutputDirectory=$taskDependencies")
     if ($Offline) { $taskBuildArguments = @('-o') + $taskBuildArguments }
     & $taskMaven @taskBuildArguments
@@ -51,6 +57,7 @@ exit /b %MMR_EXIT%
                 $taskFfmpeg = $taskFfmpegCommand.Source
             }
             New-Item -ItemType Directory -Path (Join-Path $taskPackage 'tools') -Force | Out-Null
+            Copy-Item -LiteralPath (Join-Path $projectRoot '.tools/scanner') -Destination (Join-Path $taskPackage 'tools/scanner') -Recurse
             Copy-Item -LiteralPath $taskFfmpeg -Destination (Join-Path $taskPackage 'tools/ffmpeg.exe')
             & $taskFfmpeg -hide_banner -L | Out-File -LiteralPath (Join-Path $taskPackage 'tools/FFmpeg-LICENSE.txt') -Encoding utf8
             Copy-Item -LiteralPath (Join-Path $projectRoot 'config/auth-client.properties') -Destination (Join-Path $taskPackage 'config/auth-client.properties')

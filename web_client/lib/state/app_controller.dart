@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show SystemSound, SystemSoundType;
 import 'package:http/http.dart' as http;
 import 'package:web_socket_channel/web_socket_channel.dart';
 
@@ -15,6 +16,9 @@ import '../signaling/signaling_client.dart';
 import 'room_delta.dart';
 import 'screen_ink.dart';
 import 'lobby_cache.dart';
+
+part 'meeting_assistant.dart';
+part 'catch_up.dart';
 
 class MeetingReaction {
   final int id;
@@ -41,6 +45,8 @@ class PendingUpload {
 class AppController extends ChangeNotifier {
   final ApiClient api;
   bool roomForeground = true;
+  late final assistant = MeetingAssistant(this);
+  late final catchUp = CatchUp(this);
   void Function(JsonMap)? openRoomTab;
 
   Future<void> launchRoom(JsonMap request) async {
@@ -77,6 +83,10 @@ class AppController extends ChangeNotifier {
 
   Future<void> focusRoom(bool active) async {
     roomForeground = active;
+    if (room != null) {
+      assistant.focus(active);
+      catchUp.focus(active);
+    }
     if (active && room != null) _updateEffects();
     await media.roomFocus(active);
     if (active && boardOpen) _notify();
@@ -127,7 +137,7 @@ class AppController extends ChangeNotifier {
       return;
     }
     recording = value;
-
+    catchUp.policy(value);
     _notify();
   }
 
@@ -752,6 +762,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> setHand() async {
+    assistant.vision.manual();
     await signal.request('HAND_SET', {'raised': !raisedHands.contains(self)});
   }
 
@@ -1663,6 +1674,7 @@ class AppController extends ChangeNotifier {
     if (live &&
         (user == null || message['userId'] != user?['id']) &&
         !recovering) {
+      assistant.chat(message);
       unreadChat++;
       incomingChat = message;
       if (readPreference('chat-notices') != 'false') {
@@ -1880,6 +1892,8 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _clearRoom() async {
+    assistant.leave();
+    catchUp.leave();
     if (roomForeground) effectPermission(false, true);
     game = null;
     _gameClockOffset = null;
@@ -2098,6 +2112,7 @@ class AppController extends ChangeNotifier {
   Future<void> _recover() async {
     if (recovering || disposed || api.token == null) return;
     recovering = true;
+    catchUp.lost();
 
     final epoch = ++_recoveryEpoch;
     final previousRoom = signal.roomId, previousSelf = self;
@@ -2128,6 +2143,7 @@ class AppController extends ChangeNotifier {
           await _checkAdmission();
         }
         recovering = false;
+        if (room != null) catchUp.reconnected();
         success('Đã kết nối lại. Bật camera/micro khi bạn sẵn sàng.');
         _notify();
         return;
@@ -2244,6 +2260,8 @@ class AppController extends ChangeNotifier {
 
   @override
   void dispose() {
+    assistant.leave();
+    catchUp.leave();
     boardCursor.dispose();
     _notesTimer?.cancel();
     disposed = true;
