@@ -15,6 +15,39 @@ import java.util.List;
 public final class Ui {
     private Ui() {}
 
+    public static ToggleButton switchButton(String title, boolean selected) {
+        var toggle = new ToggleButton();
+        var knob = new javafx.scene.shape.Circle(8);
+        knob.getStyleClass().add("switch-knob");
+        knob.translateXProperty().bind(javafx.beans.binding.Bindings.when(toggle.selectedProperty())
+                .then(9).otherwise(-9));
+        toggle.setGraphic(knob);
+        toggle.setAccessibleText(title);
+        toggle.setSelected(selected);
+        toggle.getStyleClass().add("meeting-switch");
+        return toggle;
+    }
+
+    public static final class SwitchRow extends HBox {
+        public final ToggleButton toggle;
+
+        public SwitchRow(String title, boolean selected) {
+            super(10);
+            toggle = switchButton(title, selected);
+            setAlignment(Pos.CENTER_LEFT);
+            var label = Ui.label(title, "settings-switch-label");
+            label.setMinWidth(0);
+            label.setMaxWidth(Double.MAX_VALUE);
+            HBox.setHgrow(label, Priority.ALWAYS);
+            label.setLabelFor(toggle);
+            label.disableProperty().bind(toggle.disabledProperty());
+            label.setOnMouseClicked(e -> {
+                if (e.getButton() == javafx.scene.input.MouseButton.PRIMARY) toggle.fire();
+            });
+            getChildren().addAll(label, toggle);
+        }
+    }
+
     public static Node brandIcon(Node fallback) {
         if (java.time.LocalDate.now().getMonthValue() != 12) return fallback;
         var url = Ui.class.getResource("/holiday.png");
@@ -97,6 +130,38 @@ public final class Ui {
         // Keep native title bars on resizable dialogs without an in-content heading.
         style(dialog, ThemeManager.usesRoomTheme(dialog.getOwner())
                 && (dialog instanceof Alert || dialog.getHeaderText() != null));
+    }
+
+    public static void meetingOptions(Dialog<Void> dialog, String title, String icon, VBox body) {
+        meetingOptions(dialog, title, icon, body, 500);
+    }
+
+    public static void meetingOptions(Dialog<Void> dialog, String title, String icon, VBox body, double maxWidth) {
+        dialog.setTitle(title);
+        styleRoomDialog(dialog);
+        var pane = dialog.getDialogPane();
+        pane.getStyleClass().addAll("meeting-settings-dialog", "meeting-options");
+        pane.getStylesheets().add(Ui.class.getResource("/styles/meeting-settings.css").toExternalForm());
+        var close = new IconButton("close", "Đóng");
+        close.setOnAction(e -> dialog.close());
+        var header = row(10, IconButton.icon(icon), label(title, "settings-title"), spacer(), close);
+        header.getStyleClass().add("settings-header");
+        body.getStyleClass().add("settings-body");
+        body.setMinWidth(0);
+        var scroll = scroll(body);
+        scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        scroll.setMinHeight(120);
+        double width = Math.clamp(dialog.getOwner().getWidth() - 48, 340, maxWidth);
+        pane.setPrefWidth(width);
+        pane.setMaxWidth(width);
+        scroll.setMaxHeight(Math.max(160, dialog.getOwner().getHeight() - 195));
+        var layout = new BorderPane(scroll);
+        layout.setTop(header);
+        pane.setContent(layout);
+        pane.getButtonTypes().add(ButtonType.CLOSE);
+        var done = (Button) pane.lookupButton(ButtonType.CLOSE);
+        done.setText("Xong");
+        done.getStyleClass().add("primary");
     }
 
     public static void styleRoomDialog(Dialog<?> dialog) {

@@ -5,15 +5,15 @@
 }
 .meeting-settings-dialog .content { -fx-padding: 0; }
 .meeting-settings-dialog .settings-header {
-    -fx-padding: 20 24; -fx-border-color: transparent transparent -border transparent;
+    -fx-padding: 12 18; -fx-border-color: transparent transparent -border transparent;
 }
 .meeting-settings-dialog .settings-title { -fx-font-size: 20; -fx-font-weight: bold; }
 .meeting-settings-dialog .settings-subtitle { -fx-font-size: 12; -fx-text-fill: -text-muted; }
 .meeting-settings-dialog .settings-section-title { -fx-font-size: 14; -fx-font-weight: bold; }
 .meeting-settings-dialog .settings-option-title { -fx-font-size: 13; -fx-font-weight: bold; }
-.meeting-settings-dialog .settings-body { -fx-padding: 20 24; }
+.meeting-settings-dialog .settings-body { -fx-padding: 12 18; }
 .meeting-settings-dialog .settings-room-options {
-    -fx-padding: 12; -fx-background-color: -bg-elevated; -fx-background-radius: 12;
+    -fx-padding: 8 12; -fx-background-color: -bg-elevated; -fx-background-radius: 12;
     -fx-border-color: -border; -fx-border-radius: 12;
 }
 .meeting-settings-dialog .settings-host-badge {
@@ -36,7 +36,7 @@
 .meeting-settings-dialog .scroll-pane,
 .meeting-settings-dialog .scroll-pane > .viewport { -fx-background-color: transparent; }
 .meeting-settings-dialog > .button-bar {
-    -fx-padding: 14 24; -fx-border-color: -border transparent transparent transparent;
+    -fx-padding: 9 18; -fx-border-color: -border transparent transparent transparent;
 }
 .meeting-settings-dialog .theme-selector {
     -fx-background-color: -bg-elevated; -fx-border-color: -border;
@@ -46,3 +46,5 @@
 .meeting-settings-dialog .theme-selector .theme-choice:selected {
     -fx-background-color: -primary; -fx-text-fill: white; -fx-border-color: -primary;
 }
+
+.meeting-settings-dialog.meeting-options { -fx-background-color: -bg-surface; }

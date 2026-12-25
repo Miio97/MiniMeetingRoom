@@ -18,8 +18,9 @@ import java.util.function.BiFunction;
 
 /** In-meeting settings backed by the current call's device owners and confirmed room state. */
 public final class CameraSettingsDialog extends Dialog<Void> {
-    private final VBox management = new VBox(12);
-    private final CheckBox locked = new CheckBox(), approval = new CheckBox();
+    private final VBox management = new VBox(8);
+    private final ToggleButton locked = Ui.switchButton("Khóa phòng", false);
+    private final ToggleButton approval = Ui.switchButton("Duyệt thành viên trước khi vào", false);
     private RoomResponse confirmed;
     private boolean host, updating, hidden;
 
@@ -48,26 +49,23 @@ public final class CameraSettingsDialog extends Dialog<Void> {
         var close = new IconButton("close", "Đóng cài đặt");
         close.setId("close-meeting-settings");
         close.setOnAction(e -> close());
-        var header = Ui.row(16,
-                Ui.column(4, Ui.label("Cài đặt cuộc họp", "settings-title"),
-                        Ui.label("Thiết bị, giao diện và phòng họp", "settings-subtitle")),
-                Ui.spacer(), close);
-        header.setAlignment(Pos.TOP_LEFT);
+        var header = Ui.row(8, Ui.label("Cài đặt cuộc họp", "settings-title"), Ui.spacer());
+        if (details != null) header.getChildren().add(details);
+        header.getChildren().add(close);
+        header.setAlignment(Pos.CENTER_LEFT);
         header.getStyleClass().add("settings-header");
 
         locked.setId("room-locked");
-        locked.setAccessibleText("Khóa phòng");
         approval.setId("room-approval");
-        approval.setAccessibleText("Duyệt thành viên trước khi vào");
         management.setId("room-settings-section");
         var hostBadge = Ui.label("Host", "settings-host-badge");
         var managementTitle = Ui.row(12, Ui.label("Quản lý phòng", "settings-section-title"), Ui.spacer(), hostBadge);
-        var options = Ui.column(12,
+        var options = Ui.column(8,
                 settingRow("Khóa phòng", "Ngăn thành viên mới tham gia bằng mã phòng", locked),
                 new Separator(),
                 settingRow("Duyệt thành viên trước khi vào", "Yêu cầu Host chấp nhận từ tab Chờ duyệt", approval));
         options.getStyleClass().add("settings-room-options");
-        management.getChildren().addAll(managementTitle, options, new Separator());
+        management.getChildren().addAll(managementTitle, options);
         locked.setOnAction(e -> changeSettings(locked.isSelected(), null, change));
         approval.setOnAction(e -> changeSettings(null, approval.isSelected(), change));
         roomState(state, host);
@@ -82,19 +80,26 @@ public final class CameraSettingsDialog extends Dialog<Void> {
         quality.textProperty().bind(Bindings.createStringBinding(
                 () -> "Chất lượng tự động: " + video.qualityProperty().get().label, video.qualityProperty()));
         var cameraHeader = Ui.row(12, Ui.label("Camera", "settings-section-title"), Ui.spacer(), quality);
-        var cameraSection = Ui.column(12, cameraHeader, camera);
+        var cameraSection = Ui.column(6, cameraHeader, camera);
         var appearance = Ui.row(16,
                 Ui.column(4, Ui.label("Giao diện", "settings-section-title"),
                         Ui.label("Chế độ hiển thị phòng họp", "settings-subtitle")),
                 Ui.spacer(), ThemeManager.selector());
-        var content = Ui.column(20, management, audio, new Separator(), cameraSection, new Separator(), appearance);
-        if (details != null) content.getChildren().addFirst(details);
+        var content = Ui.column(10, management, audio, new Separator(), cameraSection, new Separator(), appearance);
         content.getStyleClass().add("settings-body");
         content.setMinWidth(0);
-        var scroll = Ui.scroll(content);
+        // Measure wrapped descriptions at the dialog width, not the scroll pane's unconstrained width.
+        var scroll = new ScrollPane(content) {
+            @Override protected double computePrefHeight(double width) {
+                double viewportWidth = width > 0 ? width : pane.getPrefWidth() - 2;
+                return Math.ceil(content.prefHeight(viewportWidth)) + snappedTopInset() + snappedBottomInset();
+            }
+        };
+        scroll.setFitToWidth(true);
         scroll.setMinWidth(0);
         scroll.setMinHeight(160);
-        scroll.setPrefViewportHeight(owner == null ? 600 : Math.max(200, Math.min(600, owner.getHeight() - 230)));
+        double available = owner == null ? 600 : Math.max(200, owner.getHeight() - 195);
+        scroll.setMaxHeight(available);
         scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         var layout = new BorderPane(scroll);
         layout.setTop(header);
@@ -119,7 +124,7 @@ public final class CameraSettingsDialog extends Dialog<Void> {
         });
     }
 
-    private HBox settingRow(String title, String description, CheckBox control) {
+    private HBox settingRow(String title, String description, ToggleButton control) {
         var text = Ui.column(4, Ui.label(title, "settings-option-title"), Ui.label(description, "settings-subtitle"));
         text.setMinWidth(0); HBox.setHgrow(text, Priority.ALWAYS);
         return Ui.row(16, text, control);

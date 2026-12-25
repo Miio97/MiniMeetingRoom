@@ -6,113 +6,93 @@ Widget _assistantButton(
 ) => OutlinedButton.icon(
   icon: const Icon(Icons.auto_awesome_outlined),
   label: const Text('Trợ lý thông minh'),
-  onPressed: () => showDialog<void>(
+  onPressed: () => _showAssistant(context, app),
+);
+
+void _showAssistant(BuildContext context, AppController app) => _settingDetails(
     context: context,
-    builder: (dialog) {
+    app: app,
+    icon: Icons.auto_awesome_outlined,
+    title: 'Trợ lý thông minh',
+    closeLabel: 'Đóng',
+    content: (dialog) {
       final a = app.assistant;
-      return ListenableBuilder(
-        listenable: app,
-        builder: (context, child) {
-          Widget option(String key, String title) => SwitchListTile(
-            title: Text(title),
-            value: a.option(key),
-            contentPadding: EdgeInsets.zero,
-            onChanged: (value) => a.save(key, value),
-          );
-          return AlertDialog(
-            title: const Text('Trợ lý thông minh'),
-            content: SizedBox(
-              width: 430,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    option('names', 'Báo khi có người gọi tên tôi'),
-                    TextFormField(
-                      initialValue: a.aliases,
-                      maxLength: 180,
-                      decoration: const InputDecoration(
-                        labelText: 'Tên gọi thêm',
-                        hintText: 'Khoa, anh Khoa, HieuHoc',
-                      ),
-                      onChanged: (text) => a.save('aliases', text),
-                    ),
-                    option('sound', 'Phát âm báo khi được gọi'),
-                    option('questions', 'Hiện câu hỏi trong chat'),
-                    if (a.quiet)
-                      TextButton(
-                        onPressed: () {
-                          a.quietUntil = 0;
-                          a.save('questions', true);
-                        },
-                        child: const Text('Hiện lại câu hỏi'),
-                      ),
-                    option('share', 'Nhắc khi quên chia sẻ màn hình'),
-                    option(
-                      'switch',
-                      'Nhắc khi chuyển tab hoặc thu nhỏ lúc đang chia sẻ',
-                    ),
-                    option('voice', 'Nhận diện giọng nói cục bộ'),
-                    Text(switch (a.voice) {
-                      'error' =>
-                        'Không nạp được gói tiếng Việt trên máy chủ Web.',
-                      'loading' => 'Đang nạp gói Vosk…',
-                      'ready' =>
-                        'Sẵn sàng · Âm thanh được xử lý trên thiết bị.',
-                      'suspended' =>
-                        'Bấm trong tab phòng để cho phép xử lý âm thanh.',
-                      _ => 'Bật để tải gói tiếng Việt (~39 MB) khi vào phòng. Dùng âm thanh phòng kể cả tab nền và mic khi đang bật.',
-                    }, style: TextStyle(fontSize: 13, color: _muted(context))),
-                    option('privacy', 'Tắt camera khi không thấy mặt'),
-                    if (a.option('privacy')) ...[
-                      Text('Thời gian vắng mặt  ${a.seconds} giây'),
-                      Slider(
-                        min: 6,
-                        max: 120,
-                        divisions: 114,
-                        value: a.seconds.toDouble(),
-                        onChanged: (v) => a.save('seconds', v.round()),
-                      ),
-                    ],
-                    option(
-                      'gestures',
-                      'Giơ tay khi giữ lòng bàn tay mở 1 giây',
-                    ),
-                    if (a.option('gestures') &&
-                        app.room != null &&
-                        !app.media.publishing.contains('VIDEO'))
-                      OutlinedButton(
-                        onPressed: () {
-                          Navigator.pop(dialog);
-                          if (a.local || a.opening) {
-                            a.stopLocal();
-                          } else {
-                            unawaited(a.startLocal());
-                          }
-                        },
-                        child: Text(
-                          a.local || a.opening
-                              ? 'Tắt camera cử chỉ'
-                              : 'Mở camera chỉ để nhận cử chỉ, không phát',
-                        ),
-                      ),
-                  ],
-                ),
+      Widget option(String key, String title) => SwitchListTile(
+        title: Text(title),
+        value: a.option(key),
+        contentPadding: EdgeInsets.zero,
+        onChanged: (value) => a.save(key, value),
+      );
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          option('names', 'Báo khi có người gọi tên tôi'),
+          const SizedBox(height: 8),
+          TextFormField(
+            initialValue: a.aliases,
+            maxLength: 180,
+            decoration: const InputDecoration(
+              labelText: 'Tên gọi thêm',
+              hintText: 'Khoa, anh Khoa, HieuHoc',
+            ),
+            onChanged: (text) => a.save('aliases', text),
+          ),
+          option('sound', 'Phát âm báo khi được gọi'),
+          option('questions', 'Hiện câu hỏi trong chat'),
+          if (a.quiet)
+            TextButton(
+              onPressed: () {
+                a.quietUntil = 0;
+                a.save('questions', true);
+              },
+              child: const Text('Hiện lại câu hỏi'),
+            ),
+          option('share', 'Nhắc khi quên chia sẻ màn hình'),
+          option('switch', 'Nhắc khi chuyển tab hoặc thu nhỏ lúc đang chia sẻ'),
+          option('voice', 'Nhận diện giọng nói cục bộ'),
+          Text(switch (a.voice) {
+            'error' => 'Không nạp được gói tiếng Việt trên máy chủ Web.',
+            'loading' => 'Đang nạp gói Vosk…',
+            'ready' => 'Sẵn sàng · Âm thanh được xử lý trên thiết bị.',
+            'suspended' => 'Bấm trong tab phòng để cho phép xử lý âm thanh.',
+            _ => 'Bật để tải gói tiếng Việt (~39 MB) khi vào phòng. Dùng âm thanh phòng kể cả tab nền và mic khi đang bật.',
+          }, style: TextStyle(fontSize: 13, color: _muted(dialog))),
+          const SizedBox(height: 8),
+          option('privacy', 'Tắt camera khi không thấy mặt'),
+          if (a.option('privacy')) ...[
+            Text('Thời gian vắng mặt  ${a.seconds} giây'),
+            Slider(
+              min: 6,
+              max: 120,
+              divisions: 114,
+              value: a.seconds.toDouble(),
+              onChanged: (v) => a.save('seconds', v.round()),
+            ),
+          ],
+          option('gestures', 'Giơ tay khi giữ lòng bàn tay mở 1 giây'),
+          if (a.option('gestures') &&
+              app.room != null &&
+              !app.media.publishing.contains('VIDEO'))
+            OutlinedButton(
+              onPressed: () {
+                Navigator.pop(dialog);
+                if (a.local || a.opening) {
+                  a.stopLocal();
+                } else {
+                  unawaited(a.startLocal());
+                }
+              },
+              child: Text(
+                a.local || a.opening
+                    ? 'Tắt camera cử chỉ'
+                    : 'Mở camera chỉ để nhận cử chỉ, không phát',
               ),
             ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialog),
-                child: const Text('Đóng'),
-              ),
-            ],
-          );
-        },
+        ],
       );
     },
-  ),
-);
+  );
 
 class _AssistantBar extends StatelessWidget {
   final AppController app;

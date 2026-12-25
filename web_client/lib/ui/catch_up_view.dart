@@ -4,6 +4,7 @@ Future<bool> _confirmAudio(BuildContext context, String title) async =>
     await showDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
+        backgroundColor: Theme.of(d).colorScheme.surface,
         title: Text(title),
         actions: [
           TextButton(
@@ -33,89 +34,73 @@ Widget _catchUpButton(
 ) => OutlinedButton.icon(
   icon: const Icon(Icons.headphones),
   label: const Text('Nghe bù'),
-  onPressed: () => showDialog<void>(
+  onPressed: () => _settingDetails(
     context: parent,
-    builder: (dialog) => ListenableBuilder(
-      listenable: app,
-      builder: (context, child) {
-        final c = app.catchUp;
-        return AlertDialog(
-          title: const Text('Nghe bù'),
-          content: SizedBox(
-            width: 410,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Cho phép cả phòng nghe bù'),
-                    value: c.allowed,
-                    onChanged: app.host && !app.busy && !app.recovering
-                        ? (v) => app.perform(() => c.grant(v))
-                        : null,
-                  ),
-                  const Text(
-                    'Giữ tối đa 10 phút âm thanh của người khác và âm thanh chia sẻ trong RAM trên máy này. Phần cũ sẽ bị ghi đè. Rời phòng hoặc thu hồi quyền sẽ xóa dữ liệu.',
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Tự lưu khi chuyển sang tab khác'),
-                    value: c.automatic,
-                    onChanged: c.setAuto,
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Ưu tiên phòng này khi quá tải'),
-                    value: c.priority,
-                    onChanged: c.allowed ? c.prioritize : null,
-                  ),
-                  if (c.suspended)
-                    const Text(
-                      'Bấm vào trang để trình duyệt cho phép xử lý âm thanh.',
-                    ),
-                  if (c.gap) const Text('Có khoảng âm thanh bị gián đoạn.'),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      FilledButton(
-                        onPressed: c.allowed ? c.toggle : null,
-                        child: Text(
-                          c.manual ? 'Dừng lưu tạm' : 'Bắt đầu lưu tạm',
-                        ),
-                      ),
-                      OutlinedButton(
-                        onPressed: c.available && !app.busy
-                            ? () {
-                                Navigator.pop(dialog);
-                                _listenBack(parent, app, from: c.first);
-                              }
-                            : null,
-                        child: const Text('Nghe từ đầu'),
-                      ),
-                      TextButton(
-                        onPressed: c.available || c.capturing
-                            ? () => c.clear()
-                            : null,
-                        child: const Text('Xóa ngay'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
+    app: app,
+    icon: Icons.headphones,
+    title: 'Nghe bù',
+    closeLabel: 'Xong',
+    content: (dialog) {
+      final c = app.catchUp;
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Cho phép cả phòng nghe bù'),
+            value: c.allowed,
+            onChanged: app.host && !app.busy && !app.recovering
+                ? (v) => app.perform(() => c.grant(v))
+                : null,
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialog),
-              child: const Text('Xong'),
-            ),
-          ],
-        );
-      },
-    ),
+          Text(
+            'Giữ tối đa 10 phút âm thanh của người khác và âm thanh chia sẻ trong RAM trên máy này. Phần cũ sẽ bị ghi đè. Rời phòng hoặc thu hồi quyền sẽ xóa dữ liệu.',
+            style: TextStyle(fontSize: 13, color: _muted(dialog)),
+          ),
+          const SizedBox(height: 10),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Tự lưu khi chuyển sang tab khác'),
+            value: c.automatic,
+            onChanged: c.setAuto,
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Ưu tiên phòng này khi quá tải'),
+            value: c.priority,
+            onChanged: c.allowed ? c.prioritize : null,
+          ),
+          if (c.suspended)
+            const Text('Bấm vào trang để trình duyệt cho phép xử lý âm thanh.'),
+          if (c.gap) const Text('Có khoảng âm thanh bị gián đoạn.'),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              FilledButton(
+                onPressed: c.allowed ? c.toggle : null,
+                child: Text(c.manual ? 'Dừng lưu tạm' : 'Bắt đầu lưu tạm'),
+              ),
+              OutlinedButton(
+                onPressed: c.available && !app.busy
+                    ? () {
+                        Navigator.pop(dialog);
+                        _listenBack(parent, app, from: c.first);
+                      }
+                    : null,
+                child: const Text('Nghe từ đầu'),
+              ),
+              TextButton(
+                onPressed: c.available || c.capturing ? () => c.clear() : null,
+                child: const Text('Xóa ngay'),
+              ),
+            ],
+          ),
+        ],
+      );
+    },
   ),
 );
 

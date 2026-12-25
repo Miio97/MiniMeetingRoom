@@ -440,21 +440,27 @@ class _Home extends StatelessWidget {
   );
 }
 
+Widget _brandLogo({double size = 42, String logo = ''}) {
+  Widget fallback() => Image.asset(
+    DateTime.now().month == 12 ? 'assets/holiday.png' : 'assets/minimeeting.png',
+    width: size, height: size, fit: BoxFit.contain,
+  );
+  if (logo.isEmpty) return fallback();
+  try {
+    return Image.memory(base64Decode(logo), width: size, height: size,
+        fit: BoxFit.contain, errorBuilder: (_, _, _) => fallback());
+  } on FormatException {
+    return fallback();
+  }
+}
+
 class _Brand extends StatelessWidget {
   const _Brand();
   @override
   Widget build(BuildContext context) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      if (DateTime.now().month == 12)
-        Image.asset(
-          'assets/holiday.png',
-          width: 44,
-          height: 42,
-          fit: BoxFit.cover,
-        )
-      else
-        const Icon(Icons.videocam_rounded, color: _accent, size: 38),
+      _brandLogo(),
       const SizedBox(width: 10),
       Flexible(
         child: Text(

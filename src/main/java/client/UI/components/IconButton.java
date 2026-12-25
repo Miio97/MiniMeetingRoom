@@ -29,6 +29,7 @@ public class IconButton extends Button {
                                     + " 20"),
                     Map.entry("scan", "M3 8V3h5 M16 3h5v5 M21 16v5h-5 M8 21H3v-5 M3 12h18 M8 8h8 M8 16h8"),
                     Map.entry("camera", "M3 6h12v12H3z M15 10l6-4v12l-6-4z"),
+                    Map.entry("assistant", "M12 3V7 M10 3H14 M6 7H18Q21 7 21 10V17Q21 20 18 20H6Q3 20 3 17V10Q3 7 6 7Z M8 12V14 M16 12V14 M1 12V15 M23 12V15"),
                     Map.entry("effects", "M9 4L11 10L17 12L11 14L9 20L7 14L1 12L7 10Z M18 2V8 M15 5H21 M19 16V22 M16 19H22"),
                     Map.entry("camera-off", "M3 6h12v12H3z M15 10l6-4v12l-6-4 M2 2l20 20"),
                     Map.entry("share", "M8 17H3V3h18v14h-5 M12 21V9 M8 13l4-4 4 4"),

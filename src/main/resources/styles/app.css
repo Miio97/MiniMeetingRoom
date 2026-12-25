@@ -818,6 +818,14 @@
 .room-tab-bar .secondary { -fx-background-color: transparent; -fx-border-color: transparent; }
 .room-tab-bar .secondary:hover { -fx-background-color: rgba(91,169,137,.18); }
 .room-tab-bar .button:focus-visible { -fx-border-color: #59B695; }
+#meeting-room-info {
+    -fx-background-color: transparent; -fx-border-color: transparent;
+    -fx-padding: 5; -fx-min-width: 32; -fx-min-height: 32;
+    -fx-background-radius: 16; -fx-border-radius: 16; -fx-effect: null;
+}
+#meeting-room-info:hover { -fx-background-color: -bg-hover; }
+#meeting-room-info:focus-visible { -fx-border-color: -accent; }
+#meeting-room-info .vector-icon { -fx-stroke: -text-main; -fx-scale-x: .85; -fx-scale-y: .85; }
 .room-tab-bar .tab-sharing { -fx-border-color: #D48536; -fx-border-radius: 12; }
 
 #room-tabs .meeting-header-reveal { -fx-background-color: transparent; -fx-border-color: transparent; -fx-padding: 2 0 8 0; }
@@ -858,3 +866,15 @@
 .window-title-bar .room-chip, .window-title-bar .room-chip .button {
     -fx-min-height: 30; -fx-pref-height: 30; -fx-max-height: 30;
 }
+
+.toggle-button.meeting-switch {
+    -fx-min-width: 44; -fx-pref-width: 44; -fx-max-width: 44;
+    -fx-min-height: 26; -fx-pref-height: 26; -fx-max-height: 26;
+    -fx-padding: 0; -fx-background-insets: 0; -fx-background-radius: 14;
+    -fx-border-radius: 14; -fx-border-width: 1.5; -fx-border-color: -text-muted;
+    -fx-background-color: -bg-surface; -fx-cursor: hand;
+}
+.toggle-button.meeting-switch .switch-knob { -fx-fill: -text-muted; }
+.toggle-button.meeting-switch:selected { -fx-background-color: -accent; -fx-border-color: -accent; }
+.toggle-button.meeting-switch:selected .switch-knob { -fx-fill: -bg-surface; }
+.toggle-button.meeting-switch:focus-visible { -fx-border-color: -text-main; }

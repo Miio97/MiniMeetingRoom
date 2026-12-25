@@ -711,6 +711,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(clipboard, 'CODE');
       expect(find.text('Đã sao chép mã phòng'), findsOneWidget);
+      await tester.tap(find.byTooltip('Thông tin phòng'));
+      await tester.pumpAndSettle();
+      expect(find.text('Mã phòng'), findsOneWidget);
       await tester.tap(find.byTooltip('Sao chép liên kết mời'));
       await tester.pumpAndSettle();
       expect(clipboard, 'https://meeting.test/?room=CODE');

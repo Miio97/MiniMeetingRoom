@@ -223,7 +223,7 @@ class _WorkspaceState extends State<_Workspace> {
         if (logo.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(right: 8),
-            child: Image.memory(base64Decode(logo), width: 30, height: 30),
+            child: _brandLogo(size: 30, logo: logo),
           ),
         Flexible(
           child: Text(

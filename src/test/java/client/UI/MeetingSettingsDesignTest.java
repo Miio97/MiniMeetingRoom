@@ -44,11 +44,11 @@ class MeetingSettingsDesignTest {
             owner.setScene(new Scene(new StackPane(), 1000, 900));
             owner.setTitle("Kiểm tra giao diện cài đặt"); owner.show();
             dialog = new CameraSettingsDialog(owner, video, state(false, true), host, change,
-                    new client.UI.dialogs.RoomDetails("MMR-123", "https://localhost:9443/?room=MMR-123"));
+                    new VBox(new Button("Nghe bù cuộc họp")));
             dialog.show();
             dialog.getDialogPane().applyCss(); dialog.getDialogPane().layout();
         }
-        CheckBox locked() { return (CheckBox) dialog.getDialogPane().lookup("#room-locked"); }
+        ToggleButton locked() { return (ToggleButton) dialog.getDialogPane().lookup("#room-locked"); }
         @Override public void close() { dialog.close(); owner.close(); video.close(); }
     }
 
@@ -63,6 +63,10 @@ class MeetingSettingsDesignTest {
                 var light = pane.getBackground().getFills().getFirst().getFill();
                 assertFalse(light.isOpaque());
                 assertNotNull(pane.lookup("#room-settings-section"));
+                for (var id : List.of("#room-locked", "#room-approval", "#audio-ai-denoise")) {
+                    var toggle = assertInstanceOf(ToggleButton.class, pane.lookup(id));
+                    assertEquals(44, toggle.getWidth(), 1);
+                }
                 assertNotNull(pane.lookup("#audio-input-device"));
                 assertNotNull(pane.lookup("#audio-output-device"));
                 assertNotNull(pane.lookup("#video-camera-device"));
@@ -93,12 +97,67 @@ class MeetingSettingsDesignTest {
         } finally { fx(() -> { if (ref[0] != null) ref[0].close(); ThemeManager.setLight(true); }); }
     }
 
+    @Test void roomInfoOpensBelowTitleBarWithBothCopyActions() throws Exception {
+        fx(() -> {
+            var owner = new Stage();
+            try {
+                var anchor = new client.UI.components.IconButton("alert-circle", "Thông tin phòng");
+                var root = new StackPane(anchor);
+                StackPane.setAlignment(anchor, javafx.geometry.Pos.TOP_RIGHT);
+                var scene = new Scene(root, 800, 500);
+                scene.getStylesheets().add(getClass().getResource("/styles/app.css").toExternalForm());
+                owner.setScene(scene);
+                owner.show();
+                var details = new client.UI.dialogs.RoomDetails("MMR-123", "https://localhost:9443/?room=MMR-123");
+                var menu = details.showBelow(anchor);
+                assertTrue(menu.isShowing());
+                assertTrue(menu.isAutoHide());
+                assertTrue(menu.getY() >= anchor.localToScreen(anchor.getBoundsInLocal()).getMaxY() - 2);
+                assertEquals("MMR-123", ((TextField) details.lookup("#room-code")).getText());
+                assertEquals("https://localhost:9443/?room=MMR-123",
+                        ((TextField) details.lookup("#room-link")).getText());
+                assertFalse(details.lookup("#copy-room-link").isDisabled());
+                assertFalse(details.lookup("#copy-room-code").isDisabled());
+                menu.hide();
+            } finally {
+                owner.close();
+            }
+        });
+    }
+
+    @Test void meetingOptionsUseCompactRoomStyleAndClose() throws Exception {
+        fx(() -> {
+            var owner = new Stage();
+            owner.setScene(new Scene(new StackPane(), 800, 610));
+            owner.show();
+            try {
+                for (var icon : List.of("volume", "assistant")) {
+                    var dialog = new Dialog<Void>();
+                    dialog.initOwner(owner);
+                    var body = new VBox(10);
+                    for (int i = 0; i < (icon.equals("volume") ? 4 : 24); i++)
+                        body.getChildren().add(new client.UI.components.Ui.SwitchRow("Tùy chọn", false));
+                    client.UI.components.Ui.meetingOptions(dialog,
+                            icon.equals("volume") ? "Nghe bù cuộc họp" : "Trợ lý thông minh", icon, body);
+                    dialog.show();
+                    var pane = dialog.getDialogPane();
+                    assertTrue(pane.getStyleClass().contains("meeting-settings-dialog"));
+                    assertTrue(pane.getBackground().getFills().getFirst().getFill().isOpaque());
+                    assertTrue(dialog.getHeight() < owner.getHeight());
+                    assertEquals("Xong", ((Button) pane.lookupButton(ButtonType.CLOSE)).getText());
+                    ((Button) pane.lookup(".settings-header .icon-button")).fire();
+                    assertFalse(dialog.isShowing());
+                }
+            } finally { owner.close(); }
+        });
+    }
+
     @Test void membersCannotManageRoomAndModalFitsSmallerOwner() throws Exception {
         fx(() -> {
             try (var f = new Fixture(false, (a, b) -> { fail("Member cannot change room"); return null; })) {
                 var management = f.dialog.getDialogPane().lookup("#room-settings-section");
-                assertNotNull(f.dialog.getDialogPane().lookup("#copy-room-link"));
-                assertNotNull(f.dialog.getDialogPane().lookup("#copy-room-code"));
+                assertNull(f.dialog.getDialogPane().lookup("#copy-room-link"));
+                assertNull(f.dialog.getDialogPane().lookup("#copy-room-code"));
                 assertFalse(management.isVisible()); assertFalse(management.isManaged());
                 f.owner.setWidth(620); f.owner.setHeight(650);
                 f.dialog.close();

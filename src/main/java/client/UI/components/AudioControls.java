@@ -19,7 +19,7 @@ public final class AudioControls extends VBox {
     private final AudioCallController audio;
     private final Function<Window, CompletableFuture<Boolean>> prompt;
     private final Button toggle;
-    private final CheckBox aiDenoise = new CheckBox("Lọc ồn AI (HarmoChrono)");
+    private final ToggleButton aiDenoise = Ui.switchButton("Lọc ồn AI (HarmoChrono)", false);
     private final Button abTestBtn;
     private final HBox aiDenoiseRow;
     private final Label level = Ui.label("Mức mic: Chưa có dữ liệu", "caption");
@@ -54,12 +54,11 @@ public final class AudioControls extends VBox {
         toggle = Ui.button("Bật mic", "primary", this::toggle);
         toggle.setId("audio-microphone-toggle");
         aiDenoise.setId("audio-ai-denoise");
-        aiDenoise.setAccessibleText("Lọc ồn AI (HarmoChrono)");
         aiDenoise.setOnAction(event -> toggleAiDenoise());
         abTestBtn = Ui.button("Thử A/B…", "small-button", this::openAbTest);
         abTestBtn.setId("audio-open-ab-test");
         abTestBtn.setMinWidth(Region.USE_PREF_SIZE);
-        aiDenoiseRow = Ui.row(8, aiDenoise, Ui.spacer(), abTestBtn);
+        aiDenoiseRow = Ui.row(8, Ui.label("Lọc ồn AI (HarmoChrono)", "field-label"), Ui.spacer(), abTestBtn, aiDenoise);
         syncAiDenoise(audio.aiNoiseSuppressionProperty().get());
         error.setWrapText(true);
         error.visibleProperty().bind(error.textProperty().isNotEmpty());
@@ -181,10 +180,9 @@ public final class AudioControls extends VBox {
         });
         var advanced = Ui.button("Cài đặt âm thanh", "device-menu-link", settings);
         advanced.setId("meeting-audio-settings");
-        aiDenoise.setText("Lọc ồn AI (HarmoChrono)");
         abTestBtn.setText("Thử A/B…");
         abTestBtn.getStyleClass().setAll("button", "device-menu-link");
-        aiDenoiseRow.getChildren().setAll(aiDenoise, Ui.spacer(), abTestBtn);
+        aiDenoiseRow.getChildren().setAll(Ui.label("Lọc ồn AI (HarmoChrono)", "field-label"), Ui.spacer(), abTestBtn, aiDenoise);
         getChildren().addAll(popoverField(inputField, "MICROPHONE", "mic"), aiDenoiseRow, micStatus,
                 new Separator(), popoverField(outputField, "LOA", "volume"), Ui.row(8, test, Ui.spacer(), advanced), error);
         getProperties().put("popover-status", micStatus);
@@ -200,7 +198,7 @@ public final class AudioControls extends VBox {
     /** Reuses the live device fields and toggle in the in-meeting settings layout. */
     public void useMeetingLayout() {
         getChildren().clear();
-        setSpacing(12);
+        setSpacing(8);
         getStyleClass().add("meeting-audio-settings");
         var title = Ui.column(4, Ui.label("Âm thanh", "settings-section-title"), level);
         var header = Ui.row(12, title, Ui.spacer(), toggle);
@@ -213,7 +211,6 @@ public final class AudioControls extends VBox {
         }
         if (inputField != null) devices.add(inputField, 0, 0);
         if (outputField != null) devices.add(outputField, 1, 0);
-        aiDenoise.setText("");
         abTestBtn.setText("Kiểm tra A/B…");
         abTestBtn.getStyleClass().setAll("button", "secondary", "small-button");
         var aiDesc =

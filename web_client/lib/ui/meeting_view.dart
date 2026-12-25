@@ -179,46 +179,122 @@ class _MeetingState extends State<_Meeting> {
     showPanel = panel != value || !showPanel;
     panel = value;
   });
+  Future<void> _copyRoomValue(String value, bool link) async {
+    try {
+      await Clipboard.setData(ClipboardData(text: value));
+      if (link) {
+        notifications.currentState?.linkCopied();
+      } else {
+        notifications.currentState?.copied(value);
+      }
+    } catch (_) {
+      notifications.currentState?.copyFailed();
+    }
+  }
+
+  Widget _roomInfoMenu() {
+    final code = app.room!['joinCode'] as String;
+    final base = Uri.base;
+    final link = Uri.parse(base.isScheme('https') || base.isScheme('http')
+        ? base.origin : app.api.base.origin)
+        .replace(path: '/', queryParameters: {'room': code}).toString();
+    return PopupMenuButton<bool>(
+      tooltip: 'Thông tin phòng',
+      icon: const Icon(Icons.error_outline_rounded, size: 22),
+      position: PopupMenuPosition.under,
+      constraints: const BoxConstraints(maxWidth: 340),
+      onSelected: (isLink) => _copyRoomValue(isLink ? link : code, isLink),
+      itemBuilder: (_) => [
+        for (final isLink in [false, true])
+          PopupMenuItem<bool>(
+            value: isLink,
+            child: Tooltip(
+              message: isLink ? 'Sao chép liên kết mời' : 'Sao chép mã phòng',
+              child: Row(children: [
+                Expanded(child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(isLink ? 'Liên kết mời' : 'Mã phòng',
+                        style: const TextStyle(fontWeight: FontWeight.w600)),
+                    Text(isLink ? link : code, maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall),
+                  ],
+                )),
+                const SizedBox(width: 8),
+                const Icon(Icons.copy_rounded, size: 18),
+              ]),
+            ),
+          ),
+      ],
+    );
+  }
+
   void _devices([
     _DeviceGroup group = _DeviceGroup.all,
     bool compact = false,
   ]) => _glass<void>(
     context: context,
-    builder: (_) => Dialog(
+    builder: (dialog) => Dialog(
+      backgroundColor: Theme.of(dialog).colorScheme.surface
+          .withValues(alpha: MediaQuery.highContrastOf(dialog) ? 1 : .88),
       insetPadding: const EdgeInsets.all(16),
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxWidth: group == _DeviceGroup.all ? 640 : 460,
+          maxWidth: group == _DeviceGroup.all ? 600 : 460,
         ),
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
+          padding: EdgeInsets.all(
+            MediaQuery.sizeOf(dialog).width < 480 ? 12 : 16,
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      switch (group) {
-                        _DeviceGroup.audio => 'Chọn micro và loa',
-                        _DeviceGroup.camera => 'Chọn camera',
-                        _ => 'Cài đặt cuộc họp',
-                      },
-                      style: const TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.bold,
+              LayoutBuilder(
+                builder: (context, bounds) {
+                  final all = group == _DeviceGroup.all;
+                  final inline =
+                      bounds.maxWidth >= 510 &&
+                      MediaQuery.textScalerOf(context).scale(22) <= 26;
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              switch (group) {
+                                _DeviceGroup.audio => 'Chọn micro và loa',
+                                _DeviceGroup.camera => 'Chọn camera',
+                                _ => 'Cài đặt cuộc họp',
+                              },
+                              style: const TextStyle(
+                                fontSize: 21,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                          if (all && inline) ...[
+                            _themeSelector(app),
+                            const SizedBox(width: 12),
+                          ],
+                          IconButton(
+                            tooltip: 'Đóng',
+                            onPressed: () => Navigator.pop(dialog),
+                            icon: const Icon(Icons.close),
+                          ),
+                        ],
                       ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Đóng',
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close),
-                  ),
-                ],
+                      if (all && !inline) ...[
+                        const SizedBox(height: 8),
+                        _themeSelector(app),
+                      ],
+                    ],
+                  );
+                },
               ),
               if (group == _DeviceGroup.all) ...[
-                _themeSelector(app),
                 if (compact)
                   Wrap(
                     children: [
@@ -248,7 +324,36 @@ class _MeetingState extends State<_Meeting> {
                     ],
                   ),
               ],
+              const SizedBox(height: 8),
               _DeviceSettings(app: app, group: group),
+              if (group == _DeviceGroup.all)
+                AnimatedBuilder(
+                  animation: app,
+                  builder: (context, _) {
+                    if (!app.host || app.room == null) return const SizedBox.shrink();
+                    return Column(children: [
+                      const SizedBox(height: 6),
+                      SwitchListTile(
+                        dense: true,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                        title: const Text('Khóa phòng'),
+                        value: app.room!['locked'] == true,
+                        onChanged: app.busy || app.recovering ? null : (_) => app.perform(app.lockRoom),
+                      ),
+                      SwitchListTile(
+                        dense: true,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                        title: const Text('Duyệt người tham gia'),
+                        value: (app.admissionState?['room'] as JsonMap?)?['approval'] == true,
+                        onChanged: app.busy || app.recovering
+                            ? null
+                            : (value) => app.perform(
+                                () => app.control('ROOM_SETTINGS', approval: value),
+                              ),
+                      ),
+                    ]);
+                  },
+                ),
             ],
           ),
         ),
@@ -519,21 +624,7 @@ class _MeetingState extends State<_Meeting> {
                                             child: InkWell(
                                               borderRadius:
                                                   BorderRadius.circular(10),
-                                              onTap: () async {
-                                                final code =
-                                                    app.room!['joinCode']
-                                                        as String;
-                                                try {
-                                                  await Clipboard.setData(
-                                                    ClipboardData(text: code),
-                                                  );
-                                                  notifications.currentState
-                                                      ?.copied(code);
-                                                } catch (_) {
-                                                  notifications.currentState
-                                                      ?.copyFailed();
-                                                }
-                                              },
+                                              onTap: () => _copyRoomValue(app.room!['joinCode'] as String, false),
                                               child: Padding(
                                                 padding:
                                                     const EdgeInsets.symmetric(
@@ -544,10 +635,9 @@ class _MeetingState extends State<_Meeting> {
                                                   mainAxisSize:
                                                       MainAxisSize.min,
                                                   children: [
-                                                    const Icon(
-                                                      Icons.videocam_rounded,
-                                                      color: _teal,
-                                                      size: 24,
+                                                    _brandLogo(
+                                                      size: 32,
+                                                      logo: app.application['logo'] as String? ?? '',
                                                     ),
                                                     const SizedBox(width: 10),
                                                     ConstrainedBox(
@@ -583,27 +673,6 @@ class _MeetingState extends State<_Meeting> {
                                               ),
                                             ),
                                           ),
-                                        ),
-                                        IconButton(
-                                          tooltip: 'Sao chép liên kết mời',
-                                          icon: const Icon(Icons.link_rounded, size: 20),
-                                          onPressed: () async {
-                                            final base = Uri.base;
-                                            final link = Uri.parse(
-                                              base.isScheme('https') || base.isScheme('http')
-                                                  ? base.origin
-                                                  : app.api.base.origin,
-                                            ).replace(
-                                              path: '/',
-                                              queryParameters: {'room': app.room!['joinCode'] as String},
-                                            );
-                                            try {
-                                              await Clipboard.setData(ClipboardData(text: link.toString()));
-                                              notifications.currentState?.linkCopied();
-                                            } catch (_) {
-                                              notifications.currentState?.copyFailed();
-                                            }
-                                          },
                                         ),
                                         if (shareInHeader)
                                           Expanded(
@@ -692,7 +761,9 @@ class _MeetingState extends State<_Meeting> {
                                                   : Colors.orange,
                                             ),
                                           ),
-                                        ],
+                                        ] else
+                                          const Spacer(),
+                                        _roomInfoMenu(),
                                       ],
                                     ),
                                   ),
@@ -1547,6 +1618,12 @@ class _MeetingState extends State<_Meeting> {
           ),
           tool: true,
         ),
+        _button(
+          'Trợ lý thông minh',
+          Icons.smart_toy_outlined,
+          () => _showAssistant(context, app),
+          tool: true,
+        ),
       ],
     );
     final controlGroup = Container(
@@ -1869,20 +1946,6 @@ class _MeetingState extends State<_Meeting> {
         _RecordingPermissions(app: app),
         ListTile(leading: const Icon(Icons.person_add_alt), title: const Text('Mời qua email'),
           onTap: () => _inviteDialog(context, app)),
-        SwitchListTile(
-          title: const Text('Khóa phòng'),
-          value: app.room!['locked'] == true,
-          onChanged: app.busy ? null : (_) => app.perform(app.lockRoom),
-        ),
-        SwitchListTile(
-          title: const Text('Duyệt người tham gia'),
-          value: (app.admissionState?['room'] as JsonMap?)?['approval'] == true,
-          onChanged: app.busy
-              ? null
-              : (value) => app.perform(
-                  () => app.control('ROOM_SETTINGS', approval: value),
-                ),
-        ),
         for (final waiting
             in (app.admissionState?['waiting'] as List? ?? []).cast<JsonMap>())
           ListTile(
