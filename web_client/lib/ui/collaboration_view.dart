@@ -2,6 +2,86 @@ part of 'meeting_app.dart';
 
 enum _DeviceGroup { all, audio, camera }
 
+// Keep the glass on the backdrop. A nested panel must not inherit the
+// translucent dialog surface of the meeting settings underneath it.
+Future<void> _settingDetails({
+  required BuildContext context,
+  required AppController app,
+  required IconData icon,
+  required String title,
+  required String closeLabel,
+  required WidgetBuilder content,
+}) => _glass<void>(
+  context: context,
+  builder: (dialog) {
+    final scheme = Theme.of(dialog).colorScheme;
+    final padding = MediaQuery.sizeOf(dialog).width < 480 ? 16.0 : 24.0;
+    return SafeArea(
+      child: Dialog(
+        key: const ValueKey('settings-detail'),
+        backgroundColor: scheme.surface,
+        insetPadding: const EdgeInsets.all(16),
+        clipBehavior: Clip.antiAlias,
+        child: SizedBox(
+          width: 500,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: EdgeInsets.fromLTRB(padding, 18, padding, 14),
+                child: Row(
+                  children: [
+                    Icon(icon, color: scheme.primary, size: 22),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                          color: scheme.onSurface,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: padding,
+                    vertical: 12,
+                  ),
+                  child: ListenableBuilder(
+                    listenable: app,
+                    builder: (context, _) => content(context),
+                  ),
+                ),
+              ),
+              const Divider(height: 1),
+              Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: padding,
+                  vertical: 12,
+                ),
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: FilledButton(
+                    onPressed: () => Navigator.pop(dialog),
+                    child: Text(closeLabel),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  },
+);
+
 class _DeviceSettings extends StatefulWidget {
   final AppController app;
   final _DeviceGroup group;
@@ -241,10 +321,12 @@ class _DeviceSettingsState extends State<_DeviceSettings> {
               style: TextStyle(color: _muted(context), fontSize: 13),
             ),
             const SizedBox(height: 16),
-            if (!widget.prejoin) _assistantButton(context, widget.app),
-            if (!widget.prejoin && widget.app.room != null)
-              _catchUpButton(context, widget.app),
-            if (loading) const LinearProgressIndicator(),
+            if (!widget.prejoin) ...[_assistantButton(context, widget.app), const SizedBox(height: 16)],
+            if (loading)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 12),
+                child: LinearProgressIndicator(),
+              ),
             if (error != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
@@ -311,7 +393,7 @@ class _DeviceSettingsState extends State<_DeviceSettings> {
 
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(20),
+        padding: EdgeInsets.all(widget.prejoin ? 20 : 14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
@@ -327,11 +409,12 @@ class _DeviceSettingsState extends State<_DeviceSettings> {
               'Cho phép truy cập camera/micro để hiển thị đầy đủ tên thiết bị.',
               style: TextStyle(color: _muted(context), fontSize: 13),
             ),
-            const SizedBox(height: 16),
-            if (!widget.prejoin) _assistantButton(context, widget.app),
-            if (!widget.prejoin && widget.app.room != null)
-              _catchUpButton(context, widget.app),
-            if (loading) const LinearProgressIndicator(),
+            const SizedBox(height: 10),
+            if (loading)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 12),
+                child: LinearProgressIndicator(),
+              ),
             if (error != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
@@ -340,19 +423,31 @@ class _DeviceSettingsState extends State<_DeviceSettings> {
             if (widget.group != _DeviceGroup.audio) ...[
               deviceField(camItem),
               if (widget.group != _DeviceGroup.camera)
-                const SizedBox(height: 14),
+                const SizedBox(height: 10),
             ],
             if (widget.group != _DeviceGroup.camera) ...[
-              deviceField(micItem),
-              const SizedBox(height: 14),
-              deviceField(outItem),
+              LayoutBuilder(builder: (context, bounds) {
+                final mic = deviceField(micItem);
+                final speaker = deviceField(outItem);
+                if (!widget.prejoin && bounds.maxWidth >= 470 &&
+                    MediaQuery.textScalerOf(context).scale(14) <= 18) {
+                  return Row(children: [
+                    Expanded(child: mic),
+                    const SizedBox(width: 12),
+                    Expanded(child: speaker),
+                  ]);
+                }
+                return Column(children: [mic, const SizedBox(height: 10), speaker]);
+              }),
             ],
             if (!widget.prejoin) ...[
-              const SizedBox(height: 16),
+              const SizedBox(height: 10),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
+                  if (widget.group == _DeviceGroup.all && widget.app.room != null)
+                    _catchUpButton(context, widget.app),
                   OutlinedButton.icon(
                     onPressed: _load,
                     icon: const Icon(Icons.refresh),

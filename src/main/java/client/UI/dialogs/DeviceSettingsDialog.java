@@ -35,8 +35,7 @@ public final class DeviceSettingsDialog extends Dialog<Void> {
         Slider volume = new Slider(0, 100, 75);
         Label level = Ui.label("75%", "accent-text");
         level.textProperty().bind(volume.valueProperty().asString("%.0f%%"));
-        CheckBox noise = new CheckBox("Khử tiếng ồn (mô phỏng)");
-        noise.setSelected(true);
+        var noise = new Ui.SwitchRow("Khử tiếng ồn (mô phỏng)", true);
         VBox appearance =
                 Ui.column(
                         8,
@@ -62,18 +61,18 @@ public final class DeviceSettingsDialog extends Dialog<Void> {
                                 "Thiết bị giả lập, chưa truy cập camera hay microphone.",
                                 "caption"));
         if (room != null) {
-            CheckBox locked = new CheckBox("Khóa phòng");
-            locked.setSelected(room.locked());
+            var lockRow = new Ui.SwitchRow("Khóa phòng", room.locked());
+            var locked = lockRow.toggle;
             locked.setOnAction(event -> lock.accept(locked.isSelected()));
-            CheckBox required = new CheckBox("Duyệt thành viên trước khi vào");
-            required.setSelected(room.approval());
+            var approvalRow = new Ui.SwitchRow("Duyệt thành viên trước khi vào", room.approval());
+            var required = approvalRow.toggle;
             required.setOnAction(event -> approval.accept(required.isSelected()));
             content.getChildren()
                     .addAll(
                             new Separator(),
                             Ui.label("Quản lý phòng", "subtitle"),
-                            locked,
-                            required);
+                            lockRow,
+                            approvalRow);
         }
         content.setPrefWidth(420);
         getDialogPane().setContent(content);

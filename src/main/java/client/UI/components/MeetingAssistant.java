@@ -63,9 +63,7 @@ public final class MeetingAssistant extends VBox implements AutoCloseable {
         var p = Assistant.settings(manager.authenticatedUser().id());
         Dialog<Void> d = new Dialog<>();
         d.initOwner(manager.stage());
-        d.setTitle("Trợ lý thông minh");
-        d.setHeaderText("Trợ lý thông minh");
-        var fields = Ui.column(12);
+        var fields = Ui.column(10, Ui.label("Thông báo và lời nhắc", "settings-section-title"));
         var aliases = new TextField(p.get("aliases", ""));
         aliases.setPromptText("Ví dụ  Khoa, anh Khoa, HieuHoc");
         aliases.setTextFormatter(new TextFormatter<>(c -> c.getControlNewText().length() <= 180 ? c : null));
@@ -79,39 +77,52 @@ public final class MeetingAssistant extends VBox implements AutoCloseable {
                 option(p, "minimize", "Nhắc khi thu nhỏ lúc đang chia sẻ", true));
         var voice = option(p, "voice", "Nhận diện giọng nói cục bộ", false);
         voice.setDisable(!LocalSpeech.installed());
-        fields.getChildren().addAll(voice, Ui.label(voice.isDisabled()
+        var media = Ui.column(10, Ui.label("Giọng nói", "settings-section-title"), voice, Ui.label(voice.isDisabled()
                 ? "Chưa cài gói tiếng Việt Vosk (107 MB)."
                 : "Dùng âm thanh phòng kể cả tab nền và mic khi đang bật.", "muted"));
         var seconds = new Spinner<Integer>(6, 120, Math.clamp(p.getInt("seconds", 10), 6, 120));
         seconds.valueProperty().addListener((o,a,b) -> p.putInt("seconds", b));
         var gesture = option(p, "gestures", "Giơ tay khi giữ lòng bàn tay mở 1 giây", false);
-        fields.getChildren().addAll(option(p, "privacy", "Tắt camera khi không thấy mặt", false),
+        media.getChildren().addAll(new Separator(), Ui.label("Camera và cử chỉ", "settings-section-title"),
+                option(p, "privacy", "Tắt camera khi không thấy mặt", false),
                 Ui.field("Thời gian vắng mặt (giây)", seconds), gesture);
         if (room != null) {
             Button start = Ui.button("Mở camera chỉ để nhận cử chỉ", "secondary", () -> {
                 d.close();
                 room.startLocal();
             });
-            start.disableProperty().bind(gesture.selectedProperty().not()
+            start.disableProperty().bind(gesture.toggle.selectedProperty().not()
                     .or(room.video.cameraRequestedProperty()).or(room.video.cameraPendingProperty()));
-            if (!room.video.gestureOnly() && !room.opening) fields.getChildren().add(start);
+            if (!room.video.gestureOnly() && !room.opening) media.getChildren().add(start);
             if (room.state.quietUntil > now()) fields.getChildren().add(Ui.button("Hiện lại câu hỏi", "secondary",
                     () -> { room.state.quietUntil = 0; d.close(); }));
         }
-        var scroll = Ui.scroll(fields);
-        scroll.setPrefViewportWidth(430);
-        scroll.setPrefViewportHeight(476);
-        d.getDialogPane().setContent(scroll);
-        d.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
-        Ui.style(d);
+        Ui.meetingOptions(d, "Trợ lý thông minh", "assistant",
+                columns(fields, media, manager.stage().getWidth() >= 800), 890);
         d.show();
     }
 
-    private static CheckBox option(Preferences p, String key, String label, boolean enabled) {
-        var box = new CheckBox(label);
-        box.setSelected(p.getBoolean(key, enabled));
-        box.setOnAction(e -> p.putBoolean(key, box.isSelected()));
-        return box;
+    static VBox columns(VBox notifications, VBox media, boolean wide) {
+        for (var column : List.of(notifications, media)) {
+            column.setMinWidth(0);
+            column.getStyleClass().add("settings-room-options");
+        }
+        if (!wide) return Ui.column(12, notifications, media);
+        var grid = new GridPane();
+        grid.setHgap(14);
+        for (var column : List.of(notifications, media)) {
+            var constraint = new ColumnConstraints();
+            constraint.setPercentWidth(50);
+            grid.getColumnConstraints().add(constraint);
+        }
+        grid.addRow(0, notifications, media);
+        return Ui.column(0, grid);
+    }
+
+    private static Ui.SwitchRow option(Preferences p, String key, String label, boolean enabled) {
+        var row = new Ui.SwitchRow(label, p.getBoolean(key, enabled));
+        row.toggle.setOnAction(e -> p.putBoolean(key, row.toggle.isSelected()));
+        return row;
     }
 
     private static long now() { return System.nanoTime() / 1_000_000; }

@@ -389,6 +389,9 @@ public final class MeetingScreen extends BorderPane {
         var brand = new StackPane(Ui.brandIcon(IconButton.icon("camera")));
         brand.getStyleClass().add("meeting-brand");
         var workspace = new StackPane();
+        var info = new IconButton("alert-circle", "Thông tin phòng");
+        info.setId("meeting-room-info");
+        info.setOnAction(e -> showRoomDetails(info));
         HBox top =
                 Ui.row(
                         12,
@@ -397,12 +400,12 @@ public final class MeetingScreen extends BorderPane {
                         Ui.spacer(),
                         participantCount,
                         duration,
-                        statusLine);
+                        statusLine, info);
         top.getStyleClass().add("meeting-top");
         if (manager.hasRoomTabs()) {
             top.getChildren().clear();
             statusLine.getChildren().remove(networkSignal);
-            tabInfo = Ui.row(8, participantCount, duration, networkSignal);
+            tabInfo = Ui.row(8, participantCount, duration, networkSignal, info);
             tabInfo.setMinWidth(Region.USE_PREF_SIZE);
             var notice = Ui.row(6, connectionStatus);
             notice.setMouseTransparent(true);
@@ -541,7 +544,10 @@ public final class MeetingScreen extends BorderPane {
             StackPane.setAlignment(persistentRecording, Pos.TOP_LEFT);
             StackPane.setMargin(persistentRecording, new Insets(8, 12, 0, 12));
         }
-        bottom = videoRoom ? new MeetingToolbar(controls, null, boardButton, gameButton, recordingControls, effects)
+        var assistantButton = new IconButton("assistant", "Trợ lý thông minh");
+        assistantButton.setId("meeting-assistant");
+        assistantButton.setOnAction(e -> MeetingAssistant.settings(manager, assistant));
+        bottom = videoRoom ? new MeetingToolbar(controls, null, boardButton, gameButton, recordingControls, effects, assistantButton)
                 : new MeetingToolbar(controls, null);
         if (videoRoom) {
             catchUp = new CatchUpBar(manager);
@@ -762,13 +768,15 @@ public final class MeetingScreen extends BorderPane {
                             mediaController,
                             managedState,
                             mediaSession.isHost(),
-                            this::managedSettings, roomDetails());
+                            this::managedSettings, catchUp == null ? null :
+                                    Ui.column(8, Ui.button("Nghe bù cuộc họp", "secondary", catchUp::settings)));
             cameraSettings.showingProperty().addListener((o, before, showing) -> controls.settingsActive(showing));
             cameraSettings.show();
-        } else new DeviceSettingsDialog(manager.stage(), roomDetails()).show();
+        } else new DeviceSettingsDialog(manager.stage()).show();
     }
 
-    private javafx.scene.layout.VBox roomDetails() {
+    private void showRoomDetails(Button anchor) {
+        if (disposed) return;
         var code = manager.room().code();
         String link;
         try {
@@ -776,11 +784,7 @@ public final class MeetingScreen extends BorderPane {
         } catch (java.io.IOException | IllegalArgumentException ex) {
             link = null;
         }
-        var details = new client.UI.dialogs.RoomDetails(code, link);
-        if (catchUp != null) details.getChildren().add(Ui.button("Nghe bù cuộc họp", "secondary", catchUp::settings));
-        if (assistant != null) details.getChildren().add(Ui.button("Trợ lý thông minh", "secondary",
-                () -> MeetingAssistant.settings(manager, assistant)));
-        return details;
+        new RoomDetails(code, link).showBelow(anchor);
     }
 
     public javafx.scene.image.Image previewImage() {

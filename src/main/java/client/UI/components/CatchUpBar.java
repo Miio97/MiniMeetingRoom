@@ -42,9 +42,9 @@ public final class CatchUpBar extends VBox implements AutoCloseable {
     private long epoch = -1, missed = -1, authorization;
     private OpusReplay replay;
     private Dialog<Void> settings;
-    private CheckBox grant;
+    private ToggleButton grant;
     private Button record;
-    private CheckBox auto, prefer;
+    private ToggleButton auto, prefer;
 
     public CatchUpBar(SceneManager manager) {
         this.manager = manager;
@@ -107,8 +107,8 @@ public final class CatchUpBar extends VBox implements AutoCloseable {
         if (closed || settings != null) return;
         settings = new Dialog<>();
         settings.initOwner(manager.stage());
-        settings.setHeaderText("Nghe bù cuộc họp");
-        grant = new CheckBox("Cho phép nghe bù trong phòng này");
+        var grantRow = new Ui.SwitchRow("Cho phép nghe bù trong phòng này", enabled);
+        grant = grantRow.toggle;
         grant.setOnAction(e -> {
             var body = new JsonObject();
             body.addProperty("allowed",grant.isSelected());
@@ -118,14 +118,15 @@ public final class CatchUpBar extends VBox implements AutoCloseable {
                 return null;
             });
         });
-        auto = new CheckBox("Tự động khi chuyển phòng");
-        auto.setSelected(automatic);
+        var autoRow = new Ui.SwitchRow("Tự động khi chuyển phòng", automatic);
+        auto = autoRow.toggle;
         auto.setOnAction(e -> {
             automatic = auto.isSelected();
             prefs.putBoolean("catchUpAuto",automatic);
             update();
         });
-        prefer = new CheckBox("Ưu tiên phòng này khi quá tải");
+        var preferRow = new Ui.SwitchRow("Ưu tiên phòng này khi quá tải", priority);
+        prefer = preferRow.toggle;
         prefer.setOnAction(e -> {
             if (prefer.isSelected()) for (var other : rooms) other.priority = false;
             priority = prefer.isSelected();
@@ -146,12 +147,13 @@ public final class CatchUpBar extends VBox implements AutoCloseable {
         var privacy = Ui.label("Âm thanh của người khác và âm thanh chia sẻ chỉ lưu trong RAM trên máy này. "
                 + "Phần quá 10 phút sẽ bị ghi đè. Rời phòng hoặc thu hồi quyền sẽ xóa dữ liệu.", "muted");
         privacy.setWrapText(true);
-        privacy.setMaxWidth(360);
-        var content = Ui.column(14,grant,privacy,auto,prefer,record,saved,
-                Ui.button("Xóa âm thanh tạm","secondary", this::reset));
-        settings.getDialogPane().setContent(content);
-        settings.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
-        Ui.style(settings);
+        privacy.setMinWidth(0);
+        var permissions = Ui.column(8, grantRow, privacy);
+        permissions.getStyleClass().add("settings-room-options");
+        var clear = Ui.button("Xóa âm thanh tạm", "secondary", this::reset);
+        var actions = new FlowPane(8, 8, record, saved, clear);
+        var content = Ui.column(12, permissions, autoRow, preferRow, new Separator(), actions);
+        Ui.meetingOptions(settings, "Nghe bù cuộc họp", "volume", content);
         settings.setOnHidden(e -> settings = null);
         update();
         settings.show();

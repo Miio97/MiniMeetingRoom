@@ -329,7 +329,8 @@ public final class CameraControls extends VBox {
     public void useMeetingLayout() {
         var button = separatePreviewToggle();
         var field = (VBox) getChildren().getFirst();
-        ((Label) field.getChildren().getFirst()).setText("Thiết bị camera");
+        field.getChildren().removeFirst();
+        cameras.setAccessibleText("Thiết bị camera");
         field.setMinWidth(0);
         getChildren().clear();
         var row = Ui.row(12, field, button);

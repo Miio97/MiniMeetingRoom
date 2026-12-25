@@ -1,6 +1,10 @@
 package client.UI.dialogs;
 
 import client.UI.components.Ui;
+import javafx.geometry.Side;
+import javafx.scene.control.Button;
+import javafx.scene.control.ContextMenu;
+import javafx.scene.control.CustomMenuItem;
 import javafx.scene.control.TextField;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
@@ -15,6 +19,18 @@ public final class RoomDetails extends VBox {
         addValue("Liên kết mời", "link", link);
     }
 
+    public ContextMenu showBelow(Button anchor) {
+        setPrefWidth(330);
+        var item = new CustomMenuItem(this, false);
+        item.setStyle("-fx-background-color:transparent; -fx-padding:6;");
+        var menu = new ContextMenu(item);
+        menu.setConsumeAutoHidingEvents(true);
+        var bounds = anchor.localToScreen(anchor.getBoundsInLocal());
+        menu.show(anchor, Side.BOTTOM, 0, 5);
+        menu.setX(Math.max(anchor.getScene().getWindow().getX(), bounds.getMaxX() - menu.getWidth()));
+        return menu;
+    }
+
     private void addValue(String title, String key, String value) {
         var field = new TextField(value == null ? "Kiểm tra địa chỉ máy chủ và cổng web" : value);
         field.setId("room-" + key);
@@ -22,7 +38,7 @@ public final class RoomDetails extends VBox {
         field.setEditable(false);
         field.setMinWidth(0);
         HBox.setHgrow(field, Priority.ALWAYS);
-        var copy = new javafx.scene.control.Button("Sao chép");
+        var copy = new Button("Sao chép");
         copy.setId("copy-room-" + key);
         copy.setAccessibleText("Sao chép " + title.toLowerCase(java.util.Locale.ROOT));
         copy.setDisable(value == null);

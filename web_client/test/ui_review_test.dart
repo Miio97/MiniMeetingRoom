@@ -488,10 +488,43 @@ void main() {
       await render('meeting-desktop', const Size(1440, 900));
       await render('meeting-wide', const Size(1920, 1080));
       await render('meeting-reference-size', const Size(1280, 800));
+      for (final item in [
+        ('Trợ lý thông minh', 'Đóng', 'assistant'),
+        ('Nghe bù', 'Xong', 'catch-up'),
+      ]) {
+        if (item.$3 == 'assistant') {
+          await tap(find.byTooltip(item.$1));
+        } else {
+          await tap(find.byTooltip('Cài đặt'));
+          await tester.pumpAndSettle();
+          await render('meeting-settings', const Size(1280, 800));
+          expect(find.text('Khóa phòng'), findsOneWidget);
+          expect(find.text('Duyệt người tham gia'), findsOneWidget);
+          expect(find.text('Trợ lý thông minh'), findsNothing);
+          await tap(find.text(item.$1));
+        }
+        await tester.pumpAndSettle();
+        final panel = find.byKey(const ValueKey('settings-detail'));
+        expect(tester.widget<Dialog>(panel).backgroundColor!.a, 1);
+        await render('meeting-${item.$3}', const Size(1280, 800));
+        app.darkMode = true;
+        await render('meeting-${item.$3}-mobile-dark', const Size(360, 640));
+        expect(tester.widget<Dialog>(panel).backgroundColor!.a, 1);
+        await tester.tap(find.text(item.$2).last);
+        await tester.pumpAndSettle();
+        expect(panel, findsNothing);
+        expect(find.text('Cài đặt cuộc họp'), item.$3 == 'assistant' ? findsNothing : findsOneWidget);
+        app.darkMode = false;
+        await render('meeting-settings-return', const Size(1280, 800));
+      }
+      await tester.tap(find.byTooltip('Đóng').last);
+      await tester.pumpAndSettle();
       expect(find.byTooltip('Đóng bảng bên'), findsNothing);
       await tap(find.byTooltip('Trong cuộc họp'));
       await tester.pumpAndSettle();
       await render('participants-desktop', const Size(1280, 800));
+      expect(find.text('Khóa phòng'), findsNothing);
+      expect(find.text('Duyệt người tham gia'), findsNothing);
       await tap(find.text('Chat'));
       await tester.pumpAndSettle();
       await render('chat-desktop', const Size(1280, 800));
