@@ -21,7 +21,7 @@ class SchedulePinTest {
                     + "Ma_Nguoi_Tao BIGINT,Tieu_De VARCHAR(100),Bat_Dau_Luc TIMESTAMP,"
                     + "Lap_Lai VARCHAR(20),Ma_Phong BIGINT,Ngay_Xoa TIMESTAMP)");
             sql.execute("CREATE TABLE MMR_Lich_Dat_Phong(Ma_Lich_Hen BIGINT PRIMARY KEY,"
-                    + "Ma_Nguoi_Tao BIGINT,Request_ID VARCHAR(64),Instance_ID VARCHAR(64),Gui_Luc TIMESTAMP,Da_Gui_Luc TIMESTAMP)");
+                    + "Ma_Nguoi_Tao BIGINT,Request_ID VARCHAR(64),Instance_ID VARCHAR(64),Gui_Luc TIMESTAMP,Da_Gui_Luc TIMESTAMP,Reminder_Version BIGINT DEFAULT 0)");
             var repo = new RoomRepository(connections);
             var owner = new SessionValidator(connections, Clock.systemUTC()).validate("A".repeat(43)).orElseThrow();
             var guest = new SessionValidator(connections, Clock.systemUTC()).validate("B".repeat(43)).orElseThrow();

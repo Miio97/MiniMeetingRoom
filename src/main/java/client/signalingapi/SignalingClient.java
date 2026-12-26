@@ -64,6 +64,7 @@ public final class SignalingClient implements AutoCloseable {
         networkMonitor = monitor;
     }
     private SignalMessage welcome;
+    private volatile boolean backup;
     private volatile int negotiatedMaxBytes;
 
     public SignalingClient(Consumer<SignalMessage> listener) throws IOException {
@@ -99,6 +100,10 @@ public final class SignalingClient implements AutoCloseable {
         var connected = welcome;
         return connected != null && connected.body().has("effectCatalog")
                 ? connected.body().get("effectCatalog").toString() : null;
+    }
+
+    public boolean fileBackup() {
+        return serverFiles() && backup;
     }
 
     public boolean serverFiles() {
@@ -150,6 +155,7 @@ public final class SignalingClient implements AutoCloseable {
                     || welcome.serverEpoch() == null
                     || welcome.connectionId() == null
                     || welcome.generation() <= 0) throw new SignalException("INVALID_WELCOME");
+            backup = welcome.body().has("fileBackup") && welcome.body().get("fileBackup").getAsBoolean();
             int remoteLimit = welcome.body().get("maxFrameBytes").getAsBigDecimal().intValueExact();
             if (remoteLimit < 16384 || remoteLimit > 1048576)
                 throw new SignalException("INVALID_WELCOME");
@@ -270,6 +276,8 @@ public final class SignalingClient implements AutoCloseable {
                 if (!welcome.serverEpoch().equals(message.serverEpoch())
                         || !welcome.connectionId().equals(message.connectionId())
                         || message.generation() != welcome.generation()) continue;
+                if ("APP_CHANGED".equals(message.type()))
+                    backup = message.body().has("FILE_BACKUP") && message.body().get("FILE_BACKUP").getAsInt() == 1;
                 if ("SESSION_ENDED".equals(message.type())) {
                     close(message);
                     return;

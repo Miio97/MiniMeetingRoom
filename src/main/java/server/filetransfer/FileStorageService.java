@@ -10,7 +10,6 @@ import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
-import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -60,7 +59,6 @@ public final class FileStorageService implements TransferStorage {
     private final java.util.Map<String, Integer> readers = new java.util.HashMap<>();
     private final ReentrantLock accounting = new ReentrantLock();
     private final FileChannel processLockChannel;
-    private final FileLock processLock;
     private volatile boolean closed;
     private long accountedBytes;
 
@@ -125,17 +123,32 @@ public final class FileStorageService implements TransferStorage {
         this.diskHeadroomBytes = diskHeadroomBytes;
         this.expiryMillis = expiry.toMillis();
         this.resumeEnabled = resumeEnabled;
-        rejectLinks(this.root);
-        Files.createDirectories(this.root);
-        processLockChannel =
+        processLockChannel = lockStorage(this.root);
+        try {
+            createDirectory(temporary);
+            createDirectory(this.root.resolve("rooms"));
+            recover();
+        } catch (IOException | RuntimeException failure) {
+            close();
+            throw failure;
+        }
+    }
+
+    /** Closing the channel releases its exclusive lock, even with transfers disabled. */
+    static FileChannel lockStorage(Path directory) throws IOException {
+        Path root = directory.toAbsolutePath().normalize();
+        rejectLinks(root);
+        Files.createDirectories(root);
+        Path lock = root.resolve(".lock");
+        rejectLinks(lock);
+        var processLockChannel =
                 FileChannel.open(
-                        checked(this.root.resolve(".lock")),
+                        lock,
                         StandardOpenOption.CREATE,
                         StandardOpenOption.WRITE,
                         LinkOption.NOFOLLOW_LINKS);
-        FileLock acquired;
         try {
-            acquired = processLockChannel.tryLock();
+            var acquired = processLockChannel.tryLock();
             if (acquired == null)
                 throw error(
                         "STORAGE_IN_USE", "Another server already uses this storage directory.");
@@ -151,15 +164,7 @@ public final class FileStorageService implements TransferStorage {
             }
             throw failure;
         }
-        processLock = acquired;
-        try {
-            createDirectory(temporary);
-            createDirectory(this.root.resolve("rooms"));
-            recover();
-        } catch (IOException | RuntimeException failure) {
-            close();
-            throw failure;
-        }
+        return processLockChannel;
     }
 
     public Session begin(
@@ -593,11 +598,6 @@ public final class FileStorageService implements TransferStorage {
             if (closed) return;
             closed = true;
             // Every append stream belongs to its request. Durable sessions survive shutdown.
-            try {
-                processLock.release();
-            } catch (IOException failure) {
-                LOG.log(Level.WARNING, "STORAGE_ERROR releasing storage lock", failure);
-            }
             try {
                 processLockChannel.close();
             } catch (IOException failure) {

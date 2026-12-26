@@ -23,15 +23,41 @@ public final class HostMonitor implements AutoCloseable {
     private double disk;
     private long diskTime;
 
+    static double ramPercent(long total, long free, List<String> memInfo) {
+        // Linux can reclaim page cache. Only use host figures if the JVM sees the same total.
+        long hostKiB = -1, availableKiB = -1;
+        for (String line : memInfo) {
+            if (!line.startsWith("MemTotal:") && !line.startsWith("MemAvailable:")) continue;
+            String[] fields = line.split("\\s+");
+            if (fields.length != 3 || !fields[2].equals("kB")) continue;
+            try {
+                long kib = Long.parseLong(fields[1]);
+                if (fields[0].equals("MemTotal:")) hostKiB = kib;
+                else if (fields[0].equals("MemAvailable:")) availableKiB = kib;
+            } catch (NumberFormatException invalid) {
+                // Fall back to the JVM if either counter cannot be parsed.
+            }
+        }
+        if (hostKiB > 0 && hostKiB == total / 1024 && availableKiB >= 0 && availableKiB <= hostKiB)
+            free = availableKiB * 1024;
+        return 100.0 * (total - free) / total;
+    }
+
     public synchronized JsonObject sample() {
         var o = new JsonObject();
         o.addProperty("cpu", Math.max(0, os.getCpuLoad() * 100));
-        o.addProperty(
-                "ram",
-                100.0
-                        * (os.getTotalMemorySize() - os.getFreeMemorySize())
-                        / os.getTotalMemorySize());
-        o.addProperty("ramGb", os.getTotalMemorySize() / 1073741824.0);
+        long total = os.getTotalMemorySize();
+        List<String> memInfo = List.of();
+        var path = Path.of("/proc/meminfo");
+        if (Files.isReadable(path)) {
+            try {
+                memInfo = Files.readAllLines(path);
+            } catch (java.io.IOException unavailable) {
+                // Keep the JVM reading if procfs is unavailable.
+            }
+        }
+        o.addProperty("ram", ramPercent(total, os.getFreeMemorySize(), memInfo));
+        o.addProperty("ramGb", total / 1073741824.0);
         var root = new java.io.File(".").getAbsoluteFile();
         if (System.currentTimeMillis() - diskTime >= 60000) {
             disk =

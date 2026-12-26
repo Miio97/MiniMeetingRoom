@@ -159,7 +159,8 @@ Stream<TransferFrame> transferFrames(Stream<List<int>> body, String id) async* {
 }
 
 class FileService {
-  static const maximum = 64 * 1024 * 1024;
+  static const maximum = 512 * 1024 * 1024;
+  static const inlineMaximum = 64 * 1024 * 1024;
   final ApiClient api;
   FileService(this.api);
   Future<List<JsonMap>> list(int room) async {
@@ -180,6 +181,8 @@ class FileService {
     PickedFile file, {
     required String transferId,
     bool resume = false,
+    bool batches = false,
+    bool Function()? current,
   }) async {
     if (file.size > maximum) {
       throw const MeetingException('FILE_TOO_LARGE');
@@ -197,38 +200,42 @@ class FileService {
         throw const MeetingException('INVALID_OFFSET');
       }
     }
-    final initialOffset = offset;
-    final request = <Uint8List>[
-      TransferCodec.encode(
-        TransferFrame(1, id, {
-          'roomId': room,
-          'roomIdentity': roomIdentity,
-          'originalName': file.name,
-          'mimeType': file.mimeType,
-          'sizeBytes': file.size,
-          'checksum': await fileHash(file.size, file.read),
-        }),
-      ),
-    ];
-    while (offset < file.size) {
-      final end = (offset + 65536).clamp(0, file.size);
-      request.add(
-        TransferCodec.encode(
-          TransferFrame(3, id, {'offset': offset}),
-          followingBytes: end - offset,
-        ),
-      );
-      offset = end;
-    }
-    request.add(TransferCodec.encode(TransferFrame(4, id, {})));
-    final result = TransferCodec.decode(
-      await uploadFileFrames(api, file, request, initialOffset),
-      expectedId: id,
+    final header = TransferCodec.encode(
+      TransferFrame(1, id, {
+        'roomId': room,
+        'roomIdentity': roomIdentity,
+        'originalName': file.name,
+        'mimeType': file.mimeType,
+        'sizeBytes': file.size,
+        'checksum': await fileHash(file.size, file.read),
+      }),
     );
-    if (result.last.type != 4) {
-      throw const MeetingException('TRANSFER_INCOMPLETE');
-    }
-    return result.last.header;
+    do {
+      if (current != null && !current()) throw const MeetingException('ROOM_LEFT');
+      final initialOffset = offset;
+      final limit = batches ? (offset + 8 * 1048576).clamp(0, file.size) : file.size;
+      final request = <Uint8List>[header];
+      while (offset < limit) {
+        final end = (offset + 65536).clamp(0, limit);
+        request.add(
+          TransferCodec.encode(
+            TransferFrame(3, id, {'offset': offset}),
+            followingBytes: end - offset,
+          ),
+        );
+        offset = end;
+      }
+      request.add(TransferCodec.encode(TransferFrame(offset == file.size ? 4 : 13, id, {})));
+      final result = TransferCodec.decode(
+        await uploadFileFrames(api, file, request, initialOffset),
+        expectedId: id,
+      ).last;
+      if (result.type == 4) return result.header;
+      if (result.type != 13 || result.header['offset'] != offset) {
+        throw const MeetingException('TRANSFER_INCOMPLETE');
+      }
+    } while (offset < file.size);
+    throw const MeetingException('TRANSFER_INCOMPLETE');
   }
 
   Future<void> cancel(String transferId) async {
@@ -244,8 +251,9 @@ class FileService {
     String account,
     JsonMap file,
     DirectFiles peers,
-    bool Function() current,
-  ) async {
+    bool Function() current, {
+    Future<JsonMap> Function()? backup,
+  }) async {
     final length = file['sizeBytes'] as int;
     if (length < 0 || length > maximum) {
       throw const MeetingException('FILE_TOO_LARGE');
@@ -287,8 +295,16 @@ class FileService {
 
       checkRoom();
       if (file['rtc'] == true) {
-        await peers.receive(file['id'] as int, length, offset, write);
-      } else {
+        try {
+          await peers.receive(file['id'] as int, length, offset, write);
+        } on MeetingException catch (failure) {
+          if (failure.code != 'P2P_UNAVAILABLE' || backup == null) rethrow;
+          checkRoom();
+          file = await backup();
+          checkRoom();
+        }
+      }
+      if (file['rtc'] != true) {
         final id = newId();
         final prefix = offset == 0 ? '' : await fileHash(offset, disk.read);
         checkRoom();
@@ -346,10 +362,10 @@ class FileService {
 
   // Inline board images need decoded bytes; ordinary file downloads use downloadToDisk.
   Future<Uint8List> download(JsonMap file) async {
-    if ((file['sizeBytes'] as num) > maximum) {
+    if ((file['sizeBytes'] as num) > inlineMaximum) {
       throw const MeetingException(
         'FILE_TOO_LARGE',
-        'Dùng desktop để tải tệp lớn hơn 64 MiB.',
+        'Ảnh bảng trắng vượt giới hạn 64 MiB.',
       );
     }
     final id = newId();

@@ -304,7 +304,7 @@ public class WebRoomInteropTest {
                         () -> web.request("ADMIN_SYNC", null, preview)).code());
                 String logo = client.UI.admin.LogoImageTest.preparedLogo(directory);
                 desktop.applicationRequest("ADMIN_SAVE", obj("revision", 0, "name", "Họp chung", "logo", logo,
-                        "theme", "DARK", "faq", "Cách tham gia", "FPS", 24)).get(8, TimeUnit.SECONDS);
+                        "theme", "DARK", "faq", "Cách tham gia", "FPS", 24, "FILE_BACKUP", 1)).get(8, TimeUnit.SECONDS);
                 var beforePublish = web.request("APP_PROFILE", null, obj());
                 assertFalse(beforePublish.has("name"));
                 assertFalse(beforePublish.has("logo"));
@@ -325,6 +325,8 @@ public class WebRoomInteropTest {
                 assertEquals("Cách tham gia", profile.get("faq").getAsString());
                 assertEquals(24, profile.get("FPS").getAsInt());
                 assertEquals(profile, desktopProfile.get(8, TimeUnit.SECONDS));
+                assertEquals(1, profile.get("FILE_BACKUP").getAsInt());
+                assertEquals(desktop.serverFiles(), desktop.fileBackup());
                 assertNotNull(web.nextEvent("EFFECTS_CHANGED"));
                 effectsChanged.get(8, TimeUnit.SECONDS);
                 assertEquals("Họp chung", web.request("APP_PROFILE", null, obj()).get("name").getAsString());
@@ -555,30 +557,35 @@ public class WebRoomInteropTest {
                     return List.of();
                 });
                 String sharedId = UUID.randomUUID().toString();
-                var shared = host.request("P2P_RTC_SHARE", roomId, obj("shareId", sharedId,
-                        "name", "direct.bin", "mimeType", "application/octet-stream", "sizeBytes", 123, "checksum", "a".repeat(64)));
-                long directId = shared.getAsJsonObject("file").get("id").getAsLong();
-                assertEquals(1, desktop.request("P2P_RTC_LIST", roomId, obj("afterId", 0)).get(8, TimeUnit.SECONDS)
-                        .body().getAsJsonArray("files").size());
-                assertEquals(0, metadataLoads.get(), "Sharing a P2P offer must not read the file database");
-                var filesSnapshot = desktop.request("FILES_WATCH", roomId, obj("offset", 0)).get(8, TimeUnit.SECONDS).body();
-                assertEquals(1, metadataLoads.get());
-                assertEquals("rtc", filesSnapshot.getAsJsonArray("files").get(0).getAsJsonObject().get("transport").getAsString());
-                SignalMessage fileDelta;
-                do { fileDelta = desktopEvents.poll(5, TimeUnit.SECONDS); assertNotNull(fileDelta); }
-                while (!fileDelta.type().equals("FILES_DELTA"));
-                assertEquals(1, fileDelta.body().getAsJsonArray("added").size());
-                assertEquals(filesSnapshot.get("version"), fileDelta.body().get("version"));
-                String directTransfer = UUID.randomUUID().toString();
-                var directOffer = obj("transferId", directTransfer, "fileId", directId,
-                        "sdp", "m=application 9 UDP/DTLS/SCTP webrtc-datachannel");
-                desktop.request("P2P_RTC_OFFER", roomId, directOffer).get(8, TimeUnit.SECONDS);
-                assertEquals(guestId, host.nextDirectOffer().get("participantId").getAsString());
-                host.request("P2P_RTC_ANSWER", roomId, directOffer);
-                host.request("P2P_RTC_UNSHARE", roomId, obj("shareId", sharedId));
-                do { fileDelta = desktopEvents.poll(5, TimeUnit.SECONDS); assertNotNull(fileDelta); }
-                while (!fileDelta.type().equals("FILES_DELTA"));
-                assertEquals("rtc:" + directId, fileDelta.body().getAsJsonArray("removed").get(0).getAsString());
+                server.admin.FilePolicyFixture.enable(1);
+                try {
+                    var shared = host.request("P2P_RTC_SHARE", roomId, obj("shareId", sharedId, "backup", true,
+                            "name", "direct.bin", "mimeType", "application/octet-stream", "sizeBytes", 123, "checksum", "a".repeat(64)));
+                    long directId = shared.getAsJsonObject("file").get("id").getAsLong();
+                    assertEquals(1, desktop.request("P2P_RTC_LIST", roomId, obj("afterId", 0)).get(8, TimeUnit.SECONDS)
+                            .body().getAsJsonArray("files").size());
+                    assertEquals(0, metadataLoads.get(), "Sharing a P2P offer must not read the file database");
+                    var filesSnapshot = desktop.request("FILES_WATCH", roomId, obj("offset", 0)).get(8, TimeUnit.SECONDS).body();
+                    assertEquals(1, metadataLoads.get());
+                    assertEquals("rtc", filesSnapshot.getAsJsonArray("files").get(0).getAsJsonObject().get("transport").getAsString());
+                    SignalMessage fileDelta;
+                    do { fileDelta = desktopEvents.poll(5, TimeUnit.SECONDS); assertNotNull(fileDelta); }
+                    while (!fileDelta.type().equals("FILES_DELTA"));
+                    assertEquals(1, fileDelta.body().getAsJsonArray("added").size());
+                    assertEquals(filesSnapshot.get("version"), fileDelta.body().get("version"));
+                    String directTransfer = UUID.randomUUID().toString();
+                    var directOffer = obj("transferId", directTransfer, "fileId", directId,
+                            "sdp", "m=application 9 UDP/DTLS/SCTP webrtc-datachannel");
+                    desktop.request("P2P_RTC_OFFER", roomId, directOffer).get(8, TimeUnit.SECONDS);
+                    assertEquals(guestId, host.nextDirectOffer().get("participantId").getAsString());
+                    host.request("P2P_RTC_ANSWER", roomId, directOffer);
+                    desktop.request("P2P_RTC_BACKUP", roomId, obj("fileId", directId)).get(8, TimeUnit.SECONDS);
+                    assertEquals(sharedId, host.nextEvent("P2P_RTC_BACKUP").get("shareId").getAsString());
+                    host.request("P2P_RTC_UNSHARE", roomId, obj("shareId", sharedId));
+                    do { fileDelta = desktopEvents.poll(5, TimeUnit.SECONDS); assertNotNull(fileDelta); }
+                    while (!fileDelta.type().equals("FILES_DELTA"));
+                    assertEquals("rtc:" + directId, fileDelta.body().getAsJsonArray("removed").get(0).getAsString());
+                } finally { server.admin.FilePolicyFixture.clear(); }
                 // Test image checks after the first catalog watch, which independently verifies lazy loading.
                 rooms.fileListing((userId, storedId) -> List.of(new common.filetransfer.FileMetadata(
                         17, storedId, userId, "Member", "photo.png", "image/png", 160, "a".repeat(64),

@@ -1,0 +1,17 @@
+# docker compose -f compose.yaml -f compose.two-vps.yaml ...
+services:
+  backend:
+    environment:
+      MMR_MEDIA_PRIMARY: sfu-01
+      MMR_MEDIA_CONTROL_URL: ${SFU_URL:?set SFU_URL}
+      MMR_MEDIA_CONTROL_SECRET: ${SFU_01_KEY:?set SFU_01_KEY}
+      MMR_MEDIA_SFU_01_URL: ""
+      MMR_MEDIA_SFU_02_URL: ""
+      MMR_MONITOR_KEY_SFU_01: ${SFU_AGENT_KEY:?set SFU_AGENT_KEY}
+      MMR_MONITOR_TURN_LOCAL: "true"
+  coturn:
+    image: ${COTURN_IMAGE:?set COTURN_IMAGE}
+    command: ["-c", "/etc/coturn/turnserver.conf"]
+    volumes: ["./config/turn:/etc/coturn:ro"]
+    network_mode: host
+    restart: unless-stopped

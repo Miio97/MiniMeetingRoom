@@ -87,8 +87,8 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
         var members = rooms.roomConnections(room);
         if (members.isEmpty()) return;
         rooms.withChatMember(members.getFirst(), room, () -> {
-            var delta = fileCatalog.update(room, storedFileMetadata.getOrDefault(room, java.util.List.of()),
-                    peerFiles.metadata(room), rtcFiles.metadata(room));
+            var stored = storedFileMetadata.getOrDefault(room, java.util.List.of());
+            var delta = fileCatalog.update(room, stored, peerFiles.metadata(room), rtcFiles.visibleShares(room, stored));
             if (delta != null) push(room, null, "FILES_DELTA", delta);
             return null;
         });
@@ -357,7 +357,7 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
                     return handleAsync(connection, request).toCompletableFuture().getNow(null);
                 }
                 case "P2P_FILE_SHARE", "P2P_FILE_LIST", "P2P_FILE_REQUEST", "P2P_FILE_UNSHARE",
-                        "P2P_RTC_SHARE", "P2P_RTC_LIST", "P2P_RTC_OFFER", "P2P_RTC_ANSWER", "P2P_RTC_UNSHARE" -> {
+                        "P2P_RTC_BACKUP", "P2P_RTC_BACKUP_FAILED", "P2P_RTC_SHARE", "P2P_RTC_LIST", "P2P_RTC_OFFER", "P2P_RTC_ANSWER", "P2P_RTC_UNSHARE" -> {
                     return peerFileSignal(connection, request);
                 }
                 case "NETWORK_STATS" -> {
@@ -734,10 +734,19 @@ public final class MeetingHandler implements SignalingServer.Handler, AutoClosea
             if (!principal.expiresAt().isAfter(now)) throw new SignalException("SESSION_INVALID");
             var body = request.body();
             var response = switch (request.type()) {
+                case "P2P_RTC_BACKUP", "P2P_RTC_BACKUP_FAILED" -> {
+                    boolean failed = request.type().equals("P2P_RTC_BACKUP_FAILED");
+                    var delivery = rtcFiles.backup(roomId, connection.id(), body, failed);
+                    if (signaling == null || !signaling.isConnected(delivery.connection()))
+                        throw new SignalException("P2P_FILE_UNAVAILABLE");
+                    if (failed) push(roomId, connection.id(), request.type(), delivery.body());
+                    else signaling.event(delivery.connection(), request.type(), roomId, null, delivery.body());
+                    yield new JsonObject();
+                }
                 case "P2P_RTC_OFFER", "P2P_RTC_ANSWER" -> {
                     var member = rooms.assertMember(connection.id(), roomId);
                     var delivery = rtcFiles.negotiate(roomId, connection.id(), member.participantId(), body,
-                            request.type().equals("P2P_RTC_OFFER"), now);
+                            request.type().equals("P2P_RTC_OFFER"), now, rooms.fleet().iceAllowed());
                     if (signaling == null || !signaling.isConnected(delivery.connection()))
                         throw new SignalException("P2P_FILE_UNAVAILABLE");
                     signaling.event(delivery.connection(), request.type(), roomId, null, delivery.body());

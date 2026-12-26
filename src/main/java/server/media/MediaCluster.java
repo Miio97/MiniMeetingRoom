@@ -55,6 +55,8 @@ public final class MediaCluster implements MediaControl, AutoCloseable {
                     }
                 }
             } else throw new IllegalArgumentException("INVALID_MEDIA_MODE");
+            if (Boolean.parseBoolean(config.apply("monitor.turn.local", "false")))
+                rooms.fleet().turnOnBackend();
             rooms.fleet().configureLocalLoadBypass(
                     Boolean.parseBoolean(config.apply("media.ignore.local.load", "false").strip()));
         } catch (Exception failure) {

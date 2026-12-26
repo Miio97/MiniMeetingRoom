@@ -29,13 +29,9 @@ JavaFX ── TCP/TLS :8443/:8444 ── các service/connection nói trên
 `server.api.websocket.WebSignalServer` nhận WSS tại `/signaling`.
 `server.web.StaticFileHandler` phục vụ bản build Flutter trên cùng cổng HTTPS.
 
-`web.enabled=true` là mặc định. Các lệnh `start-server.ps1` và `start-meeting-server.ps1` chuẩn bị web qua `start-web-meeting-server.ps1`; dùng `-SkipWebBuild` khi đã có bản build. Khi tắt web bằng cấu hình ở lần chạy Java trực tiếp, hành vi chia sẻ tệp trực tiếp của
-desktop được giữ lại. Khi bật web cùng `file.transfer.enabled=true`, server thông báo
-`serverFiles=true` trong `SERVER_WELCOME`; JavaFX được build từ source mới chuyển sang
-file service TCP/TLS 9001. Flutter gọi cùng service bằng HTTPS. Hai transport dùng chung
-storage, giới hạn truyền đồng thời, xác thực, quyền thành viên, SHA-256 và cơ chế resume.
-Trình duyệt không thể kết nối trực tiếp tới TLS socket P2P của desktop cũ. Cần nâng cấp
-JavaFX client để chia sẻ tệp hai chiều với web.
+`web.enabled=true` là mặc định. Các lệnh `start-server.ps1` và `start-meeting-server.ps1` chuẩn bị web qua `start-web-meeting-server.ps1`; dùng `-SkipWebBuild` khi đã có bản build. Cập nhật đồng thời JavaFX, backend và Flutter Web. Cả hai client dùng **Gửi tệp** và WebRTC DataChannel cho từng người nhận. Thử đường trực tiếp trước, sau đó thử TURN khi có cấu hình.
+
+Khi bật web cùng `file.transfer.enabled=true`, server báo `serverFiles=true` trong `SERVER_WELCOME`. Quyền lưu tạm `fileBackup` do Admin bật riêng và người gửi xác nhận cho từng tệp. Khi có yêu cầu dự phòng sau lần thử WebRTC, JavaFX tải lên qua TCP/TLS 9001 và Web qua HTTPS. Hai kênh dùng chung kho, kiểm tra thành viên, giới hạn đồng thời, SHA-256 và khả năng tải tiếp. Cấu hình HTTPS trả về `maxWebFileBytes` cho WebRTC và `maxWebStoredFileBytes` cho lưu tạm. Giá trị thứ hai bằng 0 nếu tắt lưu.
 
 ## Chạy local
 
@@ -360,8 +356,9 @@ Nghiệm thu tích hợp với backend đang vận hành:
 - Ngắt WSS dưới 2 phút rồi nối lại: room/host được giữ, thiết bị tắt; thử hết grace/thu hồi phiên.
 - Kiểm tra SMTP/OTP với email thử nghiệm, Chrome/Edge, Safari và điện thoại HTTPS thực tế.
 
-Giới hạn: web buffer tệp trong RAM và giới hạn 64 MiB; upload lỗi có thể retry/resume khi
-vẫn giữ trang và nguồn trong RAM, download retry bắt đầu lại. Âm thanh màn hình phụ thuộc
+Web nhận tệp tối đa 512 MiB hoặc mức Admin đặt thấp hơn. Cần trình duyệt hỗ trợ OPFS và đủ dung lượng cục bộ cho tệp tải dở. Web đọc theo khối và có thể tải tiếp từ phần đã ghi. Khi server cho phép tải tiếp, Web gửi bản dự phòng theo đợt 8 MiB. Giữ trang và tệp gốc trong lúc truyền.
+
+Âm thanh màn hình phụ thuộc
 trình duyệt và nguồn được chọn. Mỗi máy chỉ đăng ký những camera đang hiển thị.
 Micro của các thành viên vẫn được nhận riêng. Không đảm bảo chia sẻ màn hình trên mọi
 trình duyệt điện thoại; UI hiển thị lỗi hỗ trợ/quyền. Autoplay có thể cần nút Bật âm thanh.
@@ -389,7 +386,7 @@ Trên 12 người, lưới giữ 11 ô và một nút `+N` mở danh sách thàn
 Khi có chia sẻ, phía trên màn hình chính là tối đa 5 camera tiết kiệm.
 SFU cho phép tối đa 12 camera từ xa trong phòng Giải trí và 6 ở các loại khác.
 
-Trong cuộc họp, nút Cài đặt mở lựa chọn giao diện, âm thanh và thiết bị. Bảng trắng có cỡ nét và cỡ chữ riêng. Dán ảnh bằng Ctrl+V hoặc ⌘+V sẽ tải ảnh lên kho tệp chung của phòng.
+Trong cuộc họp, nút Cài đặt mở lựa chọn giao diện, âm thanh và thiết bị. Bảng trắng có cỡ nét và cỡ chữ riêng. Dán ảnh bằng Ctrl+V hoặc ⌘+V cần quyền lưu tạm và xác nhận tải lên kho chung của phòng.
 
 Trong các phòng nhiều người, video VP8 có ba RID low/mid/high. SFU tổng hợp nhu cầu của các lượt đăng ký và chỉ báo lại
 những lớp mà chính nguồn đó cần gửi; không có người nhận thì cả ba lớp được dừng.

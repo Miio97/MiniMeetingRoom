@@ -29,6 +29,8 @@ import java.util.logging.Logger;
 
 /** Application operations. No file bytes pass through auth, chat or media. */
 public final class FileTransferService {
+    public static final java.util.Set<Type> FILE_COMMANDS = java.util.Set.of(
+            Type.UPLOAD_INIT, Type.DOWNLOAD_REQUEST, Type.FILE_LIST, Type.TRANSFER_STATUS, Type.TRANSFER_CANCEL);
     private static final Logger LOG = Logger.getLogger(FileTransferService.class.getName());
     private final FileMetadataRepository repository;
     private final TransferStorage storage;
@@ -52,14 +54,30 @@ public final class FileTransferService {
         slots = new Semaphore(config.maxConcurrent());
     }
 
+    public static long webMaximum() {
+        return Math.min(512, server.admin.AdminPolicy.value(common.admin.Limit.FILE_MB)) * 1048576L;
+    }
+
+    public boolean supportsResume() { return config.resumeEnabled(); }
+
+    public long webStorageMaximum() {
+        return Math.min(config.maxFileBytes(), webMaximum());
+    }
+
     public void handle(
             Frame request, DataInputStream input, DataOutputStream output, Runnable activity)
+            throws IOException, SQLException {
+        handle(request, input, output, activity, config.maxFileBytes());
+    }
+
+    public void handle(
+            Frame request, DataInputStream input, DataOutputStream output, Runnable activity, long maximum)
             throws IOException, SQLException {
         synchronized (lifecycle) {
             if (closing) throw failure("STORAGE_CLOSED", "Dịch vụ tệp đang dừng.");
             operations.register();
         }
-        try { handleActive(request, input, output, activity); }
+        try { handleActive(request, input, output, activity, maximum); }
         finally { operations.arriveAndDeregister(); }
     }
 
@@ -79,10 +97,19 @@ public final class FileTransferService {
     }
 
     private void handleActive(
-            Frame request, DataInputStream input, DataOutputStream output, Runnable activity)
+            Frame request, DataInputStream input, DataOutputStream output, Runnable activity, long maximum)
             throws IOException, SQLException {
+        if (!FILE_COMMANDS.contains(request.type()))
+            throw failure("INVALID_REQUEST", "Kênh này chỉ xử lý truyền tệp.");
         String token = string(request.header(), "token", 256);
         long user = repository.authenticate(token);
+        if (request.type() == Type.UPLOAD_INIT) {
+            if (!server.admin.AdminPolicy.fileBackup())
+                throw failure("FILES_DISABLED", "Quản trị viên đã tắt lưu tệp trên máy chủ.");
+            if (number(request.header(), "sizeBytes") > Math.min(maximum,
+                    server.admin.AdminPolicy.value(common.admin.Limit.FILE_MB) * 1048576L))
+                throw failure("FILE_TOO_LARGE", "Tệp vượt giới hạn cho phép.");
+        }
         if (request.type() == Type.UPLOAD_INIT || request.type() == Type.DOWNLOAD_REQUEST) {
             if (!slots.tryAcquire())
                 throw failure("SERVER_BUSY", "Máy chủ đang có nhiều lượt truyền. Hãy thử lại.");
@@ -97,7 +124,7 @@ public final class FileTransferService {
                     throw failure("USER_BUSY", "Đã đạt giới hạn truyền đồng thời.");
                 if (request.type() == Type.UPLOAD_INIT)
                     upload(request, user, token, input, output, activity);
-                else download(request, user, token, output, activity);
+                else download(request, user, token, output, activity, maximum);
             } finally {
                 if (admitted)
                     userCounts.computeIfPresent(
@@ -107,29 +134,6 @@ public final class FileTransferService {
             return;
         }
         switch (request.type()) {
-            case ROOM_CREATE ->
-                    send(
-                            output,
-                            Type.ROOM_RESULT,
-                            request,
-                            repository.createRoom(
-                                    user,
-                                    string(request.header(), "name", 100),
-                                    optional(request.header(), "pin", 128)));
-            case ROOM_JOIN ->
-                    send(
-                            output,
-                            Type.ROOM_RESULT,
-                            request,
-                            repository.joinRoom(
-                                    user,
-                                    string(request.header(), "code", 20),
-                                    optional(request.header(), "pin", 128),
-                                    token));
-            case ROOM_LEAVE -> {
-                repository.leaveRoom(user, number(request.header(), "roomId"), token);
-                send(output, Type.ROOM_RESULT, request, Map.of());
-            }
             case FILE_LIST -> {
                 repository.authorizeSession(token, user, number(request.header(), "roomId"));
                 long after = number(request.header(), "afterId");
@@ -273,6 +277,13 @@ public final class FileTransferService {
                                 throw failure("SIZE_MISMATCH", "Chưa nhận đủ dữ liệu file.");
                             complete = true;
                         }
+                        case TRANSFER_STATUS -> {
+                            if (!config.resumeEnabled() || offset == size)
+                                throw failure("INVALID_FRAME", "Không thể tạm dừng lượt truyền này.");
+                            file.close();
+                            send(output, Type.TRANSFER_STATUS, request, Map.of("status", "PAUSED", "offset", offset));
+                            return;
+                        }
                         case TRANSFER_CANCEL -> {
                             file.close();
                             storage.cancel(session);
@@ -337,10 +348,11 @@ public final class FileTransferService {
     }
 
     private void download(
-            Frame request, long user, String token, DataOutputStream output, Runnable activity)
+            Frame request, long user, String token, DataOutputStream output, Runnable activity, long maximum)
             throws IOException, SQLException {
         FileMetadata file = repository.find(user, number(request.header(), "fileId"));
         repository.authorizeSession(token, user, file.roomId());
+        if (file.sizeBytes() > maximum) throw failure("FILE_TOO_LARGE", "Tệp vượt giới hạn cho phép.");
         if (file.checksum() == null || !file.checksum().matches("[0-9a-f]{64}"))
             throw failure("STORAGE_ERROR", "Tệp cũ chưa có SHA-256 hợp lệ. Cần tải lên lại.");
         long offset = number(request.header(), "offset");

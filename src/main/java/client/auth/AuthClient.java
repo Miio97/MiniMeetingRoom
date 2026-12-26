@@ -58,16 +58,17 @@ public final class AuthClient {
     }
 
     public AuthClient(String host, int port, SSLContext tls, int timeoutMillis) {
-        fixedSettings = new Settings(host, port, null, timeoutMillis);
+        fixedSettings = new Settings(host, port, null, timeoutMillis, System.getenv().getOrDefault("MMR_WEB_PORT", "9443"));
         fixedTls = tls;
     }
 
     public String roomLink(String code) throws IOException {
         Settings settings = fixedSettings != null ? fixedSettings : Settings.load();
-        int port = Integer.parseInt(System.getenv().getOrDefault("MMR_WEB_PORT", "9443"));
+        int port = Integer.parseInt(settings.webPort());
         if (port < 1 || port > 65535) throw new IllegalArgumentException("Invalid web port");
         try {
-            return new java.net.URI("https", null, settings.host(), port, "/", "room=" + code, null).toASCIIString();
+            return new java.net.URI("https", null, settings.host(), port == 443 ? -1 : port,
+                    "/", "room=" + code, null).toASCIIString();
         } catch (java.net.URISyntaxException ex) {
             throw new IOException(ex);
         }
@@ -494,7 +495,7 @@ public final class AuthClient {
                                                         .contains(person.role()));
     }
 
-    private record Settings(String host, int port, Path certificate, int timeoutMillis) {
+    private record Settings(String host, int port, Path certificate, int timeoutMillis, String webPort) {
         static Settings load() throws IOException {
             Properties properties = new Properties();
             Path path =
@@ -533,7 +534,8 @@ public final class AuthClient {
                                         "auth.certificate",
                                         "MMR_AUTH_CERTIFICATE",
                                         "config/auth-server.cer")),
-                        timeout);
+                        timeout,
+                        value(properties, "web.port", "MMR_WEB_PORT", "9443"));
             } catch (IllegalArgumentException e) {
                 throw new IOException(
                         "Cấu hình máy chủ không hợp lệ. Kiểm tra config/auth-client.properties.",

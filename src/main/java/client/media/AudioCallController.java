@@ -512,11 +512,13 @@ public final class AudioCallController implements AutoCloseable {
             if (!canReusePublisher()) {
                 releaseRetained(true);
                 capture = sessions.create(headless, true, selectedMicrophone, null);
-                capture.voiceInput = pcm -> {
-                    var engine = speech;
-                    if (engine != null && listenMic && active && controlConnected && !background)
-                        engine.offer("", pcm, 16, 48000, 1, pcm.length / 2);
-                };
+                if (capture != null) {
+                    capture.voiceInput = pcm -> {
+                        var engine = speech;
+                        if (engine != null && listenMic && active && controlConnected && !background)
+                            engine.offer("", pcm, 16, 48000, 1, pcm.length / 2);
+                    };
+                }
             }
             if (capture != null) {
                 capture.aiNoiseSuppression(saved.aiNoiseSuppression());

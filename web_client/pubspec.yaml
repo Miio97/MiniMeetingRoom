@@ -66,6 +66,9 @@ flutter:
     - assets/minimeeting.png
     - assets/holiday.png
     - assets/fonts/Lora-OFL.txt
+    - assets/fonts/notosans-OFL.txt
+    - assets/fonts/instrumentsans-OFL.txt
+    - assets/fonts/sourcecodepro-OFL.txt
   fonts:
     - family: Lora
       fonts:
@@ -77,9 +80,6 @@ flutter:
     - family: Instrument Sans
       fonts:
         - asset: assets/fonts/InstrumentSans.ttf
-    - family: Wix Madefor Display
-      fonts:
-        - asset: assets/fonts/WixMadeforDisplay.ttf
     - family: Source Code Pro
       fonts:
         - asset: assets/fonts/SourceCodePro.ttf

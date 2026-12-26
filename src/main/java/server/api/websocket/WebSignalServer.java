@@ -9,6 +9,7 @@ import org.java_websocket.handshake.ClientHandshake;
 import org.java_websocket.handshake.ServerHandshakeBuilder;
 import org.java_websocket.server.DefaultSSLWebSocketServerFactory;
 import org.java_websocket.server.WebSocketServer;
+import server.api.middleware.ClientAddress;
 import server.api.middleware.WebOrigins;
 import server.signalingapi.SignalingServer;
 
@@ -25,6 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class WebSignalServer extends WebSocketServer implements AutoCloseable {
     private final SignalingServer signaling;
     private final WebOrigins origins;
+    private final ClientAddress clients = ClientAddress.configured();
     private final int maximum;
     private final ConcurrentHashMap<WebSocket, Peer> peers = new ConcurrentHashMap<>();
     private final CompletableFuture<Void> ready = new CompletableFuture<>();
@@ -51,7 +53,8 @@ public final class WebSignalServer extends WebSocketServer implements AutoClosea
     }
 
     @Override public void onOpen(WebSocket socket, ClientHandshake request) {
-        Peer peer = new Peer(socket);
+        Peer peer = new Peer(socket, clients.resolve(socket.getRemoteSocketAddress().getAddress(),
+                request.getFieldValue("X-Forwarded-For")));
         peers.put(socket, peer);
         try { peer.connection = signaling.attach(peer); }
         catch (IOException rejected) { peer.close(); peers.remove(socket); }
@@ -86,10 +89,11 @@ public final class WebSignalServer extends WebSocketServer implements AutoClosea
 
     private static final class Peer implements SignalingServer.Transport {
         final WebSocket socket;
+        final String address;
         final ArrayBlockingQueue<byte[]> inbound = new ArrayBlockingQueue<>(16);
         final AtomicBoolean closed = new AtomicBoolean();
         volatile SignalingServer.Connection connection;
-        Peer(WebSocket socket) { this.socket = socket; }
+        Peer(WebSocket socket, String address) { this.socket = socket; this.address = address; }
         public SignalMessage read(int maximum) throws IOException {
             try {
                 byte[] bytes = inbound.poll(20, TimeUnit.SECONDS);
@@ -109,7 +113,7 @@ public final class WebSignalServer extends WebSocketServer implements AutoClosea
                 throw new IOException("OUTPUT_BACKPRESSURE");
             socket.send(new String(encoded, StandardCharsets.UTF_8));
         }
-        public String remoteAddress() { return socket.getRemoteSocketAddress().getAddress().getHostAddress(); }
+        public String remoteAddress() { return address; }
         public void close() {
             if (closed.compareAndSet(false, true)) {
                 inbound.clear(); inbound.offer(new byte[0]); socket.close(1000);

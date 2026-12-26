@@ -595,11 +595,29 @@ class _WhiteboardState extends State<_Whiteboard> {
   Future<void> _paste(PickedFile image) async {
     final room = app.signal.roomId;
     if (room == null || app.databaseRoom == null) return;
+    if (!app.signal.fileBackup) {
+      throw const MeetingException('FILES_DISABLED', 'Quản trị viên đã tắt lưu ảnh trên máy chủ.');
+    }
+    if (image.size > FileService.inlineMaximum) throw const MeetingException('FILE_TOO_LARGE', 'Ảnh vượt 64 MiB.');
+    final allow = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Chia sẻ ảnh bảng trắng'),
+        content: const Text('Cho phép lưu ảnh trên máy chủ cho cả phòng đến khi đóng phòng?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Hủy')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Chia sẻ')),
+        ],
+      ),
+    );
+    if (allow != true || !mounted || room != app.signal.roomId || !app.canDraw) return;
     final file = await app.files.upload(
       app.databaseRoom!,
       room,
       image,
       transferId: newId(),
+      batches: app.config?['webUploadBatches'] == true,
+      current: () => mounted && room == app.signal.roomId && app.canDraw,
     );
     if (!mounted || room != app.signal.roomId || !app.canDraw) return;
     await app.refreshFiles();
@@ -1624,7 +1642,7 @@ class _WhiteboardState extends State<_Whiteboard> {
                                   enabled
                                       ? () => _send(() async {
                                           final file = await pickFile(
-                                            FileService.maximum,
+                                            FileService.inlineMaximum,
                                           );
                                           if (file == null || !mounted) return;
                                           if (!file.mimeType.startsWith(

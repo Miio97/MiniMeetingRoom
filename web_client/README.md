@@ -19,8 +19,10 @@ và điểm nhấn xanh nhạt `#D6ED96`, hỗ trợ chế độ sáng/tối.
 danh sách phòng và lối tắt đến thiết bị, lịch sử. Thanh điều hướng chuyển từ
 sidebar sang rail ở 600–1023 px và thanh dưới trên điện thoại.
 Phòng họp dùng thẻ thành viên, nhãn trạng thái và thanh công cụ đồng bộ.
-Các phông Instrument Sans, Wix Madefor Display và Source Code Pro được đóng gói
-trong `assets/fonts`, kèm giấy phép OFL.
+Các phông Noto Sans, Instrument Sans, Lora và Source Code Pro nằm trong `assets/fonts`,
+kèm giấy phép OFL. Bản Web dùng Noto Sans với chiều rộng mặc định cố định
+(`wdth=100`), giữ toàn bộ ký tự và các độ đậm từ 100 đến 900. Khi cập nhật từ
+phông gốc có hai trục, dùng `fonttools varLib.instancer NotoSans-original.ttf wdth=100 -o assets/fonts/NotoSans.ttf`.
 
 Nâng cấp web hỗ trợ chia sẻ tệp trực tiếp desktop ↔ web qua WebRTC DataChannel.
 Chọn **Chia sẻ trực tiếp** để người nhận tải từ máy đang chia sẻ, hoặc chủ động

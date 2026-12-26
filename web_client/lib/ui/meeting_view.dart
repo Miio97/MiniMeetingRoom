@@ -2066,33 +2066,43 @@ class _MeetingState extends State<_Meeting> {
         ),
     ],
   );
+  Future<bool?> _confirmBackup(String name) {
+    if (!mounted) return Future.value();
+    bool allowed = false;
+    return showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          title: const Text('Gửi tệp cho phòng'),
+          content: CheckboxListTile(
+            value: allowed,
+            onChanged: (value) => update(() => allowed = value == true),
+            title: Text('Cho phép lưu tạm “$name” trên máy chủ'),
+            subtitle: const Text('Chỉ khi cả kết nối trực tiếp và TURN thất bại. '
+                'Mọi người trong phòng có thể tải đến khi đóng phòng.'),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Hủy')),
+            FilledButton(onPressed: () => Navigator.pop(context, allowed), child: const Text('Gửi')),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _files() => Column(
     children: [
-      if (app.signal.rtcFiles)
-        FilledButton.icon(
-          onPressed: app.busy || app.recovering
-              ? null
-              : () => app.perform(app.shareDirect),
-          icon: const Icon(Icons.share),
-          label: const Text('Chia sẻ trực tiếp'),
-        ),
-      if (app.signal.rtcFiles)
-        const Text('Giữ tab mở để người trong phòng tải từ máy bạn.'),
       Padding(
         padding: const EdgeInsets.all(12),
         child: Row(
           children: [
             Expanded(
               child: FilledButton.icon(
-                onPressed:
-                    app.busy ||
-                        app.recovering ||
-                        !app.signal.serverFiles ||
-                        app.pendingUpload != null
+                onPressed: app.busy || app.recovering || !app.signal.rtcFiles
                     ? null
-                    : () => app.perform(app.chooseUpload),
+                    : () => app.perform(() => app.sendFile(_confirmBackup)),
                 icon: const Icon(Icons.upload_file),
-                label: const Text('Lưu lên server'),
+                label: const Text('Gửi tệp'),
               ),
             ),
             IconButton(
@@ -2106,38 +2116,16 @@ class _MeetingState extends State<_Meeting> {
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16),
         child: Text(
-          'Tối đa 64 MiB trên web · Xác minh SHA-256',
+          'Tối đa ${app.maxWebFileBytes ~/ 1048576} MiB · Xác minh SHA-256\n'
+          'Giữ tab mở để người khác tải tệp. Kết nối trực tiếp có thể để lộ địa chỉ mạng. '
+          'Nếu không kết nối được, ứng dụng sẽ thử TURN.',
           style: TextStyle(color: _muted(context), fontSize: 12),
         ),
       ),
-      if (!app.signal.serverFiles && !app.signal.rtcFiles)
+      if (!app.signal.rtcFiles)
         const Padding(
           padding: EdgeInsets.all(16),
-          child: Text('Máy chủ chưa bật chế độ tệp dùng chung.'),
-        ),
-      if (app.pendingUpload != null)
-        ListTile(
-          title: Text(app.pendingUpload!.file.name),
-          subtitle: const Text('Lượt tải lên đang chờ hoàn tất'),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              IconButton(
-                tooltip: 'Thử lại',
-                onPressed: app.busy
-                    ? null
-                    : () => app.perform(app.uploadPending),
-                icon: const Icon(Icons.refresh),
-              ),
-              IconButton(
-                tooltip: 'Hủy lượt tải lên',
-                onPressed: app.busy
-                    ? null
-                    : () => app.perform(app.cancelUpload),
-                icon: const Icon(Icons.close),
-              ),
-            ],
-          ),
+          child: Text('Máy chủ chưa hỗ trợ gửi tệp qua WebRTC.'),
         ),
       Expanded(
         child: ListView(
@@ -2147,7 +2135,7 @@ class _MeetingState extends State<_Meeting> {
                 leading: const Icon(Icons.insert_drive_file_outlined),
                 title: Text(file['originalName'] as String),
                 subtitle: Text(
-                  '${((file['sizeBytes'] as num) / 1024).toStringAsFixed(1)} KiB · ${file['senderName']} · ${file['rtc'] == true ? 'Trực tiếp' : 'Server'}',
+                  '${((file['sizeBytes'] as num) / 1024).toStringAsFixed(1)} KiB · ${file['senderName']} · ${file['rtc'] == true ? 'WebRTC' : 'Lưu tạm trên máy chủ'}',
                 ),
                 trailing: IconButton(
                   tooltip: 'Tải xuống',

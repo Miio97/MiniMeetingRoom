@@ -1,10 +1,12 @@
 # MiniMeetingRoom trên bốn VPS
 
+Nếu chỉ có hai máy, dùng [hướng dẫn hai VPS](HAI-VPS.md) với một SFU và Coturn chạy cùng backend.
+
 Một project Maven cho NetBeans. Ubuntu Server 24.04 chạy Docker Engine và Compose v2 trên từng VPS. Mỗi máy chỉ nhận gói của vai trò đó. Hai máy SFU chạy cùng image Go. Máy giám sát gửi số liệu qua HTTPS và không cần quyền truy cập MySQL.
 
 | VPS | Thư mục | Image | Cổng cần cho phép |
 |---|---|---|---|
-| Backend + MySQL | `backend` | `mmr/backend`, `mysql:8.4` | TCP 8443 xác thực, 8444 signaling, 9001 tệp, 9443 HTTPS, 9444 WSS. MySQL 3306 chỉ trên loopback |
+| Backend + MySQL | `backend` | `mmr/backend`, `mysql:8.4` | Caddy trên TCP 80/443. Desktop dùng TCP 8443, 8444 và 9001. Khi dùng Caddy cùng máy, giữ 9443, 9444 và MySQL 3306 trên loopback |
 | SFU 01 | `sfu-01` | `mmr/sfu`, `mmr/monitor` | UDP 40000–41999. TCP 8766 trên IP riêng, chỉ cho backend |
 | SFU 02 | `sfu-02` | `mmr/sfu`, `mmr/monitor` | Như SFU 01 trên IP khác |
 | STUN / TURN | `stun-turn` | Coturn, `mmr/monitor` | 3478 UDP và TCP, 5349 TCP cho TLS, 49160–50159 UDP cho relay |
@@ -65,14 +67,9 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=192.168.1.28" -ad
 
 ## Chuẩn bị image ở máy build
 
-Tạo bản web mới trước mỗi lần phát hành backend. Ví dụ dưới đây dùng PowerShell với Docker hỗ trợ Linux amd64. Có thể thực hiện ở máy build riêng.
+Script chuẩn bị scanner, hiệu ứng, build lại Flutter Web và đóng gói backend. Cần Flutter, JDK, Maven và Docker hỗ trợ Linux amd64.
 
 ```powershell
-java scripts/PrepareEffects.java web
-if ($LASTEXITCODE -ne 0) { throw 'Không chuẩn bị được hiệu ứng camera.' }
-Push-Location web_client
-flutter build web --release --no-web-resources-cdn
-Pop-Location
 ./deployment/build-images.ps1 -Version 1
 ```
 
@@ -86,13 +83,82 @@ Profile `mvn -Pbackend package` tạo `target/backend/backend.jar` và `lib/` ri
 4. Trên VPS Coturn, chép `turnserver.conf.example` thành `config/turnserver.conf`, thay realm, chứng chỉ, khóa TLS và `static-auth-secret` khớp `TURN_SECRET` của backend. Nếu VPS dùng NAT, cấu hình thêm `external-ip=IP_PUBLIC/IP_PRIVATE` và chuyển tiếp cùng dải cổng relay. Đồng bộ giờ giữa các máy. Backend cấp thông tin xác thực TURN có hạn một giờ. Client lấy lại trước khi tạo kết nối mới nếu bản đã lưu quá 45 phút.
 5. Mỗi máy ngoài backend có `AGENT_KEY` riêng, trùng đúng một trong các giá trị `monitor.key.sfu-01`, `monitor.key.sfu-02`, `monitor.key.stun` trên backend. `BACKEND` là địa chỉ HTTPS không có dấu gạch chéo cuối. Nhập tốc độ thực của từng VPS theo Mbps ở `monitor.<id>.up.mbps` và `monitor.<id>.down.mbps`. Để 0 nếu chưa biết. Giao diện vẫn hiển thị số Mbps đo được và bỏ trống phần trăm khi thiếu mẫu hoặc tốc độ tối đa.
 6. Kiểm tra `docker compose config --quiet` từng thư mục. Trên VPS backend mới, chạy riêng `docker compose up -d mysql`, sau đó khôi phục bản sao lưu đầy đủ của Mini_Meeting_Room có cả procedure và các cập nhật theo [README chính](../README.md). Compose tạo database rỗng khi volume mới. Không chạy lại các migration đã áp dụng. MySQL dùng `lower_case_table_names=1` cho volume khởi tạo mới để tương thích tên bảng trên Windows. Kiểm tra giá trị trước khi dùng volume sẵn có. Giữ cả dữ liệu tệp, avatar, hiệu ứng trong volume `storage` và khóa định danh backend trong volume `state` khi chuyển máy.
+   Trước khi khởi động Backend, chạy `SELECT Loai_Phong FROM MMR_Phong_Van_Hanh WHERE 1=0;` trên database đã khôi phục. Kết quả rỗng là đúng. Nếu MySQL báo thiếu cột `Loai_Phong`, áp dụng [014-room-color-labels.sql](../scripts/014-room-color-labels.sql) rồi kiểm tra lại. Bản 019 và `014-sfu-admin-indexes.sql` đều không tạo cột này.
 7. Chạy `docker compose up -d` trên từng máy. Kiểm tra `docker compose ps`, log và trạng thái nhận mẫu trong Admin → Máy chủ. Bốn thẻ đo VPS, không khẳng định từng dịch vụ đã sẵn sàng. Kiểm tra riêng trạng thái kết nối từng SFU với backend. Thử cuộc gọi Cá nhân trực tiếp, qua mạng buộc dùng TURN, rồi phòng nhóm qua SFU. Thử lại bằng hai mạng Internet riêng trước khi công khai.
+
+## Desktop và Admin trên AWS
+
+Trong NetBeans, chạy `client.ClientMain` để mở Desktop hoặc `admin.AdminMain` để mở Admin. Cả hai đọc `config/auth-client.properties` từ gốc dự án. Chỉ tài khoản được Backend cấp quyền mới vào được Admin. Bản đóng gói dùng `client.Main` và chọn giao diện theo quyền tài khoản.
+
+```properties
+auth.host=minimeetingroom.duckdns.org
+auth.port=8443
+auth.certificate=config/aws-backend.cer
+auth.timeoutMillis=15000
+signaling.host=minimeetingroom.duckdns.org
+signaling.port=8444
+file.transfer.host=minimeetingroom.duckdns.org
+file.transfer.port=9001
+file.transfer.socket-timeout-ms=30000
+web.port=443
+```
+
+Thư mục `config/` được Git bỏ qua. Khi chuyển máy, chép tệp cấu hình trên và đúng chứng chỉ công khai `aws-backend.cer` của Backend Java từ nguồn đã xác thực. Khi đổi chứng chỉ Java, cập nhật bản công khai trên các máy và đóng gói lại. Giữ khóa riêng trên máy chủ.
+
+Trên VPS01, `auth.bind`, `signaling.bind` và `file.transfer.bind` dùng IPv4 riêng của EC2. Security group của Backend cho phép TCP 8443 (xác thực), 8444 (phòng và quản trị), 9001 (tệp và ảnh ghi chú). Các kết nối này dùng TLS trực tiếp. `web.port=443` trong cấu hình **client** chỉ dùng để tạo liên kết mời. Giữ nguyên cổng Web nội bộ của Java. Biến môi trường `MMR_WEB_PORT` được ưu tiên, mặc định khi thiếu cấu hình là 9443 cho LAN.
+
+Để chạy qua LAN riêng, dùng `./scripts/start-lan.ps1 -Role Client` với thông số LAN đã cấu hình. Khi quay lại AWS, mở lại ứng dụng từ NetBeans hoặc gói Desktop mới.
+
+## Web qua Caddy trên VPS backend
+
+Với Caddy chạy trên cùng máy qua mạng host, giữ hai cổng Java 9443 và 9444 ở
+`127.0.0.1`. Cho Caddy đọc chứng chỉ công khai `backend.crt` của Java trong
+`/etc/caddy`. Chứng chỉ phải hợp lệ cho địa chỉ upstream. Thay tên miền ví dụ
+bằng tên miền đã khai báo trong `web.origins` và `web.signaling.url`.
+
+```caddyfile
+meeting.example.org {
+    encode /_build/* zstd gzip
+
+    reverse_proxy /signaling https://127.0.0.1:9444 {
+        transport http {
+            tls_trust_pool file /etc/caddy/backend.crt
+            keepalive 10s
+        }
+    }
+
+    reverse_proxy https://127.0.0.1:9443 {
+        transport http {
+            tls_trust_pool file /etc/caddy/backend.crt
+            keepalive 10s
+        }
+    }
+
+    handle_errors 502 503 504 {
+        respond "MiniMeetingRoom dang bao tri." 503
+    }
+}
+```
+
+Chỉ nén tài nguyên Web có đường dẫn theo phiên bản. Caddy bỏ kết nối upstream
+rảnh sau 10 giây, sớm hơn ngưỡng 15 giây của Java. Kiểm tra bằng
+`sudo docker exec mmr-caddy caddy validate --config /etc/caddy/Caddyfile`
+trước khi nạp bằng `sudo docker exec mmr-caddy caddy reload --config /etc/caddy/Caddyfile`.
+Chọn lúc không có cuộc họp vì quá trình nạp lại có thể ngắt WebSocket.
+
+Trong thư mục Compose của backend, dùng
+`sudo docker compose logs --since 15m backend | grep MMR_WEB_AUTH`
+để xem thời gian đăng nhập và khôi phục phiên. `service_ms` đo xử lý tại dịch vụ
+tài khoản. `total_ms` tính từ lúc bộ xử lý HTTP bắt đầu đọc yêu cầu tới khi ghi
+phản hồi hoặc gặp lỗi. Cả hai đều không bao gồm đường truyền tới trình duyệt.
+Khi đăng nhập gặp khóa trên tài khoản, Backend trả `LOGIN_BUSY` để người dùng
+có thể thử lại sau vài giây. Không tự động gửi lại mật khẩu.
 
 ## Phân bổ và ngừng nhận mới
 
 Trước khi khởi động phiên bản này, kiểm tra đã có bản 016, dừng backend, sao lưu cả dữ liệu và procedure rồi chạy [017-resource-routing.sql](../scripts/017-resource-routing.sql) trong database ứng dụng. Bản 017 cần quyền tạo bảng, thay đổi cột, tạo trigger và procedure. Tài khoản chạy backend cần quyền thực thi các procedure mới và đọc, ghi bảng phân bổ, bảng điều khiển.
 
-Sau 017, giữ backend ở trạng thái dừng và sao lưu cả thư mục `storage/effects/`. Chạy [018-publish-admin.sql](../scripts/018-publish-admin.sql) trên cùng database. Kiểm tra tài khoản backend có quyền đọc, ghi các bảng cấu hình và hiệu ứng mới. Khởi động backend mới, triển khai lại Web và cập nhật Desktop, kể cả máy Admin. Dùng bản Admin mới để kiểm tra danh mục trước lần **Đồng bộ** đầu tiên. Các lần đổi mẫu, giao diện mặc định, FAQ, bảo trì và giới hạn về sau chỉ cần lưu bản nháp rồi đồng bộ. Xem [quy trình quản trị](../README.md#bảng-quản-trị-javafx).
+Sau 017, giữ backend ở trạng thái dừng và sao lưu cả thư mục `storage/effects/`. Chạy [018-publish-admin.sql](../scripts/018-publish-admin.sql) trên cùng database. Kiểm tra tài khoản backend có quyền đọc, ghi các bảng cấu hình và hiệu ứng mới. Chạy [019-deployment.sql](../scripts/019-deployment.sql) để cập nhật OTP, lịch và thủ tục tạo phòng v4. Khởi động backend mới, triển khai lại Web và cập nhật Desktop, kể cả máy Admin. Dùng bản Admin mới để kiểm tra danh mục trước lần **Đồng bộ** đầu tiên. Các lần đổi mẫu, giao diện mặc định, FAQ, bảo trì và giới hạn về sau chỉ cần lưu bản nháp rồi đồng bộ. Xem [quy trình quản trị](../README.md#bảng-quản-trị-javafx).
 
 Để theo dõi phiên TURN, chỉ cho phép máy cục bộ truy cập cổng số liệu, mặc định TCP 9641. Sau đó bật Prometheus trong [cấu hình Coturn](stun-turn/turnserver.conf.example) nếu bản cài có hỗ trợ. Đặt `TURN_METRICS_PORT` theo cổng đã chọn cho agent. Khi không đọc được số liệu, Admin hiển thị dấu gạch ngang.
 

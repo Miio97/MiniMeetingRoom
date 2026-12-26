@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpExchange;
 import server.AuthServer;
 import server.api.controllers.*;
 import server.api.middleware.Authentication;
+import server.api.middleware.ClientAddress;
 import server.api.middleware.RateLimiter;
 import server.auth.SessionPrincipal;
 import server.auth.SessionValidator;
@@ -19,6 +20,7 @@ public final class ApiRouter {
     private static final String MONITOR = "/api/monitor/";
     private static final String AVATAR = "/api/v1/avatar/";
     private final RateLimiter limits = new RateLimiter();
+    private final ClientAddress clients = ClientAddress.configured();
     private final Authentication authentication;
     private final AuthController auth;
     private final AccountController account;
@@ -52,12 +54,13 @@ public final class ApiRouter {
         }
         if (path.equals("/api/v1/config") && method.equals("GET")) {
             reply(exchange, 200, Map.of("signalingUrl", signalingUrl, "protocolVersion", 1,
-                    "serverFiles", files.enabled(), "maxWebFileBytes", 64 * 1024 * 1024));
+                    "serverFiles", files.enabled(), "maxWebFileBytes", FileTransferService.webMaximum(),
+                    "maxWebStoredFileBytes", files.storageMaximum(), "webUploadBatches", files.supportsResume()));
             return;
         }
 
         boolean authPath = path.equals("/api/v1/auth");
-        limits.checkRequest(exchange.getRemoteAddress().getAddress().getHostAddress(), authPath);
+        limits.checkRequest(clients.resolve(exchange), authPath);
         if (authPath && method.equals("POST")) {
             auth.handle(exchange);
             return;

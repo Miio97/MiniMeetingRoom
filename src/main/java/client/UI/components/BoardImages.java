@@ -40,7 +40,10 @@ public final class BoardImages implements AutoCloseable {
     }
 
     public CompletableFuture<Uploaded> upload(Image image) {
-        if (closed || !FilePanel.confirmShare(owner, storage == null ? "ảnh bảng trắng" : "ảnh ghi chú"))
+        boolean stored = storage != null || session.serverFiles();
+        if (stored && !session.fileBackup())
+            return CompletableFuture.failedFuture(new IOException("Quản trị viên đã tắt lưu ảnh trên máy chủ."));
+        if (closed || !FilePanel.confirmShare(owner, storage == null ? "ảnh bảng trắng" : "ảnh ghi chú", stored, null))
             return CompletableFuture.failedFuture(new IOException("Đã hủy chia sẻ ảnh."));
         var result = new CompletableFuture<Uploaded>();
         try { worker.execute(() -> {

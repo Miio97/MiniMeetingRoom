@@ -63,6 +63,12 @@ class WebFileInteropTest {
                  var http = HttpClient.newBuilder().sslContext(WebTestSupport.clientTls()).build();
                  var desktop = new FileTransferClient("localhost", tcp.port(), WebTestSupport.clientTls(), 10000)) {
                 tcp.start(); api.start();
+                assertEquals("INVALID_REQUEST", assertThrows(TransferException.class,
+                        () -> desktop.createRoom(token1, "Legacy", "", 10)).code());
+                assertEquals("INVALID_REQUEST", assertThrows(TransferException.class,
+                        () -> desktop.joinRoom(token1, "MMR-TEST", "")).code());
+                assertEquals("INVALID_REQUEST", assertThrows(TransferException.class,
+                        () -> desktop.leaveRoom(token1, 1)).code());
                 byte[] source = new byte[70000]; new Random(7).nextBytes(source);
                 String checksum = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(source));
                 UUID id = UUID.randomUUID();
@@ -74,6 +80,26 @@ class WebFileInteropTest {
                 for (int offset = 0; offset < source.length; offset += 65536)
                     TransferProtocol.write(output, new TransferProtocol.Frame(TransferProtocol.Type.UPLOAD_CHUNK, id,
                             TransferProtocol.json(Map.of("offset", offset)), Arrays.copyOfRange(source, offset, Math.min(source.length, offset + 65536))));
+                TransferProtocol.write(output, new TransferProtocol.Frame(TransferProtocol.Type.UPLOAD_COMPLETE, id, new com.google.gson.JsonObject(), new byte[0]));
+                assertEquals(512L * 1048576, FileTransferService.webMaximum());
+                var blocked = exchange(http, api.port(), token1, body.toByteArray());
+                assertEquals("FILES_DISABLED", blocked.getLast().header().get("code").getAsString());
+                server.admin.FilePolicyFixture.enable(8);
+                assertEquals(8L * 1048576, FileTransferService.webMaximum());
+                assertEquals(config.maxFileBytes(), service.webStorageMaximum());
+                var prefix = Arrays.copyOf(source, 65536);
+                body.reset();
+                TransferProtocol.write(output, new TransferProtocol.Frame(TransferProtocol.Type.UPLOAD_INIT, id, uploadHeader, new byte[0]));
+                TransferProtocol.write(output, new TransferProtocol.Frame(TransferProtocol.Type.UPLOAD_CHUNK, id,
+                        TransferProtocol.json(Map.of("offset", 0)), prefix));
+                TransferProtocol.write(output, new TransferProtocol.Frame(TransferProtocol.Type.TRANSFER_STATUS, id,
+                        new com.google.gson.JsonObject(), new byte[0]));
+                var first = exchange(http, api.port(), token1, body.toByteArray());
+                assertEquals(65536, first.getLast().header().get("offset").getAsLong());
+                body.reset();
+                TransferProtocol.write(output, new TransferProtocol.Frame(TransferProtocol.Type.UPLOAD_INIT, id, uploadHeader, new byte[0]));
+                TransferProtocol.write(output, new TransferProtocol.Frame(TransferProtocol.Type.UPLOAD_CHUNK, id,
+                        TransferProtocol.json(Map.of("offset", 65536)), Arrays.copyOfRange(source, 65536, source.length)));
                 TransferProtocol.write(output, new TransferProtocol.Frame(TransferProtocol.Type.UPLOAD_COMPLETE, id, new com.google.gson.JsonObject(), new byte[0]));
                 var uploaded = exchange(http, api.port(), token1, body.toByteArray());
                 assertEquals(TransferProtocol.Type.UPLOAD_ACCEPT, uploaded.get(0).type());
@@ -98,6 +124,7 @@ class WebFileInteropTest {
                 assertEquals("PERMISSION_DENIED", denied.getLast().header().get("code").getAsString());
             }
         } finally {
+            server.admin.FilePolicyFixture.clear();
             try (var connection = connections.getConnection(); var sql = connection.createStatement()) { sql.execute("DROP ALL OBJECTS"); }
         }
     }

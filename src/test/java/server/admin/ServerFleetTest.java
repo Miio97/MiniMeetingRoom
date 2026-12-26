@@ -12,6 +12,42 @@ import server.meeting.RoomException;
 
 class ServerFleetTest {
     @Test
+    void reclaimableLinuxCacheDoesNotStopRoomAdmission() {
+        var memory = java.util.List.of(
+                "MemTotal:        1951684 kB",
+                "MemFree:           99788 kB",
+                "MemAvailable:     803500 kB");
+        long total = 1951684L * 1024;
+        long free = 99788L * 1024;
+        var data = new JsonObject();
+        data.addProperty("time", System.currentTimeMillis());
+        data.addProperty("cpu", 1);
+        data.addProperty("disk", 32);
+        data.addProperty("ram", HostMonitor.ramPercent(total, free, memory));
+        assertEquals(58.83, data.get("ram").getAsDouble(), 0.01);
+        fleet.sample("backend", data);
+        assertTrue(fleet.backendAllowed());
+
+        var pressure = java.util.List.of("MemTotal: 1951684 kB", "MemAvailable: 105000 kB");
+        data.addProperty("ram", HostMonitor.ramPercent(total, free, pressure));
+        fleet.sample("backend", data);
+        assertFalse(fleet.backendAllowed());
+    }
+
+    @Test
+    void usesJvmMemoryWhenLinuxDataIsMissingInvalidOrForAnotherMemoryLimit() {
+        for (String available : new String[] {"", "invalid kB", "9999 kB", "-1 kB", "200 B"}) {
+            assertEquals(75.0, HostMonitor.ramPercent(4096, 1024,
+                    java.util.List.of("MemTotal: 4 kB", "MemAvailable: " + available)));
+        }
+        assertEquals(75.0, HostMonitor.ramPercent(4096, 1024, java.util.List.of()));
+        assertEquals(75.0, HostMonitor.ramPercent(4096, 1024,
+                java.util.List.of("MemTotal: 8 kB", "MemAvailable: 3 kB")));
+        assertEquals(100.0, HostMonitor.ramPercent(4096, 1024,
+                java.util.List.of("MemTotal: 4 kB", "MemAvailable: 0 kB")));
+    }
+
+    @Test
     void reportsLiveStreamsAndSumsTurnAllocationsWithoutInventingZeros() {
         fleet.register("sfu-01", false, () -> true, () -> 11);
         assertEquals(11, fleet.status().getAsJsonObject("sfu-01").get("streams").getAsInt());
@@ -35,6 +71,22 @@ class ServerFleetTest {
         s.addProperty("disk", 15);
         s.addProperty("cpu", load);
         fleet.sample(id, s);
+    }
+
+    @Test void singleSfuAndSharedTurnUseOnlyTwoHostSamples() {
+        fleet.register("sfu-01", false, () -> true);
+        fleet.turnOnBackend();
+        sample("sfu-01", 15);
+        sample("backend", 50);
+        assertFalse(fleet.status().getAsJsonObject("sfu-02").get("configured").getAsBoolean());
+        assertTrue(fleet.status().getAsJsonObject("stun").get("sharedWithBackend").getAsBoolean());
+        try (var opening = fleet.opening()) {
+            assertEquals("sfu-01", opening.choose(RoomType.MEETING));
+        }
+        sample("backend", 94);
+        assertFalse(fleet.iceAllowed());
+        sample("backend", 65);
+        assertTrue(fleet.iceAllowed());
     }
 
     private void setup() {

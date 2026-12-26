@@ -28,12 +28,13 @@ final class ScheduledRoomReminders implements AutoCloseable {
                     RoomRepository.Reminder reminder = repository.claimReminder(instance, clock.instant());
                     if (reminder == null) return;
                     try {
+                        if (!repository.currentReminder(reminder)) continue;
                         inbox.notify(reminder.owner(), "REMINDER", "Sắp đến giờ họp “" + reminder.title()
                                 + "” lúc " + VIETNAM_TIME.format(reminder.start()) + " · " + reminder.code(),
-                                "reminder-" + reminder.appointment());
+                                reminder.eventKey());
                         String email = repository.reminderEmail(reminder.owner());
                         if (!clock.instant().isBefore(reminder.start())
-                                || Thread.currentThread().isInterrupted()) continue;
+                                || Thread.currentThread().isInterrupted() || !repository.currentReminder(reminder)) continue;
                         mail.deliver(email, "Mini Meeting Room - Nhắc lịch họp",
                                 "Cuộc họp: " + reminder.title()
                                         + "\nGiờ bắt đầu: " + VIETNAM_TIME.format(reminder.start())
@@ -41,7 +42,7 @@ final class ScheduledRoomReminders implements AutoCloseable {
                                         + "\nMã phòng: " + reminder.code()
                                         + pinForEmail.apply(reminder)
                                         + "\n\nĐăng nhập Mini Meeting Room và chọn Lịch hẹn để mở phòng.");
-                        repository.completeReminder(reminder.appointment(), clock.instant());
+                        repository.completeReminder(reminder, clock.instant());
                     } catch (MailDeliveryException | RoomException failure) {
                         System.err.println("MEETING_REMINDER_DELIVERY_RETRY");
                     }

@@ -240,6 +240,9 @@ public final class RoomRepository {
                                 + " Het_Han_Luc FROM MMR_Yeu_Cau_Phong WHERE 1=0")
                     .close();
             if (routines) {
+                statement.executeQuery("SELECT Loai_Phong FROM MMR_Phong_Van_Hanh WHERE 1=0").close();
+                statement.executeQuery("SELECT Delivery_Id FROM Auth_Email_OTP WHERE 1=0").close();
+                statement.executeQuery("SELECT Reminder_Version FROM MMR_Lich_Dat_Phong WHERE 1=0").close();
                 try (var rows = statement.executeQuery("SELECT COUNT(*) FROM MMR_Server_Control WHERE Node_ID IN ('backend','sfu-01','sfu-02','stun')")) {
                     if (!rows.next() || rows.getInt(1) != 4) throw new SQLException("SERVER_CONTROL_NOT_READY");
                 }
@@ -248,7 +251,7 @@ public final class RoomRepository {
                                 "SELECT COUNT(*) FROM information_schema.ROUTINES WHERE"
                                     + " ROUTINE_SCHEMA=DATABASE() AND ROUTINE_TYPE='PROCEDURE' AND"
                                     + " ROUTINE_NAME IN"
-                                    + " ('mmr_create_room_v3','mmr_join_room_v2','mmr_exit_room_v1','mmr_internal_session_v1','mmr_internal_receipt_v1','mmr_internal_result_v1')")) {
+                                    + " ('mmr_create_room_v4','mmr_join_room_v2','mmr_exit_room_v1','mmr_internal_session_v1','mmr_internal_receipt_v1','mmr_internal_result_v1')")) {
                     if (!rows.next() || rows.getInt(1) != 6)
                         throw new SQLException("ROOM_ROUTINES_NOT_READY");
                 }
@@ -346,7 +349,7 @@ public final class RoomRepository {
         if (routines) {
             var reply =
                     routineClient.invoke(
-                            "mmr_create_room_v3",
+                            "mmr_create_room_v4",
                             principal.sessionId(),
                             principal.userId(),
                             principal.tokenHash(),
@@ -358,9 +361,8 @@ public final class RoomRepository {
                             code,
                             name,
                             pinHash,
-                            locked, admissionAllowed, roomType.id, sfu);
+                            locked, admissionAllowed, roomType.id, sfu, RoomTypes.validate(displayType));
             var stored = RoomRoutineClient.room(reply.result(), roomType);
-            if (stored != null) try (var connection = connections.getConnection()) { roomTypes.store(connection, stored.id(), displayType); }
             return new CreateResult(stored, reply.replay());
         }
         return transaction(
@@ -1222,6 +1224,11 @@ public final class RoomRepository {
                 }
             }
             if (cancel) {
+                try (var query = connection.prepareStatement(
+                        "UPDATE MMR_Lich_Dat_Phong SET Reminder_Version=Reminder_Version+1 WHERE Ma_Lich_Hen=?")) {
+                    query.setLong(1, appointment);
+                    query.executeUpdate();
+                }
                 try (var query = connection.prepareStatement("UPDATE Lich_Hen SET Ngay_Xoa=? WHERE Ma_Lich_Hen=?")) {
                     timestamp(query, 1, now);
                     query.setLong(2, appointment);
@@ -1260,7 +1267,7 @@ public final class RoomRepository {
                 query.executeUpdate();
             }
             try (var query = connection.prepareStatement(
-                    "UPDATE MMR_Lich_Dat_Phong SET Gui_Luc=?, Da_Gui_Luc=NULL WHERE Ma_Lich_Hen=?")) {
+                    "UPDATE MMR_Lich_Dat_Phong SET Gui_Luc=?, Da_Gui_Luc=NULL, Reminder_Version=Reminder_Version+1 WHERE Ma_Lich_Hen=?")) {
                 timestamp(query, 1, start.minus(ScheduleTimes.REMINDER_LEAD));
                 query.setLong(2, appointment);
                 query.executeUpdate();
@@ -1320,13 +1327,18 @@ public final class RoomRepository {
         });
     }
 
-    record Reminder(long appointment, long owner, String code, String title, Instant start, String pinHash) {}
+    record Reminder(long appointment, long owner, String code, String title, Instant start,
+                    String pinHash, long version) {
+        String eventKey() {
+            return "reminder-" + appointment + (version == 0 ? "" : "-" + version);
+        }
+    }
 
     Reminder claimReminder(String instance, Instant now) throws SQLException {
         return transaction(connection -> {
             Reminder reminder;
             try (var query = connection.prepareStatement("""
-                    SELECT s.Ma_Lich_Hen, l.Ma_Nguoi_Tao, p.Ma_Phong_Tham_Gia, l.Tieu_De, l.Bat_Dau_Luc, p.Ma_PIN_Bam
+                    SELECT s.Ma_Lich_Hen, l.Ma_Nguoi_Tao, p.Ma_Phong_Tham_Gia, l.Tieu_De, l.Bat_Dau_Luc, p.Ma_PIN_Bam, s.Reminder_Version
                     FROM MMR_Lich_Dat_Phong s JOIN Lich_Hen l USING (Ma_Lich_Hen)
                     JOIN Phong_Hop p ON p.Ma_Phong=l.Ma_Phong
                     WHERE s.Instance_ID=? AND s.Da_Gui_Luc IS NULL AND s.Gui_Luc>? AND s.Gui_Luc<=?
@@ -1340,7 +1352,7 @@ public final class RoomRepository {
                 try (var rows = query.executeQuery()) {
                     if (!rows.next()) return null;
                     reminder = new Reminder(rows.getLong(1), rows.getLong(2), rows.getString(3),
-                            rows.getString(4), rows.getTimestamp(5, utc()).toInstant(), rows.getString(6));
+                            rows.getString(4), rows.getTimestamp(5, utc()).toInstant(), rows.getString(6), rows.getLong(7));
                 }
             }
             try (var update = connection.prepareStatement(
@@ -1371,14 +1383,28 @@ public final class RoomRepository {
         return email;
     }
 
-    void completeReminder(long appointment, Instant now) throws SQLException {
+    boolean currentReminder(Reminder reminder) throws SQLException {
+        try (var connection = connections.getConnection();
+                var query = connection.prepareStatement("""
+                        SELECT 1 FROM MMR_Lich_Dat_Phong s JOIN Lich_Hen l USING (Ma_Lich_Hen)
+                        WHERE s.Ma_Lich_Hen=? AND s.Reminder_Version=? AND s.Da_Gui_Luc IS NULL
+                          AND l.Ngay_Xoa IS NULL
+                        """)) {
+            query.setLong(1, reminder.appointment());
+            query.setLong(2, reminder.version());
+            try (var rows = query.executeQuery()) { return rows.next(); }
+        }
+    }
+
+    void completeReminder(Reminder reminder, Instant now) throws SQLException {
         try (var connection = connections.getConnection();
                 var update = connection.prepareStatement("""
                         UPDATE MMR_Lich_Dat_Phong SET Da_Gui_Luc=?
-                        WHERE Ma_Lich_Hen=? AND Da_Gui_Luc IS NULL
+                        WHERE Ma_Lich_Hen=? AND Reminder_Version=? AND Da_Gui_Luc IS NULL
                         """)) {
             timestamp(update, 1, now);
-            update.setLong(2, appointment);
+            update.setLong(2, reminder.appointment());
+            update.setLong(3, reminder.version());
             update.executeUpdate();
         }
     }

@@ -2,6 +2,8 @@ package server.web;
 
 import server.api.ApiRouter;
 import server.api.ApiServer;
+import server.api.middleware.ClientAddress;
+import server.api.middleware.RateLimiter;
 import server.api.middleware.WebOrigins;
 import common.auth.AuthResponse;
 import org.junit.jupiter.api.Test;
@@ -33,6 +35,8 @@ class WebApiServerTest {
             var json = com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
             assertEquals("wss://meeting.test/signaling", json.get("signalingUrl").getAsString());
             assertFalse(json.get("serverFiles").getAsBoolean());
+            assertEquals(512L * 1048576, json.get("maxWebFileBytes").getAsLong());
+            assertEquals(0, json.get("maxWebStoredFileBytes").getAsLong());
             var monitor = HttpRequest.newBuilder(URI.create(base + "monitor/sfu-01"))
                     .POST(HttpRequest.BodyPublishers.noBody()).build();
             assertEquals(403, client.send(monitor, HttpResponse.BodyHandlers.discarding()).statusCode());
@@ -101,6 +105,8 @@ class WebApiServerTest {
         AtomicReference<common.auth.AuthRequest> captured = new AtomicReference<>();
         Files.writeString(directory.resolve("index.html"), "<base href=\"/\"><title>MiniMeeting</title>");
         Files.writeString(directory.resolve("main.dart.js"), "app()");
+        Files.write(directory.resolve("NotoSans.ttf"), new byte[8]);
+        Files.write(directory.resolve("MaterialIcons.otf"), new byte[8]);
         Files.writeString(directory.resolve("flutter_bootstrap.js"), "bootstrap()");
         var router = new ApiRouter(request -> {
             captured.set(request);
@@ -118,6 +124,12 @@ class WebApiServerTest {
             var match = java.util.regex.Pattern.compile("/_build/[a-f0-9]{24}/").matcher(index.body());
             assertTrue(match.find());
             String buildPath = match.group();
+            for (var font : java.util.List.of("NotoSans.ttf", "MaterialIcons.otf")) {
+                var request = HttpRequest.newBuilder(URI.create(base + buildPath + font)).GET().build();
+                var response = client.send(request, HttpResponse.BodyHandlers.discarding());
+                assertEquals("font/" + font.substring(font.length() - 3),
+                        response.headers().firstValue("Content-Type").orElseThrow());
+            }
             var asset = client.send(HttpRequest.newBuilder(URI.create(base + buildPath + "main.dart.js")).GET().build(), HttpResponse.BodyHandlers.ofString());
             assertEquals("public, max-age=31536000, immutable", asset.headers().firstValue("Cache-Control").orElseThrow());
             assertEquals("app()", asset.body());
@@ -150,6 +162,25 @@ class WebApiServerTest {
             assertEquals("no-store", failure.headers().firstValue("Cache-Control").orElseThrow());
         }
     }
+    @Test void onlyExplicitLocalProxyCanSupplyOneClientIp() throws Exception {
+        var local = InetAddress.getByName("127.0.0.1");
+        var remote = InetAddress.getByName("192.0.2.10");
+        var proxy = new ClientAddress(true);
+        assertEquals("127.0.0.1", new ClientAddress(false).resolve(local, "192.0.2.1"));
+        assertEquals("192.0.2.10", proxy.resolve(remote, "192.0.2.1"));
+        assertEquals("127.0.0.1", proxy.resolve(local, null));
+        assertEquals("127.0.0.1", proxy.resolve(local, "192.0.2.1, 192.0.2.2"));
+        assertEquals("127.0.0.1", proxy.resolve(local, "proxy.example.org"));
+        assertEquals("127.0.0.1", proxy.resolve(local, "192.0.2.1:1234"));
+        assertEquals("2001:db8::1", proxy.resolve(local, "2001:db8::1"));
+        var limits = new RateLimiter();
+        String first = proxy.resolve(local, "192.0.2.1");
+        assertEquals("192.0.2.1", first);
+        for (int i = 0; i < 30; i++) limits.checkRequest(first, true);
+        assertThrows(server.api.ApiError.class, () -> limits.checkRequest(first, true));
+        limits.checkRequest(proxy.resolve(local, "192.0.2.2"), true);
+    }
+
     @Test void originsRequireExactSchemeHostAndPort() {
         var origins = new WebOrigins("https://meeting.test,http://localhost:8080");
         assertTrue(origins.permits("http://localhost:8080"));
