@@ -22,6 +22,7 @@ try {
         @(Get-ChildItem target/backend/classes/server/admin/HostMonitor*.class |
             ForEach-Object { "target/backend/classes/server/admin/$($_.Name)" })
     foreach ($required in 'web_client/build/web/main.dart.js', 'web_client/build/web/file_worker.js',
+            'web_client/build/web/assistant-assets/vosk.js', 'web_client/build/web/assistant-assets/model.tar.gz',
             'web_client/build/web/scan-assets/reader.js', 'web_client/build/web/effects/models/vision_bundle.mjs',
             'target/backend/classes/server/admin/HostMonitor.class', 'target/backend/lib/gson-*.jar',
             'target/backend/lib/mysql-connector-j-*.jar', 'media/video/*.go') {

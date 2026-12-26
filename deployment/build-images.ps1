@@ -7,12 +7,14 @@ try {
     if ($LASTEXITCODE) { throw 'Scanner preparation failed' }
     & java scripts/PrepareEffects.java web
     if ($LASTEXITCODE) { throw 'Effects preparation failed' }
+    & ./scripts/prepare-assistant-voice.ps1 -Target Web
     Push-Location web_client
     try {
         & flutter build web --release --no-web-resources-cdn
         if ($LASTEXITCODE) { throw 'Flutter web build failed' }
     } finally { Pop-Location }
     foreach ($asset in 'main.dart.js','index.html','meeting_io.js','file_worker.js',
+            'assistant.js','assistant-pcm.js','assistant-assets/vosk.js','assistant-assets/model.tar.gz',
             'catchup.js','catchup-pcm.js','screen-scan.js','screen-scan.css','scan-worker.js',
             'scan-assets/vie.traineddata','scan-assets/eng.traineddata','scan-assets/reader.js',
             'scan-assets/zxing_reader.wasm','effects/models/vision_bundle.mjs',

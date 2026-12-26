@@ -78,7 +78,7 @@ public final class MeetingAssistant extends VBox implements AutoCloseable {
         var voice = option(p, "voice", "Nhận diện giọng nói cục bộ", false);
         voice.setDisable(!LocalSpeech.installed());
         var media = Ui.column(10, Ui.label("Giọng nói", "settings-section-title"), voice, Ui.label(voice.isDisabled()
-                ? "Chưa cài gói tiếng Việt Vosk (107 MB)."
+                ? "Thiếu tệp giọng nói. Hãy giải nén lại toàn bộ bản Desktop."
                 : "Dùng âm thanh phòng kể cả tab nền và mic khi đang bật.", "muted"));
         var seconds = new Spinner<Integer>(6, 120, Math.clamp(p.getInt("seconds", 10), 6, 120));
         seconds.valueProperty().addListener((o,a,b) -> p.putInt("seconds", b));

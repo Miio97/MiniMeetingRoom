@@ -25,6 +25,8 @@ final class AdminEditor {
     private final Button next = button("Xem thêm", "soft", () -> {});
     private final Button delete = button("Xóa vĩnh viễn", "danger", this::purge);
     private int queryId;
+    private boolean editingSettings, editingReply;
+    private TitledPane guide;
     private final CheckBox all = new CheckBox("Chọn toàn bộ trang");
 
     AdminEditor(AdminScreen screen, VBox body) {
@@ -33,6 +35,10 @@ final class AdminEditor {
     }
 
     void settings(int tab, JsonObject p) {
+        if (editingSettings) {
+            screen.notifyUser("Bản nháp đã thay đổi. Đang giữ nội dung bạn nhập. Bấm Tải lại để lấy bản mới.");
+            return;
+        }
         var fields = card();
         var patch = new JsonObject();
         patch.add("revision", p.get("revision"));
@@ -54,10 +60,12 @@ final class AdminEditor {
         switch (tab) {
             case 0 -> {
                 var title = field(str(p, "name"), "Mini Meeting Room");
+                title.textProperty().addListener(o -> editingSettings = true);
                 var theme = new ComboBox<String>();
                 theme.getItems().addAll("Theo người dùng", "Sáng", "Tối");
                 var keys = List.of("SYSTEM", "LIGHT", "DARK");
                 theme.getSelectionModel().select(Math.max(0, keys.indexOf(str(p, "theme"))));
+                theme.valueProperty().addListener(o -> editingSettings = true);
                 var logo = new ImageView();
                 logo.setFitWidth(64);
                 logo.setFitHeight(64);
@@ -66,6 +74,7 @@ final class AdminEditor {
                         + " KB · cạnh dài nhất 1.600 px · tự tối ưu khi cần";
                 var logoInfo = wrap(hint, "muted");
                 if (!str(p, "logo").isEmpty()) logo.setImage(image(str(p, "logo")));
+                logo.imageProperty().addListener(o -> editingSettings = true);
                 fields.getChildren()
                         .addAll(
                                 label("Nhận diện ứng dụng", "section"),
@@ -108,6 +117,7 @@ final class AdminEditor {
                 for (var k : Limit.values()) {
                     int def = k.initial;
                     var f = field(p.has(k.name()) ? str(p, k.name()) : "" + def, "");
+                    f.textProperty().addListener(o -> editingSettings = true);
                     f.setPrefColumnCount(6);
                     var title = wrap(k.title, "strong");
                     title.setMinHeight(36);
@@ -150,6 +160,9 @@ final class AdminEditor {
                 msg.setPrefRowCount(3);
                 var start = field(local(str(p, "start")), "Bắt đầu ngay");
                 var end = field(local(str(p, "end")), "Đến khi tắt");
+                mode.valueProperty().addListener(o -> editingSettings = true);
+                for (TextInputControl input : List.of(msg, start, end))
+                    input.textProperty().addListener(o -> editingSettings = true);
                 fields.getChildren()
                         .addAll(
                                 label("Thông báo bảo trì", "section"),
@@ -191,6 +204,7 @@ final class AdminEditor {
                 int i = 0;
                 for (String key : List.of("version", "url", "signature", "webVersion", "notes")) {
                     var input = field(str(p, key), names[i]);
+                    input.textProperty().addListener(o -> editingSettings = true);
                     fields.getChildren().addAll(label(names[i++], "strong"), input);
                     readers.add(() -> patch.addProperty(key, input.getText().strip()));
                 }
@@ -301,7 +315,12 @@ final class AdminEditor {
                 "ADMIN_DRAFT",
                 new JsonObject(),
                 p -> {
+                    if (guide != null && (guide.isExpanded() || editingSettings)) {
+                        screen.notifyUser("Hướng dẫn đã thay đổi. Bấm Tải lại để lấy bản mới.");
+                        return;
+                    }
                     var faq = new TextArea(str(p, "faq"));
+                    faq.textProperty().addListener(o -> editingSettings = true);
                     faq.setPromptText("Nội dung hướng dẫn · tối đa 4.000 ký tự");
                     faq.setTextFormatter(new TextFormatter<>(c -> c.getControlNewText().length() <= 4000 ? c : null));
                     faq.setWrapText(true);
@@ -321,13 +340,16 @@ final class AdminEditor {
                                                         screen.saveDraft(b);
                                                     })));
                     box.setExpanded(false);
-                    body.getChildren().add(0, box);
+                    if (guide != null) body.getChildren().remove(guide);
+                    guide = box;
+                    body.getChildren().add(0, guide);
                 });
     }
 
     void list(String type, long cursor) {
         int current = ++queryId;
         if (cursor == 0) {
+            editingReply = false;
             rows.getChildren().clear();
             selected.clear();
             delete.setDisable(true);
@@ -358,11 +380,22 @@ final class AdminEditor {
         filter.addProperty("before", cursor == 0 ? Long.MAX_VALUE : cursor);
         next.setVisible(false);
         next.setManaged(false);
+        int firstRow = rows.getChildren().size();
         screen.load(
                 type,
                 filter.deepCopy(),
                 r -> {
                     if (current != queryId) return;
+                    // A background refresh replaces just this page, never unsaved replies or selections.
+                    if (rows.getChildren().size() > firstRow) {
+                        if (editingReply || !selected.isEmpty()) {
+                            screen.notifyUser("Danh sách đã thay đổi. Bấm Tải lại để lấy bản mới.");
+                            return;
+                        }
+                        rows.getChildren().remove(firstRow, rows.getChildren().size());
+                        next.setVisible(false);
+                        next.setManaged(false);
+                    }
                     var items = r.getAsJsonArray("items");
                     if (items.isEmpty()) rows.getChildren().add(label("Chưa có dữ liệu.", "muted"));
                     for (var item : items) {
@@ -470,6 +503,8 @@ final class AdminEditor {
         status.getItems().addAll("Chưa xử lý", "Đang xử lý", "Đã giải quyết");
         status.setValue(state(str(item, "state")));
         var answer = field(str(item, "reply"), "Trả lời người dùng");
+        status.valueProperty().addListener(o -> editingReply = true);
+        answer.textProperty().addListener(o -> editingReply = true);
         answer.setPromptText("Trả lời người dùng · tối đa 600 ký tự");
         answer.setTextFormatter(new TextFormatter<>(c -> c.getControlNewText().length() <= 600 ? c : null));
         var id = new JsonObject();

@@ -10,6 +10,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Cannot prepare the offline scanner.' }
         & java scripts/PrepareEffects.java web
         if ($LASTEXITCODE -ne 0) { throw 'Cannot prepare camera effects.' }
+        & (Join-Path $PSScriptRoot 'prepare-assistant-voice.ps1') -Target Web
         Push-Location -LiteralPath (Join-Path $projectRoot 'web_client')
         try {
             & flutter pub get

@@ -175,7 +175,8 @@ máy chủ. Cần giám sát từ bên ngoài nếu muốn phát hiện chính b
 #### Công bố bản cập nhật
 
 Với Web, chạy `java scripts/PrepareEffects.java web` tại thư mục gốc để chuẩn bị
-MediaPipe và các mô hình xử lý camera. Sau đó build trong `web_client` bằng
+MediaPipe và các mô hình xử lý camera. Chạy `.\scripts\prepare-assistant-voice.ps1 -Target Web`
+để đóng gói [Vosk tiếng Việt](MEETING_ASSISTANT.md). Sau đó build trong `web_client` bằng
 `flutter build web --release --no-web-resources-cdn --dart-define=MMR_WEB_VERSION=1.0.1`.
 Triển khai bản build trước, dùng `-SkipWebBuild` nếu khởi động bằng script và đã có
 bản build. Công bố số phiên bản tương ứng tại **Cấu hình và cập nhật → Bản cập nhật**.

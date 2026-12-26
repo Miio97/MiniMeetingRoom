@@ -12,6 +12,7 @@ import javafx.scene.control.ContentDisplay;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressBar;
 import javafx.scene.control.ScrollPane;
+import javafx.scene.control.TextField;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.Region;
@@ -23,6 +24,8 @@ import org.junit.jupiter.api.Test;
 import support.FxTestSupport;
 
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 class AdminScreenTest {
     private static <T> T fx(Callable<T> task) throws Exception {
@@ -38,6 +41,193 @@ class AdminScreenTest {
                 .filter(b -> b.getText().startsWith(prefix))
                 .findFirst()
                 .orElseThrow();
+    }
+
+    private static TextField nameField(AdminScreen screen) {
+        return screen.lookupAll(".text-field").stream().map(TextField.class::cast)
+                .filter(f -> "Mini Meeting Room".equals(f.getPromptText())).findFirst().orElseThrow();
+    }
+
+    @Test
+    void switchingSettingsSharesPendingReadsAndDoesNotReplaceAnEdit() throws Exception {
+        FxTestSupport.start();
+        var time = new AtomicLong();
+        var count = new AtomicInteger();
+        var initial = new CompletableFuture<JsonObject>();
+        var refresh = new CompletableFuture<JsonObject>();
+        var view = fx(() -> {
+            var screen = new AdminScreen((action, body) -> {
+                if (!action.equals("ADMIN_DRAFT")) return new CompletableFuture<>();
+                return count.incrementAndGet() == 1 ? initial : refresh;
+            }, new JsonObject(), "Admin", () -> {}, time::get);
+            new Scene(screen, 1280, 800);
+            screen.applyCss();
+            screen.layout();
+            button(screen, "Cấu hình và cập nhật").fire();
+            button(screen, "Giới hạn").fire();
+            button(screen, "Ứng dụng").fire();
+            return screen;
+        });
+        try {
+            assertEquals(1, count.get());
+            initial.complete(JsonParser.parseString("{\"name\":\"Initial\",\"revision\":1}").getAsJsonObject());
+            fx(() -> {
+                button(view, "Giới hạn").fire();
+                button(view, "Ứng dụng").fire();
+                assertEquals("Initial", nameField(view).getText());
+                assertEquals(1, count.get());
+                time.set(TimeUnit.SECONDS.toNanos(301));
+                button(view, "Ứng dụng").fire();
+                assertEquals(2, count.get());
+                assertEquals("Initial", nameField(view).getText());
+                nameField(view).setText("Editing");
+                return null;
+            });
+            refresh.complete(JsonParser.parseString("{\"name\":\"Remote\",\"revision\":2}").getAsJsonObject());
+            fx(() -> {
+                assertEquals("Editing", nameField(view).getText());
+                button(view, "Ứng dụng").fire();
+                assertEquals("Remote", nameField(view).getText());
+                assertEquals(2, count.get());
+                view.reload();
+                assertEquals(3, count.get());
+                return null;
+            });
+        } finally {
+            fx(() -> { view.dispose(); return null; });
+        }
+    }
+
+    @Test
+    void listsSeparateFiltersAndPagesAndDiscardCachedCopiesOnWrite() throws Exception {
+        FxTestSupport.start();
+        var calls = new AtomicInteger();
+        var cache = new AdminReadCache((action, body) -> {
+            calls.incrementAndGet();
+            var page = new JsonObject();
+            page.add("items", new JsonArray());
+            return CompletableFuture.completedFuture(page);
+        }, System::nanoTime);
+        var query = new JsonObject();
+        query.addProperty("before", 20);
+        fx(() -> {
+            cache.request("ADMIN_FEEDBACK", query, false,
+                    (data, error) -> data.getAsJsonArray("items").add("local edit"));
+            return null;
+        });
+        fx(() -> {
+            var copy = new CompletableFuture<JsonObject>();
+            cache.request("ADMIN_FEEDBACK", query, false, (data, error) -> copy.complete(data));
+            assertTrue(copy.isDone());
+            assertTrue(copy.join().getAsJsonArray("items").isEmpty());
+            assertEquals(1, calls.get());
+            var filter = query.deepCopy();
+            filter.addProperty("state", "DONE");
+            cache.request("ADMIN_FEEDBACK", filter, false, (data, error) -> {});
+            filter.addProperty("before", 10);
+            cache.request("ADMIN_FEEDBACK", filter, false, (data, error) -> {});
+            assertEquals(3, calls.get());
+            cache.request("ADMIN_REPLY", new JsonObject(), false, (data, error) -> {});
+            cache.request("ADMIN_REPLY", new JsonObject(), false, (data, error) -> {});
+            return null;
+        });
+        fx(() -> {
+            cache.request("ADMIN_FEEDBACK", query, false, (data, error) -> {});
+            assertEquals(6, calls.get());
+            return null;
+        });
+    }
+
+    @Test
+    void freshServerSamplesExpireAndImageChunksAreScopedToContentAndOffset() throws Exception {
+        FxTestSupport.start();
+        var time = new AtomicLong();
+        var calls = new AtomicInteger();
+        var cache = new AdminReadCache((action, body) -> {
+            calls.incrementAndGet();
+            return CompletableFuture.completedFuture(new JsonObject());
+        }, time::get);
+        var image = JsonParser.parseString("{\"id\":1,\"hash\":\"first\",\"offset\":0}").getAsJsonObject();
+        fx(() -> {
+            cache.request("ADMIN_EFFECT_IMAGE", image, false, (data, error) -> {});
+            cache.request("ADMIN_LIVE", new JsonObject(), false, (data, error) -> {});
+            return null;
+        });
+        fx(() -> {
+            assertNotNull(cache.recentLive());
+            time.set(TimeUnit.SECONDS.toNanos(5));
+            assertNull(cache.recentLive());
+            cache.request("ADMIN_EFFECT_IMAGE", image, false, (data, error) -> {});
+            assertEquals(2, calls.get());
+            var next = image.deepCopy();
+            next.addProperty("offset", 73728);
+            cache.request("ADMIN_EFFECT_IMAGE", next, false, (data, error) -> {});
+            var changed = image.deepCopy();
+            changed.addProperty("hash", "second");
+            cache.request("ADMIN_EFFECT_IMAGE", changed, false, (data, error) -> {});
+            assertEquals(4, calls.get());
+            cache.clear();
+            cache.request("ADMIN_EFFECT_IMAGE", image, false, (data, error) -> {});
+            assertEquals(5, calls.get());
+            return null;
+        });
+    }
+
+    @Test
+    void oldReadCannotReplaceDataFetchedAfterSave() throws Exception {
+        FxTestSupport.start();
+        var old = new CompletableFuture<JsonObject>();
+        var calls = new AtomicInteger();
+        var latest = new JsonObject();
+        latest.addProperty("revision", 2);
+        var cache = new AdminReadCache((action, body) ->
+                calls.incrementAndGet() == 1 ? old : CompletableFuture.completedFuture(latest), System::nanoTime);
+        var shown = new java.util.ArrayList<JsonObject>();
+        fx(() -> {
+            cache.request("ADMIN_DRAFT", new JsonObject(), false, (data, error) -> {
+                if (error == null) shown.add(data);
+            });
+            cache.request("ADMIN_SAVE", new JsonObject(), false, (data, error) -> {});
+            cache.request("ADMIN_DRAFT", new JsonObject(), false, (data, error) -> shown.add(data));
+            return null;
+        });
+        old.complete(new JsonObject());
+        fx(() -> {
+            cache.request("ADMIN_DRAFT", new JsonObject(), false, (data, error) -> shown.add(data));
+            assertEquals(java.util.List.of(latest, latest), shown);
+            assertEquals(3, calls.get());
+            return null;
+        });
+    }
+
+    @Test
+    void lateDenialOnPreviousTabAlsoLocksCachedPages() throws Exception {
+        FxTestSupport.start();
+        var denial = new CompletableFuture<JsonObject>();
+        var view = fx(() -> {
+            var screen = new AdminScreen((action, body) -> switch (action) {
+                case "ADMIN_DRAFT" -> CompletableFuture.completedFuture(new JsonObject());
+                case "ADMIN_OVERVIEW" -> denial;
+                default -> new CompletableFuture<>();
+            }, new JsonObject(), "Admin", () -> {});
+            new Scene(screen, 1280, 800);
+            screen.applyCss();
+            screen.layout();
+            button(screen, "Cấu hình và cập nhật").fire();
+            return screen;
+        });
+        fx(() -> { assertNotNull(nameField(view)); return null; });
+        denial.completeExceptionally(new common.signaling.SignalException("ADMIN_REQUIRED"));
+        fx(() -> {
+            button(view, "Cấu hình và cập nhật").fire();
+            assertTrue(button(view, "Đồng bộ").isDisabled());
+            assertTrue(view.lookupAll(".label").stream().map(Label.class::cast)
+                    .anyMatch(l -> l.getText().contains("không còn quyền quản trị")));
+            assertTrue(view.lookupAll(".text-field").stream().map(TextField.class::cast)
+                    .noneMatch(f -> "Mini Meeting Room".equals(f.getPromptText())));
+            view.dispose();
+            return null;
+        });
     }
 
     @Test

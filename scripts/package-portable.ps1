@@ -57,6 +57,7 @@ exit /b %MMR_EXIT%
                 $taskFfmpeg = $taskFfmpegCommand.Source
             }
             New-Item -ItemType Directory -Path (Join-Path $taskPackage 'tools') -Force | Out-Null
+            & (Join-Path $PSScriptRoot 'prepare-assistant-voice.ps1') -Target Desktop -Offline:$Offline -DesktopDirectory (Join-Path $taskPackage 'tools/voice-vn-0.4')
             Copy-Item -LiteralPath (Join-Path $projectRoot '.tools/scanner') -Destination (Join-Path $taskPackage 'tools/scanner') -Recurse
             Copy-Item -LiteralPath $taskFfmpeg -Destination (Join-Path $taskPackage 'tools/ffmpeg.exe')
             & $taskFfmpeg -hide_banner -L | Out-File -LiteralPath (Join-Path $taskPackage 'tools/FFmpeg-LICENSE.txt') -Encoding utf8

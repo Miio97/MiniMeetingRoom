@@ -15,7 +15,7 @@ Phòng Cá nhân dùng WebRTC trực tiếp hoặc TURN. Các phòng nhóm phụ
 
 - Trỏ `meet.example.org` và `turn.example.org` đến IP công khai VPS 1. Từ container backend, `sfu-01.example.org` phải phân giải về IP riêng của VPS 2. Dùng DNS nội bộ có thể truy cập từ Docker. Thay cả ba tên mẫu bằng tên thực.
 - Chuẩn bị chứng chỉ TLS còn hạn, đúng tên miền và đủ chuỗi tin cậy cho từng dịch vụ. Với tên SFU chỉ dùng nội bộ, có thể xác minh quyền sở hữu tên miền qua DNS. Đồng bộ giờ hai VPS. Không đưa khóa riêng vào Git, gói phát hành hoặc chat.
-- Dùng gói có sẵn ở `target/`. Để tự tạo lại trên Windows, chuẩn bị scanner và hiệu ứng bằng `java scripts/PrepareScanner.java web` và `java scripts/PrepareEffects.java web`, chạy `flutter build web --release --no-web-resources-cdn` trong `web_client`, rồi chạy `mvn -Pbackend package` và `./deployment/package-two-vps.ps1` từ gốc dự án. Giọng nói Vosk là tùy chọn, nếu cần thì chạy `./scripts/prepare-assistant-voice.ps1 -Target Web` trước khi build Web.
+- Dùng gói có sẵn ở `target/`. Để tự tạo lại trên Windows, chuẩn bị scanner và hiệu ứng bằng `java scripts/PrepareScanner.java web` và `java scripts/PrepareEffects.java web`, chạy `flutter build web --release --no-web-resources-cdn` trong `web_client`, rồi chạy `mvn -Pbackend package` và `./deployment/package-two-vps.ps1` từ gốc dự án. Để đóng gói giọng nói tiếng Việt, luôn chạy `./scripts/prepare-assistant-voice.ps1 -Target Web` trước khi build Web.
 - Chép riêng `mmr-vps1.tar.gz` hoặc `mmr-vps2.tar.gz` và `SHA256SUMS` vào thư mục mới trên đúng máy. So sánh mã SHA-256 với bản gốc qua kênh tin cậy. Giải nén mỗi máy trong thư mục riêng. Các lệnh sau dùng Bash. Đổi tag `1` và `VERSION` đồng bộ khi cập nhật.
 
 ```bash
