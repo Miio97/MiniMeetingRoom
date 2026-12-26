@@ -16,7 +16,7 @@ và `server.Main`.
 - Ghi chú dùng chung trên web và JavaFX với checklist, định dạng văn bản, ảnh và tự lưu. Xem [cách sử dụng và đồng bộ](WEB_CLIENT.md#ghi-chú-và-lịch-họp).
 - Chuyển host, mời thành viên ra khỏi phòng và đóng cuộc họp.
 - Camera WebRTC, thoại Opus, chia sẻ màn hình và âm thanh hệ thống trên Windows.
-- Chat realtime và chia sẻ tệp trực tiếp giữa các client qua TLS, có kiểm tra SHA-256.
+- Chat realtime và chia sẻ tệp trực tiếp giữa các client qua WebRTC, có kiểm tra SHA-256.
 - Thống kê media tại client, chất lượng video AUTO tối đa 720p/30 FPS.
 - Phục hồi signaling tối đa hai phút; dọn nội dung phòng đóng trước khi mở lại.
 
@@ -44,6 +44,7 @@ Xem [quy tắc chất lượng và chia sẻ](WEB_CLIENT.md#bố-cục-simulcast
 
 ### Chạy riêng theo vai trò
 
+Với hai máy, dùng [hướng dẫn triển khai hai VPS](deployment/HAI-VPS.md).
 Xem [hướng dẫn cho bốn VPS](deployment/README.md) để chọn lớp khởi chạy trong NetBeans,
 đóng gói image riêng, cấu hình ICE, HTTPS và theo dõi VPS trên Admin Desktop.
 Hai máy SFU dùng cùng phần mềm Go. Backend chọn SFU khi mở phòng và giữ nguyên đến lúc đóng.
@@ -53,6 +54,9 @@ thêm thủ tục tạo phòng v3, vào phòng v2 và bảng lưu lệnh ngừng
 Tiếp tục chạy [018-publish-admin.sql](scripts/018-publish-admin.sql) trong cùng database
 trước khi bật backend mới. Bản 018 sao chép cấu hình đang chạy thành bản nháp dùng chung
 và tạo nơi lưu danh mục hiệu ứng đã phát hành. Chạy lại giữ nguyên bản nháp.
+Trước khi chạy [019-deployment.sql](scripts/019-deployment.sql) cho OTP, lịch và thủ tục tạo phòng v4,
+kiểm tra `MMR_Phong_Van_Hanh.Loai_Phong`. Nếu thiếu cột này, áp dụng
+[014-room-color-labels.sql](scripts/014-room-color-labels.sql), kể cả khi đã chạy `014-sfu-admin-indexes.sql`.
 
 ### Tra cứu SFU cho Admin Desktop
 
@@ -92,7 +96,7 @@ Sau 015, chọn database `mini_meeting_room` và chạy [016-admin-effects.sql](
 trên MySQL 8. Script tạo danh mục trong database đang chọn. Lần đầu có 3 sticker,
 16 filter và mục phông nền trống. Chạy lại giữ nguyên thay đổi của Admin, kể cả mẫu đã xóa.
 
-Sau khi cài đến bản 018, khởi động lại server và mở bản Desktop mới bằng tài khoản Admin.
+Sau khi cài đến bản 019, khởi động lại server và mở bản Desktop mới bằng tài khoản Admin.
 Trong **Khám phá**, chọn Sticker, Filter hoặc Phông nền để tìm, thêm, sửa, ẩn/hiện,
 sắp xếp hoặc xóa mẫu. Nút **Thử với camera** mở camera trên máy quản trị viên.
 Xóa bộ lọc tìm kiếm trước khi đổi thứ tự. Nếu danh mục vừa được Admin khác sửa, tải lại
@@ -223,17 +227,13 @@ khẩu database hoặc keystore cho client.
 
 ### Chia sẻ tệp trực tiếp
 
-Chọn tệp trong phòng họp và xác nhận chia sẻ với các thành viên hiện diện.
-Server phát thông báo về tệp và cấp quyền tải. Khi một thành viên bấm
-**Tải**, hai client truyền dữ liệu trực tiếp qua TLS trên mạng Radmin.
-Ứng dụng hiển thị lỗi nếu không kết nối được với máy gửi. Máy gửi cần
-giữ phòng họp mở và giữ tệp nguồn sẵn sàng trong lúc người khác tải.
-Nếu Windows hỏi quyền kết nối đến, cho phép ứng dụng nhận kết nối trên
-mạng Radmin dùng cho cuộc họp.
+Chọn **Gửi tệp**. Từng người bấm **Tải** sẽ kết nối WebRTC đến máy gửi, ưu tiên trực tiếp rồi thử TURN nếu có. Giữ nguồn tệp và phòng họp mở. TURN chỉ chuyển tiếp dữ liệu và có sử dụng băng thông VPS. Web giới hạn 512 MiB, Desktop 1 GiB. Admin có thể hạ giới hạn mỗi tệp.
+
+Lưu tạm trên server mặc định tắt. Khi Admin bật `FILE_BACKUP` và đồng bộ, người gửi có thể cho phép lưu tạm riêng từng tệp. Nếu người nhận báo kết nối thất bại sau khi đã thử WebRTC, máy gửi mới tải bản dự phòng lên cho phòng. Bản lưu được dọn khi đóng phòng. 10 GiB là hạn mức chung của kho, không cấp phát trước. Ảnh chèn vào bảng trắng và ghi chú qua kho chung cũng cần quyền lưu tạm và xác nhận.
 
 ### Lịch hẹn
 
-Để đồng bộ màu phân loại phòng giữa các thiết bị, áp dụng [014-room-color-labels.sql](scripts/014-room-color-labels.sql) trên cơ sở dữ liệu MiniMeeting rồi khởi động lại server Java đã cập nhật. Script thêm cột tùy chọn `MMR_Phong_Van_Hanh.Loai_Phong`. Khi máy chủ chưa hỗ trợ cột này, web lưu lựa chọn theo tài khoản trên trình duyệt hiện tại.
+Backend MySQL cần cột `MMR_Phong_Van_Hanh.Loai_Phong` khi khởi động. Nếu thiếu, dừng Backend, sao lưu database rồi chạy [014-room-color-labels.sql](scripts/014-room-color-labels.sql) trên database MiniMeeting. Cột này cho phép giá trị `NULL` để giữ nguyên các phòng cũ. Nếu đã áp dụng bản 019, chỉ cần bổ sung cột còn thiếu rồi khởi động lại Backend.
 
 Để cài lịch hẹn lần đầu, chọn đúng database MiniMeeting trong HeidiSQL rồi chạy
 [`scripts/010-schedule-schema.sql`](scripts/010-schedule-schema.sql).

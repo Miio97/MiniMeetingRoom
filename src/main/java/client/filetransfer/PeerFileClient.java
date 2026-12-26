@@ -106,6 +106,9 @@ public final class PeerFileClient implements AutoCloseable {
         throw new common.signaling.SignalException("FILE_VERSION_GAP");
     }
 
+    private final Map<UUID, Upload> backupFiles = new ConcurrentHashMap<>();
+    private final Set<UUID> uploading = ConcurrentHashMap.newKeySet();
+    private final Set<Long> failedBackups = ConcurrentHashMap.newKeySet();
     private String serverToken;
     private long serverRoom;
 
@@ -127,10 +130,76 @@ public final class PeerFileClient implements AutoCloseable {
         return localFiles.prepareUpload(roomId, source, shareId, cancellation, progress);
     }
 
-    public FileMetadata upload(Upload upload, Cancellation cancellation, ProgressListener progress)
+    public FileMetadata shareRtc(Upload upload, Cancellation cancel, boolean backup) throws IOException {
+        if (backup) backupFiles.put(upload.transferId(), upload);
+        try { return rtc.share(upload, cancel, backup); }
+        catch (IOException | RuntimeException failure) {
+            backupFiles.remove(upload.transferId());
+            throw failure;
+        }
+    }
+
+    public void withdrawRtc(UUID id) throws IOException {
+        backupFiles.remove(id);
+        rtc.withdraw(id);
+    }
+
+    public synchronized void backupEvent(String type, JsonObject body) {
+        long fileId = body.get("fileId").getAsLong();
+        if ("P2P_RTC_BACKUP_FAILED".equals(type)) {
+            failedBackups.add(fileId);
+            return;
+        }
+        var id = UUID.fromString(body.get("shareId").getAsString());
+        var upload = backupFiles.get(id);
+        if (closed || serverToken == null || upload == null || !uploading.add(id)) return;
+        var cancel = new Cancellation();
+        downloads.add(cancel);
+        Thread.ofVirtual().name("file-backup").start(() -> {
+            try (cancel) {
+                localFiles.upload(serverToken, upload, cancel, null);
+                backupFiles.remove(id);
+            } catch (IOException failure) {
+                var error = new JsonObject();
+                error.addProperty("fileId", fileId);
+                try { signaling.request("P2P_RTC_BACKUP_FAILED", error); }
+                catch (IOException ignored) {}
+            } finally {
+                uploading.remove(id);
+                synchronized (PeerFileClient.this) { downloads.remove(cancel); }
+            }
+        });
+    }
+
+    private FileMetadata awaitBackup(FileMetadata file, Cancellation cancel, ProgressListener progress)
             throws IOException {
-        if (serverToken != null) return localFiles.upload(serverToken, upload, cancellation, progress);
-        return share(upload, cancellation, progress, false);
+        var request = new JsonObject();
+        request.addProperty("fileId", file.id());
+        failedBackups.remove(file.id());
+        try { signaling.request("P2P_RTC_BACKUP", request); }
+        catch (IOException unavailable) { throw backupUnavailable(); }
+        if (progress != null) progress.onProgress(new Progress(
+                "Đang chờ bản lưu tạm", 0, file.sizeBytes(), 0));
+        long limit = System.nanoTime() + java.util.concurrent.TimeUnit.MINUTES.toNanos(30);
+        while (System.nanoTime() < limit && !failedBackups.contains(file.id())) {
+            cancel.check();
+            for (var copy : listFiles(0, cancel)) {
+                if (copy.roomId() == file.roomId() && copy.userId() == file.userId()
+                        && copy.originalName().equals(file.originalName()) && copy.sizeBytes() == file.sizeBytes()
+                        && file.checksum().equals(copy.checksum())) return copy;
+            }
+            if (listFiles(0, cancel, true).stream().noneMatch(entry -> entry.id() == file.id())) break;
+            try { Thread.sleep(500); }
+            catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IOException(interrupted);
+            }
+        }
+        throw backupUnavailable();
+    }
+
+    private static TransferException backupUnavailable() {
+        return new TransferException("P2P_UNAVAILABLE", "Không kết nối được với người gửi và chưa có bản lưu tạm.");
     }
 
     public FileMetadata uploadOwned(Upload upload, Cancellation cancellation, ProgressListener progress)
@@ -259,6 +328,12 @@ public final class PeerFileClient implements AutoCloseable {
                 cancellation.check();
             } catch (OverlappingFileLockException alreadyDownloading) {
                 throw busyDownload();
+            } catch (TransferException failure) {
+                if (!dataChannel || serverToken == null || !"P2P_UNAVAILABLE".equals(failure.code())) throw failure;
+                cancellation.check();
+                var copy = awaitBackup(file, cancellation, progress);
+                // The server copy has a different ID. Resume from the original RTC partial.
+                return localFiles.downloadFromPartial(serverToken, copy, target, part, cancellation, progress);
             }
             try {
                 Files.move(part, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
@@ -454,6 +529,8 @@ public final class PeerFileClient implements AutoCloseable {
         closed = true;
         catalog = null;
         rtc.close();
+        backupFiles.clear();
+        failedBackups.clear();
         if (listener != null) closeQuietly(listener);
         downloads.forEach(Cancellation::cancel);
         serving.forEach(PeerFileClient::closeQuietly);

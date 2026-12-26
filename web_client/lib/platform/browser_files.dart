@@ -166,11 +166,11 @@ class DirectFiles {
             ((JSUint8Array data) => write(data.toDart).toJS).toJS,
           )
           .toDart;
-    } catch (_) {
-      throw const MeetingException(
-        'P2P_UNAVAILABLE',
-        'Chưa kết nối trực tiếp được với người gửi. Giữ tệp tải dở và thử lại khi hai máy có thể kết nối.',
-      );
+    } catch (failure) {
+      if (!failure.toString().contains('P2P_UNAVAILABLE')) {
+        throw const MeetingException('TRANSFER_FAILED', 'Không thể nhận tệp. Kiểm tra dung lượng máy và thử lại.');
+      }
+      throw const MeetingException('P2P_UNAVAILABLE', 'Không kết nối được với người gửi.');
     }
   }
 

@@ -120,7 +120,8 @@ final class ServerPanel extends VBox {
     private void showDetails() {
         title.setText("Chi tiết  ·  " + selected.name);
         JsonObject s = selected.stats;
-        boolean enabled = !busy && s != null && s.has("revision");
+        boolean enabled = !busy && s != null && s.has("revision")
+                && (!s.has("configured") || yes(s, "configured"));
         pause.setDisable(!enabled || yes(s, "manual"));
         resume.setDisable(!enabled || !yes(s, "manual"));
         String scope = switch (selected.id) {
@@ -138,6 +139,10 @@ final class ServerPanel extends VBox {
                                         .atZone(ZoneId.systemDefault())
                                         .format(DateTimeFormatter.ofPattern("HH:mm:ss")));
         figures.getChildren().clear();
+        if (s != null && s.has("configured") && !yes(s, "configured")) {
+            figures.getChildren().add(wrap("SFU này chưa được cấu hình cho cụm đang chạy.", "muted"));
+            return;
+        }
         if (s == null || !yes(s, "online")) {
             figures.getChildren()
                     .add(
@@ -149,6 +154,8 @@ final class ServerPanel extends VBox {
                                     "muted"));
             return;
         }
+        if (yes(s, "sharedWithBackend"))
+            figures.getChildren().add(wrap("Dùng chung VPS với backend. Số liệu là của cả máy.", "muted"));
         if (s.has("assigned")) figure("Phòng được phân bổ", str(s, "assigned"));
         figure("Tổng RAM", amount(s, "ramGb", "GiB"));
         figure("Mạng nhận", amount(s, "down", "Mbps"));
@@ -209,8 +216,10 @@ final class ServerPanel extends VBox {
             boolean automatic = data != null && yes(data, "automatic");
             boolean unavailable = live && data.has("engine") && !yes(data, "engine");
             boolean full = live && data.has("newRooms") && !yes(data, "newRooms");
-            String status = manual ? "Admin tạm ngừng" : automatic ? "Tự ngừng nhận mới"
+            String status = data != null && data.has("configured") && !yes(data, "configured") ? "Chưa cấu hình"
+                    : manual ? "Admin tạm ngừng" : automatic ? "Tự ngừng nhận mới"
                     : !live ? data != null && data.has("online") ? "Mất tín hiệu" : "Chưa có dữ liệu"
+                    : yes(data, "sharedWithBackend") ? "Cùng VPS backend"
                     : unavailable ? "SFU không phản hồi" : full ? "Ngừng mở phòng" : "Đang gửi số liệu";
             state.setText("●  " + status);
             state.getStyleClass().removeAll("connected", "stale");

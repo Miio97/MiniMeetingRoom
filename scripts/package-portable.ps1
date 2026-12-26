@@ -75,13 +75,13 @@ exit /b %MMR_EXIT%
 MINIMEETINGROOM - CLIENT WINDOWS x64
 Giai nen TOAN BO ZIP vao thu muc co quyen ghi, sau do nhay dup Start-Client.cmd.
 Khong can cai Java, Maven, Go hoac NetBeans. Khong chay truc tiep ben trong ZIP.
-Server hien tai: $taskServerHost (auth 8443, signaling 8444).
-May server phai chay; cac may client can tham gia cung mang Radmin VPN voi server.
+Server hien tai: $taskServerHost (TLS TCP 8443, 8444, 9001).
+Can ket noi mang toi server. Chi can VPN neu server nam trong mang rieng.
 Chi may server chay server.Main. May nay chi chay Start-Client.cmd.
-Neu doi server: sua auth.host va signaling.host trong config/auth-client.properties.
+Khi doi server, cap nhat auth.host, signaling.host, file.transfer.host va web.port trong config/auth-client.properties.
 Chung chi $taskCertificateRelative phai dung voi server va IP; khong tat kiem tra TLS.
 Thu dang nhap, vao cung phong, chat, gui tep, bat/tat camera va mic, chia se man hinh.
-Tep tai truc tiep tu may gui. May gui can o trong phong va cho phep ket noi den qua mang Radmin.
+Khi chia se tep truc tiep, may gui can o trong phong va giu tep nguon.
 Quyen camera/mic theo tung tai khoan Windows; Windows van quyet dinh quyen truy cap thiet bi.
 Khong co tai khoan dang nhap san hoac cau hinh database trong goi nay.
 Khong gui du lieu phien dang nhap cho nguoi khac.

@@ -83,6 +83,10 @@ public final class AdminPolicy {
         }
     }
 
+    public static boolean fileBackup() {
+        return value(Limit.FILE_BACKUP) == 1;
+    }
+
     public static boolean maintenance() {
         var p = current;
         return p != null && "BLOCK".equals(text(p, "mode")) && active(p);

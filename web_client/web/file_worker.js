@@ -33,7 +33,7 @@ self.onmessage = async ({ data: { op, key, offset, bytes, length } }) => {
             if (n <= 0) throw Error("DISK_FULL");
             written += n;
           }
-          access.flush();
+          if (access.getSize() >> 20 !== offset >> 20) access.flush();
         } catch (error) {
           access.truncate(offset);
           throw error;
@@ -45,6 +45,7 @@ self.onmessage = async ({ data: { op, key, offset, bytes, length } }) => {
         access.flush();
         break;
       case "save":
+        access.flush();
         access.close();
         access = null;
         value = await file.getFile();

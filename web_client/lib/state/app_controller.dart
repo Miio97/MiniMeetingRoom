@@ -35,13 +35,6 @@ class MeetingReaction {
   });
 }
 
-class PendingUpload {
-  final PickedFile file;
-  final String id = newId();
-  bool attempted = false;
-  PendingUpload(this.file);
-}
-
 class AppController extends ChangeNotifier {
   final ApiClient api;
   bool roomForeground = true;
@@ -234,7 +227,14 @@ class AppController extends ChangeNotifier {
       !sharing && (roomType == 'PERSONAL' || roomType == 'SOCIAL');
   String? self, pendingRoom;
   List<JsonMap> catalog = [], messages = [], roomFiles = [];
-  PendingUpload? pendingUpload;
+  final _backupFiles = <String, PickedFile>{};
+  final _backingUp = <String>{};
+  final _attemptedBackups = <String>{};
+  final _failedBackups = <int>{};
+  int get maxWebFileBytes => math.min(
+    (config?['maxWebFileBytes'] as int?) ?? FileService.maximum,
+    FileService.maximum,
+  );
   bool busy = false, recovering = false, waiting = false, disposed = false;
   int _roomEpoch = 0, _roomGap = -1, _mediaRevision = -1;
   bool catalogLoaded = false, catalogLoading = false, catalogFailed = false;
@@ -273,6 +273,9 @@ class AppController extends ChangeNotifier {
     try {
       final settings = update ?? await signal.request('APP_PROFILE', {});
       if (owner != api.token || owner == null) return;
+      final refreshFiles = settings['FILE_BACKUP'] != application['FILE_BACKUP'] ||
+          settings['FILE_MB'] != application['FILE_MB'];
+      signal.fileBackup = signal.serverFiles && settings['FILE_BACKUP'] == 1;
       application = settings;
       if (settings['maintenance'] == true) {
         info = settings['notice'] as String?;
@@ -286,6 +289,12 @@ class AppController extends ChangeNotifier {
             settings['FPS'] as int? ?? 30, settings['HEIGHT'] as int? ?? 720);
       }
       _notify();
+      if (refreshFiles) {
+        final updated = await api.request('config');
+        if (owner != api.token || !identical(application, settings)) return;
+        config = updated;
+        _notify();
+      }
     } catch (_) {
       // Older backend versions do not offer application settings.
     }
@@ -1065,9 +1074,9 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> initialize() async {
-    config = await api.request('config');
     final saved = readPreference(_sessionKey);
     if (saved != null && saved.isNotEmpty) {
+      config = await api.request('config');
       api.token = saved;
       try {
         await account('RESUME_SESSION', {});
@@ -1088,8 +1097,20 @@ class AppController extends ChangeNotifier {
       _loadHistory();
       await _restoreLobby();
       await connect();
+    } else {
+      unawaited(_prefetchConfig());
     }
     _notify();
+  }
+
+  // Signing in only needs /auth. A slow public config fetch must not disable the form.
+  Future<void> _prefetchConfig() async {
+    try {
+      final settings = await api.request('config');
+      if (!disposed) config ??= settings;
+    } catch (_) {
+      // connect() will fetch the config if it is still missing after sign-in.
+    }
   }
 
   String get _sessionKey => 'session-${api.base.origin}';
@@ -1496,6 +1517,10 @@ class AppController extends ChangeNotifier {
     _fileMetadata = {};
     _joiningDeltas = null;
     directFiles.close();
+    _backupFiles.clear();
+    _backingUp.clear();
+    _attemptedBackups.clear();
+    _failedBackups.clear();
     directOffers = [];
     meetingStage = null;
     _roomEpoch++;
@@ -1801,17 +1826,24 @@ class AppController extends ChangeNotifier {
     throw const MeetingException('FILE_VERSION_GAP');
   }
 
-  Future<void> shareDirect() async {
+  Future<void> sendFile(Future<bool?> Function(String) confirmBackup) async {
     final epoch = _roomEpoch;
-    final file = await pickFile(FileService.maximum);
+    final file = await pickFile(maxWebFileBytes);
     if (file == null || !_current(epoch)) return;
+    final storedLimit = config?['maxWebStoredFileBytes'] as int? ?? 0;
+    final backup = signal.fileBackup && file.size <= storedLimit
+        ? await confirmBackup(file.name)
+        : false;
+    if (backup == null || !_current(epoch)) return;
     final checksum = await fileHash(file.size, file.read);
     if (!_current(epoch)) return;
     final id = newId();
     directFiles.add(id, file);
+    if (backup) _backupFiles[id] = file;
     try {
       await signal.request('P2P_RTC_SHARE', {
         'shareId': id,
+        if (backup) 'backup': true,
         'name': file.name,
         'mimeType': file.mimeType,
         'sizeBytes': file.size,
@@ -1819,6 +1851,7 @@ class AppController extends ChangeNotifier {
       });
       // The versioned room event installs the new offer.
     } catch (_) {
+      _backupFiles.remove(id);
       directFiles.remove(id);
       if (_current(epoch)) {
         await signal.request('P2P_RTC_UNSHARE', {'shareId': id});
@@ -1827,57 +1860,82 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> chooseUpload() async {
-    final selected = await pickFile(FileService.maximum);
-    if (selected == null) return;
-    pendingUpload = PendingUpload(selected);
+  Future<void> _uploadBackup(JsonMap body) async {
+    final epoch = _roomEpoch;
+    final id = body['shareId'] as String;
+    final file = _backupFiles[id];
+    final room = signal.roomId;
+    if (room == null || databaseRoom == null || file == null || !_backingUp.add(id)) return;
+    info = 'Đang lưu tạm ${file.name} cho phòng.';
     _notify();
-    await uploadPending();
-  }
-
-  Future<void> uploadPending() async {
-    final pending = pendingUpload;
-    if (pending == null || databaseRoom == null) return;
-    final retry = pending.attempted;
-    pending.attempted = true;
     try {
+      final retry = !_attemptedBackups.add(id);
       await files.upload(
-        databaseRoom!,
-        signal.roomId!,
-        pending.file,
-        transferId: pending.id,
+        databaseRoom!, room, file,
+        transferId: id,
         resume: retry,
+        batches: config?['webUploadBatches'] == true,
+        current: () => _current(epoch),
       );
-      pendingUpload = null;
-      success('Tệp đã được tải lên và xác minh SHA-256.');
-      await refreshFiles();
-    } on MeetingException catch (failure) {
-      if (failure.code == 'TRANSFER_NOT_FOUND' && retry) {
-        pending.attempted = false;
+      if (!_current(epoch)) return;
+      _backupFiles.remove(id);
+      success('Đã lưu tạm ${file.name} đến khi đóng phòng.');
+    } catch (failure) {
+      if (!_current(epoch)) return;
+      if (failure is MeetingException && failure.code == 'TRANSFER_NOT_FOUND') {
+        _attemptedBackups.remove(id);
       }
-      rethrow;
+      error = describe(failure);
+      try {
+        await signal.request('P2P_RTC_BACKUP_FAILED', {'fileId': body['fileId']});
+      } catch (_) {}
+    } finally {
+      _backingUp.remove(id);
+      if (_current(epoch)) _notify();
     }
   }
 
-  Future<void> cancelUpload() async {
-    final pending = pendingUpload;
-    if (pending == null) return;
+  Future<JsonMap> _awaitBackup(JsonMap file, int epoch) async {
+    final id = file['id'] as int;
+    const unavailable = MeetingException(
+      'P2P_UNAVAILABLE', 'Không kết nối được với người gửi và chưa có bản lưu tạm.',
+    );
+    if (!_current(epoch) || !signal.serverFiles) throw unavailable;
+    _failedBackups.remove(id);
     try {
-      await files.cancel(pending.id);
-    } on MeetingException catch (failure) {
-      if (failure.code != 'TRANSFER_NOT_FOUND') rethrow;
+      await signal.request('P2P_RTC_BACKUP', {'fileId': id});
+    } catch (_) {
+      throw unavailable;
     }
-    pendingUpload = null;
+    info = 'Đang chờ người gửi lưu tạm tệp lên máy chủ.';
     _notify();
+    final elapsed = Stopwatch()..start();
+    while (_current(epoch) && elapsed.elapsed < const Duration(minutes: 30) &&
+        !_failedBackups.contains(id)) {
+      for (final copy in roomFiles) {
+        if (copy['roomId'] == file['roomId'] && copy['userId'] == file['userId'] &&
+            copy['originalName'] == file['originalName'] && copy['sizeBytes'] == file['sizeBytes'] &&
+            copy['checksum'] == file['checksum']) {
+          return copy;
+        }
+      }
+      if (!directOffers.any((item) => item['id'] == id)) break;
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    throw unavailable;
   }
 
   Future<void> downloadFile(JsonMap file) async {
     final epoch = _roomEpoch;
+    if ((file['sizeBytes'] as int) > maxWebFileBytes) {
+      throw MeetingException('FILE_TOO_LARGE', 'Tệp vượt giới hạn ${maxWebFileBytes ~/ 1048576} MiB.');
+    }
     await files.downloadToDisk(
       '${user!['id']}',
       file,
       directFiles,
       () => _current(epoch),
+      backup: () => _awaitBackup(file, epoch),
     );
     success('Đã xác minh SHA-256 và gửi tệp tới trình duyệt.');
   }
@@ -1952,7 +2010,6 @@ class AppController extends ChangeNotifier {
     unreadChat = 0;
     incomingChat = null;
     roomFiles = [];
-    pendingUpload = null;
     await media.reset();
     _notify();
   }
@@ -2075,6 +2132,15 @@ class AppController extends ChangeNotifier {
     }
     if (type == 'MEDIA_SOURCES') {
       _mediaSources(body);
+      return;
+    }
+    if (type == 'P2P_RTC_BACKUP' || type == 'P2P_RTC_BACKUP_FAILED') {
+      if (message['roomId'] != signal.roomId) return;
+      if (type == 'P2P_RTC_BACKUP_FAILED') {
+        _failedBackups.add(body['fileId'] as int);
+      } else {
+        unawaited(_uploadBackup(body));
+      }
       return;
     }
     if (type == 'P2P_RTC_OFFER' || type == 'P2P_RTC_ANSWER') {
@@ -2241,7 +2307,7 @@ class AppController extends ChangeNotifier {
                 'Đã đạt giới hạn thử mã phòng. Vui lòng chờ một phút.',
             'CHECKSUM_MISMATCH':
                 'Nội dung tệp không khớp SHA-256. Vui lòng tải lại.',
-            'FILE_TOO_LARGE': 'Web hỗ trợ tệp tối đa 64 MiB.',
+            'FILE_TOO_LARGE': 'Tệp vượt giới hạn của phòng hoặc giới hạn 512 MiB trên web.',
             'CONNECTION_CLOSED': 'Kết nối đã đóng. Đang thử khôi phục.',
             'DEVICE_REPLACED': 'Tài khoản đã vào phòng trên thiết bị khác.',
             'FILES_DISABLED': 'Máy chủ chưa bật dịch vụ tệp.',

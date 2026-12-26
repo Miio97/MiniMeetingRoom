@@ -45,6 +45,7 @@ public final class EmailOtpService {
     private final Clock clock;
     private final OtpMailSender mail;
     private final SessionRevocationListener revocations;
+    private final java.util.concurrent.Semaphore deliveries = new java.util.concurrent.Semaphore(4);
     private final SecureRandom random = new SecureRandom();
 
     public EmailOtpService(
@@ -76,7 +77,7 @@ public final class EmailOtpService {
                 REGISTER,
                 new Pending(request.username(), clean(request.displayName()), passwordHash),
                 false,
-                newRegistrationChallenge());
+                newRegistrationChallenge(), null);
     }
 
     public AuthResponse resendRegistration(String rawEmail) throws SQLException {
@@ -87,81 +88,19 @@ public final class EmailOtpService {
             throws SQLException {
         String email = normalizedEmail(rawEmail);
         if (!validEmail(email)) return invalidEmail();
-        return issue(email, REGISTER, null, true, registrationChallenge);
+        return issue(email, REGISTER, null, true, registrationChallenge, null);
     }
 
     public AuthResponse requestReset(String rawEmail) throws SQLException {
         String email = normalizedEmail(rawEmail);
         if (!validEmail(email)) return invalidEmail();
-        return issue(email, RESET, null, false, null);
+        return issue(email, RESET, null, false, null, null);
     }
 
-    /** The caller owns the transaction and has locked/validated the authenticated account. */
-    AuthResponse requestAccountEmail(Connection connection, long accountId, String rawEmail)
-            throws SQLException {
-        return requestAccountCode(connection, accountId, rawEmail, VERIFY);
-    }
-
-    AuthResponse requestAccountPasswordReset(Connection connection, long accountId, String rawEmail)
-            throws SQLException {
-        return requestAccountCode(connection, accountId, rawEmail, RESET);
-    }
-
-    private AuthResponse requestAccountCode(
-            Connection connection, long accountId, String rawEmail, String purpose)
-            throws SQLException {
+    AuthResponse requestAccountCode(long accountId, String rawEmail, boolean reset) throws SQLException {
         String email = normalizedEmail(rawEmail);
         if (!validEmail(email)) return invalidEmail();
-        Instant now = clock.instant();
-        Challenge row = lock(connection, email, purpose);
-        if (row.lastSent() != null && now.isBefore(row.lastSent().plus(COOLDOWN))
-                || sendsInLastHour(connection, email, purpose, now) >= 5) {
-            return AuthResponse.error(
-                    "OTP_COOLDOWN",
-                    "Vui lòng chờ ít nhất 60 giây giữa các lần gửi; tối đa 5 lần mỗi giờ.");
-        }
-        String code = newCode(row);
-        String hash = passwords.hash(code);
-        try {
-            mail.send(email, purpose, code);
-        } catch (OtpMailSender.MailDeliveryException failure) {
-            try (PreparedStatement statement =
-                    connection.prepareStatement(
-                            "UPDATE Auth_Email_OTP SET Last_Sent_At=? WHERE Email=? AND"
-                                    + " Purpose=?")) {
-                statement.setTimestamp(1, Timestamp.from(now), utc());
-                statement.setString(2, email);
-                statement.setString(3, purpose);
-                statement.executeUpdate();
-            }
-            recordSend(connection, email, purpose, now);
-            return AuthResponse.error(
-                    "MAIL_UNAVAILABLE", "Chưa gửi được email OTP. Vui lòng thử lại sau.");
-        }
-        try (PreparedStatement statement =
-                connection.prepareStatement(
-                        """
-UPDATE Auth_Email_OTP SET Code_Hash=?, Expires_At=?, Attempts=0, Consumed=FALSE,
-    Last_Sent_At=?, Account_Id=? WHERE Email=? AND Purpose=?
-""")) {
-            statement.setString(1, hash);
-            statement.setTimestamp(2, Timestamp.from(now.plus(VALIDITY)), utc());
-            statement.setTimestamp(3, Timestamp.from(now), utc());
-            statement.setLong(4, accountId);
-            statement.setString(5, email);
-            statement.setString(6, purpose);
-            statement.executeUpdate();
-        }
-        recordSend(connection, email, purpose, now);
-        return new AuthResponse(
-                true,
-                "OTP_REQUIRED",
-                RESET.equals(purpose)
-                        ? "Đã gửi mã OTP đặt lại mật khẩu. Mã có hiệu lực 5 phút."
-                        : "Đã gửi mã OTP xác thực email. Mã có hiệu lực 5 phút.",
-                null,
-                null,
-                null);
+        return issue(email, reset ? RESET : VERIFY, null, false, null, accountId);
     }
 
     /** Account/session ownership is checked by AuthService before entering this transaction. */
@@ -209,13 +148,22 @@ UPDATE Auth_Email_OTP SET Code_Hash=?, Expires_At=?, Attempts=0, Consumed=FALSE,
             String purpose,
             Pending pending,
             boolean resend,
-            String registrationChallenge)
+            String registrationChallenge,
+            Long authenticatedAccount)
             throws SQLException {
+        boolean privateReset = RESET.equals(purpose) && authenticatedAccount == null;
+        String delivery = java.util.UUID.randomUUID().toString();
         Instant now = clock.instant();
+        Challenge row;
+        Long accountId;
         try (Connection connection = connections.getConnection()) {
             connection.setAutoCommit(false);
             try {
-                Challenge row = lock(connection, email, purpose);
+                if (authenticatedAccount != null && !lockActiveAccount(connection, authenticatedAccount, email)) {
+                    connection.rollback();
+                    return invalidEmail();
+                }
+                row = lock(connection, email, purpose);
                 if (REGISTER.equals(purpose)) {
                     if (resend && (row.pending() == null || row.consumed())) {
                         connection.rollback();
@@ -238,83 +186,71 @@ UPDATE Auth_Email_OTP SET Code_Hash=?, Expires_At=?, Attempts=0, Consumed=FALSE,
                 limited |= sendsInLastHour(connection, email, purpose, now) >= 5;
                 if (limited) {
                     connection.rollback();
-                    return RESET.equals(purpose)
+                    return privateReset
                             ? resetRequested()
                             : AuthResponse.error(
                                     "OTP_COOLDOWN",
                                     "Vui lòng chờ ít nhất 60 giây giữa các lần gửi; tối đa 5 lần"
                                             + " mỗi giờ.");
                 }
-                Long accountId = RESET.equals(purpose) ? activeAccountId(connection, email) : null;
-                String code = newCode(row);
-                String codeHash = passwords.hash(code);
-                // Keep the previous challenge intact until delivery succeeds. The row lock also
-                // prevents a verification/resend from racing this delivery on another server.
-                if (REGISTER.equals(purpose) || accountId != null) mail.send(email, purpose, code);
-                try (PreparedStatement statement =
-                        connection.prepareStatement(
-                                """
-UPDATE Auth_Email_OTP SET Code_Hash=?, Expires_At=?, Attempts=0, Consumed=FALSE,
-    Last_Sent_At=?, Pending_Username=?, Pending_Display_Name=?, Pending_Password_Hash=?, Account_Id=?,
-    Registration_Challenge_Hash=?
-WHERE Email=? AND Purpose=?
-""")) {
-                    statement.setString(1, codeHash);
-                    statement.setTimestamp(2, Timestamp.from(now.plus(VALIDITY)), utc());
-                    statement.setTimestamp(3, Timestamp.from(now), utc());
-                    statement.setString(4, pending == null ? null : pending.username());
-                    statement.setString(5, pending == null ? null : pending.displayName());
-                    statement.setString(6, pending == null ? null : pending.passwordHash());
-                    if (accountId == null) statement.setNull(7, java.sql.Types.BIGINT);
-                    else statement.setLong(7, accountId);
-                    statement.setString(
-                            8,
-                            REGISTER.equals(purpose)
-                                    ? AuthService.tokenHash(registrationChallenge)
-                                    : null);
-                    statement.setString(9, email);
-                    statement.setString(10, purpose);
-                    statement.executeUpdate();
+                accountId = privateReset ? activeAccountId(connection, email) : authenticatedAccount;
+                // Reserve a send without replacing a working code or pending registration.
+                try (var reserve = connection.prepareStatement("""
+                        UPDATE Auth_Email_OTP SET Last_Sent_At=?, Delivery_Id=? WHERE Email=? AND Purpose=?
+                        """)) {
+                    reserve.setTimestamp(1, Timestamp.from(now), utc());
+                    reserve.setString(2, delivery);
+                    reserve.setString(3, email);
+                    reserve.setString(4, purpose);
+                    reserve.executeUpdate();
                 }
                 recordSend(connection, email, purpose, now);
                 connection.commit();
-                return RESET.equals(purpose)
-                        ? resetRequested()
-                        : new AuthResponse(
-                                true,
-                                "OTP_REQUIRED",
-                                "Đã gửi mã OTP đến email. Mã có hiệu lực 5 phút.",
-                                null,
-                                null,
-                                null,
-                                null,
-                                List.of(),
-                                registrationChallenge);
-            } catch (OtpMailSender.MailDeliveryException failure) {
-                // Count failed delivery attempts too, so an SMTP outage cannot bypass throttles.
-                // No new OTP or pending account was stored before the delivery attempt.
-                try (PreparedStatement statement =
-                        connection.prepareStatement(
-                                "UPDATE Auth_Email_OTP SET Last_Sent_At=? WHERE Email=? AND"
-                                        + " Purpose=?")) {
-                    statement.setTimestamp(1, Timestamp.from(now), utc());
-                    statement.setString(2, email);
-                    statement.setString(3, purpose);
-                    statement.executeUpdate();
-                }
-                recordSend(connection, email, purpose, now);
-                connection.commit();
-                // Reset responses never reveal whether the address exists, including SMTP outages.
-                return RESET.equals(purpose)
-                        ? resetRequested()
-                        : AuthResponse.error(
-                                "MAIL_UNAVAILABLE",
-                                "Chưa gửi được email xác thực. Vui lòng thử lại sau.");
             } catch (SQLException | RuntimeException failure) {
                 rollback(connection, failure);
                 throw failure;
             }
         }
+
+        if (privateReset && accountId == null) return resetRequested();
+        AuthResponse unavailable = privateReset ? resetRequested() : AuthResponse.error(
+                "MAIL_UNAVAILABLE", "Chưa gửi được email OTP. Vui lòng thử lại sau.");
+        if (!deliveries.tryAcquire()) return unavailable;
+        String codeHash;
+        try {
+            String code = newCode(row);
+            codeHash = passwords.hash(code);
+            mail.send(email, purpose, code);
+        } catch (OtpMailSender.MailDeliveryException failure) {
+            return unavailable;
+        } finally {
+            deliveries.release();
+        }
+
+        // A later send, consumption or mailbox change invalidates this reservation.
+        try (var connection = connections.getConnection();
+                var statement = connection.prepareStatement("""
+                        UPDATE Auth_Email_OTP SET Code_Hash=?, Expires_At=?, Attempts=0, Consumed=FALSE,
+                            Pending_Username=?, Pending_Display_Name=?, Pending_Password_Hash=?, Account_Id=?,
+                            Registration_Challenge_Hash=?, Delivery_Id=NULL
+                        WHERE Email=? AND Purpose=? AND Delivery_Id=?
+                        """)) {
+            statement.setString(1, codeHash);
+            statement.setTimestamp(2, Timestamp.from(clock.instant().plus(VALIDITY)), utc());
+            statement.setString(3, pending == null ? null : pending.username());
+            statement.setString(4, pending == null ? null : pending.displayName());
+            statement.setString(5, pending == null ? null : pending.passwordHash());
+            if (accountId == null) statement.setNull(6, java.sql.Types.BIGINT);
+            else statement.setLong(6, accountId);
+            statement.setString(7, REGISTER.equals(purpose) ? AuthService.tokenHash(registrationChallenge) : null);
+            statement.setString(8, email);
+            statement.setString(9, purpose);
+            statement.setString(10, delivery);
+            if (statement.executeUpdate() != 1) return unavailable;
+        }
+        if (privateReset) return resetRequested();
+        return new AuthResponse(true, "OTP_REQUIRED", "Đã gửi mã OTP đến email. Mã có hiệu lực 5 phút.",
+                null, null, null, null, List.of(), registrationChallenge);
     }
 
     public AuthResponse verifyRegistration(String rawEmail, String code) throws SQLException {
@@ -554,11 +490,10 @@ INSERT INTO Nguoi_Dung (Ten_Dang_Nhap, Mat_Khau_Bam, Ten_Hien_Thi, Email) VALUES
                 try (PreparedStatement statement =
                         connection.prepareStatement(
                                 """
-                                UPDATE Auth_Email_OTP SET Consumed=TRUE, Code_Hash=NULL
-                                WHERE Email=? AND Purpose IN ('RESET', 'VERIFY') AND Account_Id=?
+                                UPDATE Auth_Email_OTP SET Consumed=TRUE, Code_Hash=NULL, Delivery_Id=NULL
+                                WHERE Email=? AND Purpose IN ('RESET', 'VERIFY')
                                 """)) {
                     statement.setString(1, email);
-                    statement.setLong(2, accountId);
                     statement.executeUpdate();
                 }
                 storeVerification(connection, accountId, email, false);
@@ -734,7 +669,7 @@ ON DUPLICATE KEY UPDATE Account_Id=VALUES(Account_Id), Consumed=VALUES(Consumed)
             throws SQLException {
         try (PreparedStatement statement =
                 connection.prepareStatement(
-                        "UPDATE Auth_Email_OTP SET Consumed=TRUE, Code_Hash=NULL,"
+                        "UPDATE Auth_Email_OTP SET Consumed=TRUE, Code_Hash=NULL, Delivery_Id=NULL,"
                             + " Pending_Password_Hash=NULL, Registration_Challenge_Hash=NULL WHERE"
                             + " Email=? AND Purpose=?")) {
             statement.setString(1, email);

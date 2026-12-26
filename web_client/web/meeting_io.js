@@ -92,7 +92,7 @@
       }),
     ]).finally(() => clearTimeout(timer));
   }
-  async function description(pc, offer) {
+  async function description(pc, offer, file = false) {
     await pc.setLocalDescription(
       offer ? await pc.createOffer() : await pc.createAnswer(),
     );
@@ -104,8 +104,10 @@
           };
           pc.onicegatheringstatechange();
         }),
-        12000,
-      );
+        file ? 3000 : 12000,
+      ).catch((error) => {
+        if (!file || !pc.localDescription.sdp.includes("a=candidate:")) throw error;
+      });
     }
     return pc.localDescription.sdp;
   }
@@ -480,15 +482,20 @@
       item.fail?.(Error("Đã ngắt kết nối trực tiếp."));
       item.pc.close();
     }
-    async function begin(id, participant) {
-      const servers = await ice();
+    const windowSize = 16;
+    function begin(id, participant, servers, relay) {
       if (closed || peers.size >= 4 || peers.has(id)) throw Error("P2P_BUSY");
-      const urls = servers
-        .flatMap((s) => [s.urls].flat())
-        .filter((u) => /^stuns?:/i.test(u));
-      const pc = new RTCPeerConnection({
-        iceServers: urls.length ? [{ urls }] : [],
-      });
+      const iceServers = [];
+      for (const server of servers) {
+        const urls = [server.urls].flat().filter((url) =>
+          (relay ? /^turns?:/i : /^stuns?:/i).test(url));
+        if (!urls.length) continue;
+        if (!relay) iceServers.push({ urls });
+        else if (server.username && server.credential)
+          iceServers.push({ urls, username: server.username, credential: server.credential });
+      }
+      if (relay && !iceServers.length) throw Error("TURN_UNAVAILABLE");
+      const pc = new RTCPeerConnection({ iceServers, iceTransportPolicy: relay ? "relay" : "all" });
       const item = { pc, participant };
       item.touch = () => {
         clearTimeout(item.timer);
@@ -515,11 +522,12 @@
       },
       async event(type, body) {
         const { transferId: id, fileId, participantId, sdp, shareId } = body;
-        if (/ typ relay(?:\s|$)/m.test(sdp)) throw Error("RELAY_DISABLED");
+        const relay = body.relay === true;
         if (type === "P2P_RTC_ANSWER") {
           const p = peers.get(id);
           if (p && p.requested === fileId) {
             p.participant = participantId;
+            p.window = body.window === windowSize ? windowSize : 1;
             try {
               await p.pc.setRemoteDescription({ type: "answer", sdp });
             } catch (error) {
@@ -531,7 +539,7 @@
         }
         const file = files.get(shareId);
         if (!file) return;
-        const item = await begin(id, participantId),
+        const item = begin(id, participantId, await ice().catch(() => []), relay),
           pc = item.pc;
         try {
           pc.ondatachannel = ({ channel }) => {
@@ -540,13 +548,12 @@
               return;
             }
             item.channel = channel;
-            let next = null,
-              reading = false;
+            let next = null, queued = 0, writing = Promise.resolve();
             channel.onclose = channel.onerror = () => end(id);
             channel.onmessage = async ({ data }) => {
               try {
                 if (
-                  reading ||
+                  queued >= windowSize ||
                   files.get(shareId) !== file ||
                   typeof data !== "string" ||
                   !/^\d{1,16}$/.test(data)
@@ -559,11 +566,15 @@
                   (next != null && at !== next)
                 )
                   throw Error("INVALID_OFFSET");
-                reading = true;
                 item.touch();
-                next = Math.min(at + chunkSize, file.size);
-                channel.send(await file.slice(at, next).arrayBuffer());
-                reading = false;
+                const until = next = Math.min(at + chunkSize, file.size);
+                queued++;
+                writing = writing.then(async () => {
+                  const bytes = await file.slice(at, until).arrayBuffer();
+                  if (peers.get(id) !== item || files.get(shareId) !== file) return;
+                  channel.send(bytes);
+                  queued--;
+                }).catch(() => end(id));
               } catch (_) {
                 end(id);
               }
@@ -573,7 +584,9 @@
           await send("P2P_RTC_ANSWER", {
             transferId: id,
             fileId,
-            sdp: await description(pc, false),
+            sdp: await description(pc, false, true),
+            ...(relay ? { relay: true } : {}),
+            ...(body.window === windowSize ? { window: windowSize } : {}),
           });
         } catch (error) {
           end(id);
@@ -581,46 +594,67 @@
         }
       },
       async receive(fileId, size, offset, write) {
-        const id = crypto.randomUUID(),
-          item = await begin(id, null),
-          pc = item.pc;
-        item.requested = fileId;
-        try {
-          const channel = pc.createDataChannel("mmr-file-v1", {
-            ordered: true,
-          });
-          channel.binaryType = "arraybuffer";
-          const ready = new Promise((resolve, reject) => {
-            channel.onopen = resolve;
-            item.fail = reject;
-          });
-          ready.catch(() => {});
-          channel.onclose = channel.onerror = () => end(id);
-          await send("P2P_RTC_OFFER", {
-            transferId: id,
-            fileId,
-            sdp: await description(pc, true),
-          });
-          await deadline(ready);
-          while (offset < size) {
-            item.touch();
-            const message = new Promise((resolve, reject) => {
-              channel.onmessage = (e) => resolve(e.data);
+        if (offset === size) return;
+        const servers = await ice().catch(() => []);
+        for (const relay of [false, true]) {
+          const id = crypto.randomUUID();
+          try {
+            const item = begin(id, null, servers, relay);
+            item.requested = fileId;
+            item.window = 1;
+            const channel = item.pc.createDataChannel("mmr-file-v1", { ordered: true });
+            channel.binaryType = "arraybuffer";
+            const ready = new Promise((resolve, reject) => {
+              channel.onopen = resolve;
               item.fail = reject;
             });
-            channel.send(String(offset));
-            const data = await deadline(message);
-            if (
-              !(data instanceof ArrayBuffer) ||
-              data.byteLength !== Math.min(chunkSize, size - offset)
-            )
-              throw Error("INVALID_CHUNK");
-            await write(new Uint8Array(data));
-            offset += data.byteLength;
+            ready.catch(() => {});
+            channel.onclose = channel.onerror = () => end(id);
+            await deadline((async () => {
+              const sdp = await description(item.pc, true, true);
+              if (peers.get(id) !== item) throw Error("P2P_UNAVAILABLE");
+              await send("P2P_RTC_OFFER", {
+                transferId: id, fileId, sdp, window: windowSize,
+                ...(relay ? { relay: true } : {}),
+              });
+              await ready;
+            })(), 8000);
+            const queue = [];
+            let requested = offset, wake;
+            channel.onmessage = ({ data }) => {
+              if (queue.length >= item.window) return end(id);
+              queue.push(data);
+              wake?.();
+            };
+            while (offset < size) {
+              if (peers.get(id) !== item) throw Error("P2P_UNAVAILABLE");
+              item.touch();
+              while (requested < size && requested - offset < item.window * chunkSize) {
+                channel.send(String(requested));
+                requested += chunkSize;
+              }
+              if (!queue.length) {
+                await deadline(new Promise((resolve, reject) => {
+                  wake = resolve;
+                  item.fail = reject;
+                }));
+                wake = null;
+              }
+              const data = queue.shift();
+              if (!(data instanceof ArrayBuffer) ||
+                  data.byteLength !== Math.min(chunkSize, size - offset)) throw Error("INVALID_CHUNK");
+              try { await write(new Uint8Array(data)); }
+              catch (_) { throw Error("DISK_WRITE"); }
+              offset += data.byteLength;
+            }
+            return;
+          } catch (error) {
+            if (closed || ["P2P_BUSY", "DISK_WRITE", "INVALID_CHUNK"].includes(error.message)) throw error;
+          } finally {
+            end(id);
           }
-        } finally {
-          end(id);
         }
+        throw Error("P2P_UNAVAILABLE");
       },
       close() {
         closed = true;

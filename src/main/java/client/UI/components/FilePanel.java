@@ -69,15 +69,12 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
         roomIdentity = room == null ? null : room.roomId();
         list.setPadding(new Insets(16));
         setCenter(Ui.scroll(list));
-        boolean rtc = session != null && session.rtcFiles();
-        Button send = Ui.button(rtc ? "Chia sẻ trực tiếp" : "+  Gửi tệp", "primary", () -> chooseUpload(rtc));
+        Button send = Ui.button("Gửi tệp", "primary", this::chooseUpload);
         send.setMaxWidth(Double.MAX_VALUE);
         VBox bottom = Ui.column(8, send, status);
-        if (rtc && session.serverFiles()) bottom.getChildren().add(1,
-                Ui.button("Lưu tệp lên server", "small-button", () -> chooseUpload(false)));
         bottom.setPadding(new Insets(12));
         setBottom(bottom);
-        if (roomIdentity == null) {
+        if (roomIdentity == null || !session.rtcFiles()) {
             send.setDisable(true);
             status.setText("Phòng này chưa hỗ trợ chia sẻ tệp trực tiếp.");
             stopWatching = () -> {};
@@ -159,15 +156,17 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
                 : "Chọn tệp để tải về máy");
     }
 
-    static boolean confirmShare(Window owner, String fileName) {
+    static boolean confirmShare(Window owner, String fileName, boolean stored, CheckBox backup) {
         Alert confirmation = new Alert(Alert.AlertType.CONFIRMATION);
         confirmation.initOwner(owner);
-        confirmation.setTitle("Chia sẻ tệp trực tiếp");
+        confirmation.setTitle("Gửi tệp");
         confirmation.setHeaderText("Chia sẻ " + fileName + " với các thành viên trong phòng?");
-        confirmation.setContentText(
-                "Cả phòng sẽ nhận thông báo có tệp mới cùng tên và dung lượng tệp. "
-                        + "Người tải kết nối trực tiếp và có thể thấy địa chỉ mạng của bạn. "
-                        + "Giữ ứng dụng trực tuyến và giữ nguyên tệp cho đến khi họ tải xong.");
+        var text = new Label(stored ? "Ảnh được lưu trên máy chủ cho cả phòng đến khi đóng phòng."
+                : "Giữ ứng dụng mở và giữ nguyên tệp. Người tải có thể thấy địa chỉ mạng của bạn. "
+                        + "Nếu kết nối trực tiếp thất bại, ứng dụng sẽ thử chuyển tiếp qua TURN.");
+        text.setWrapText(true);
+        text.setMaxWidth(430);
+        confirmation.getDialogPane().setContent(backup == null ? text : Ui.column(12, text, backup));
         var agree = new ButtonType("Chia sẻ", ButtonBar.ButtonData.OK_DONE);
         var cancel = new ButtonType("Hủy", ButtonBar.ButtonData.CANCEL_CLOSE);
         confirmation.getButtonTypes().setAll(cancel, agree);
@@ -175,14 +174,18 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
         return confirmation.showAndWait().filter(agree::equals).isPresent();
     }
 
-    private void chooseUpload(boolean rtc) {
+    private void chooseUpload() {
         FileChooser chooser = new FileChooser();
         chooser.setTitle("Chọn tệp để chia sẻ trong phòng");
         File source = chooser.showOpenDialog(manager.stage());
         if (source == null || disposed) return;
-        if ((rtc || !session.serverFiles()) && !confirmShare(manager.stage(), source.getName())) return;
+        CheckBox backup = session.fileBackup() ? new CheckBox(
+                "Cho phép lưu tạm trên máy chủ đến khi đóng phòng nếu cả hai cách đều thất bại") : null;
+        if (backup != null) { backup.setWrapText(true); backup.setMaxWidth(430); }
+        if (!confirmShare(manager.stage(), source.getName(), false, backup)) return;
         TransferRow row = new TransferRow(source.getName());
-        row.rtc = rtc;
+        row.rtc = true;
+        row.backup = backup != null && backup.isSelected();
         row.source = source.toPath();
         row.uploadId = UUID.randomUUID();
         transfers.add(row);
@@ -255,8 +258,7 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
                                             row.uploadId,
                                             row.cancellation,
                                             p -> progress(row, p));
-                completed =
-                        row.rtc ? client.rtc.share(row.upload, row.cancellation) : client.upload(row.upload, row.cancellation, p -> progress(row, p));
+                completed = client.shareRtc(row.upload.inMeeting(roomIdentity), row.cancellation, row.backup);
             } else
                 client.download(
                         row.file, row.destination, row.cancellation, p -> progress(row, p), row.rtc);
@@ -338,12 +340,10 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
     private void cleanupCancelled(TransferRow row) {
         String result = "Đã hủy.";
         boolean removed = false;
-        FileMetadata completed = null;
         try {
             PeerFileClient client = row.client;
             if (client != null) {
-                if (row.source != null && row.rtc) client.rtc.withdraw(row.uploadId);
-                else if (row.source != null) completed = client.cancelUpload(row.uploadId);
+                if (row.source != null) client.withdrawRtc(row.uploadId);
                 else if (row.destination != null) client.deletePartialDownload(row.file, row.destination);
             }
             removed = true;
@@ -352,7 +352,6 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
         }
         String message = result;
         boolean cleaned = removed;
-        FileMetadata alreadyComplete = completed;
         fx(
                 () -> {
                     row.running = false;
@@ -363,11 +362,7 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
                         row.finished = true;
                         row.hideActions();
                         row.download.setDisable(!row.shared);
-                        row.state.setText(
-                                alreadyComplete == null
-                                        ? message
-                                        : "Thông báo chia sẻ đã gửi trước yêu cầu hủy.");
-                        if (alreadyComplete != null) addFile(alreadyComplete, row.rtc);
+                        row.state.setText(message);
                     } else {
                         row.failed(message);
                         row.retry.setVisible(false);
@@ -423,7 +418,7 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
         volatile PeerFileClient client;
         volatile Cancellation cancellation;
         volatile boolean running, pauseRequested, cancelRequested;
-        boolean rtc, finished, shared = true;
+        boolean rtc, backup, finished, shared = true;
 
         TransferRow(String name) {
             Label title = Ui.label(name, "strong");
@@ -459,7 +454,7 @@ public final class FilePanel extends BorderPane implements AutoCloseable {
             download.setManaged(true);
             progress.setVisible(false);
             progress.setManaged(false);
-            state.setText(rtc ? "Trực tiếp · WebRTC" : session.serverFiles() ? "Đã lưu trên server" : "Trực tiếp · TLS");
+            state.setText(rtc ? "WebRTC · Người gửi đang chia sẻ" : session.serverFiles() ? "Đã lưu trên server" : "Trực tiếp · TLS");
         }
 
         void hideActions() {

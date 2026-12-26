@@ -39,7 +39,8 @@ public final class ApiServer implements AutoCloseable {
     public void start() { http.start(); }
 
     private void handle(HttpExchange exchange) throws IOException {
-        var deadline = deadlines.schedule(exchange::close, 180, TimeUnit.SECONDS);
+        boolean transfer = "/api/v1/transfers".equals(exchange.getRequestURI().getPath());
+        var deadline = deadlines.schedule(exchange::close, transfer ? 1800 : 180, TimeUnit.SECONDS);
         try (exchange) {
             Headers response = exchange.getResponseHeaders();
             response.set("Cache-Control", "no-store");

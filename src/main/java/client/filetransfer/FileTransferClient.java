@@ -307,10 +307,14 @@ public final class FileTransferClient implements AutoCloseable {
             Cancellation cancellation,
             ProgressListener listener)
             throws IOException {
+        Path target = destination.toAbsolutePath().normalize();
+        return downloadFromPartial(token, file, target, partialPath(file, target), cancellation, listener);
+    }
+
+    Path downloadFromPartial(String token, FileMetadata file, Path target, Path part,
+            Cancellation cancellation, ProgressListener listener) throws IOException {
         validateFile(file);
         cancellation.check();
-        Path target = destination.toAbsolutePath().normalize();
-        Path part = partialPath(file, target);
         if (!Files.isDirectory(target.getParent()) || Files.isSymbolicLink(target))
             throw new TransferException("INVALID_PATH", "Nơi lưu tệp không hợp lệ.");
         long offset;
@@ -645,7 +649,7 @@ public final class FileTransferClient implements AutoCloseable {
 
     static final class Reporter {
         private final ProgressListener listener;
-        private final String status;
+        private String status;
         private final long total, initial, start = System.nanoTime();
         private long last;
 
@@ -665,6 +669,7 @@ public final class FileTransferClient implements AutoCloseable {
         }
 
         void status(String value, long sent) {
+            status = value;
             double elapsed = Math.max(.001, (System.nanoTime() - start) / 1_000_000_000.0);
             listener.onProgress(
                     new Progress(value, sent, total, Math.max(0, sent - initial) / elapsed));

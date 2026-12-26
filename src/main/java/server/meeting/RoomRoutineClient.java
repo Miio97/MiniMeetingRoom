@@ -19,7 +19,7 @@ final class RoomRoutineClient {
     }
 
     Reply invoke(String routine, Object... arguments) throws SQLException {
-        if (!java.util.Set.of("mmr_create_room_v3", "mmr_join_room_v2", "mmr_exit_room_v1")
+        if (!java.util.Set.of("mmr_create_room_v4", "mmr_join_room_v2", "mmr_exit_room_v1")
                 .contains(routine)) throw new IllegalArgumentException("Unknown room routine");
         try (Connection connection = connections.getConnection()) {
             if (!connection.getAutoCommit()) throw new SQLException("ROUTINE_REQUIRES_AUTOCOMMIT");

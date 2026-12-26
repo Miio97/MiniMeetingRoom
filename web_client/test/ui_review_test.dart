@@ -109,7 +109,6 @@ void main() {
     (tester) async {
       for (final font in [
         ('Instrument Sans', 'InstrumentSans'),
-        ('Wix Madefor Display', 'WixMadeforDisplay'),
         ('Source Code Pro', 'SourceCodePro'),
         ('Noto Sans', 'NotoSans'),
         ('Lora', 'Lora-Italic'),

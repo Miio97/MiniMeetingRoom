@@ -224,34 +224,46 @@ public final class AuthService {
                 || AuthValidation.loginPasswordError(password) != null) {
             return AuthResponse.error("INVALID_CREDENTIALS", INVALID_CREDENTIALS);
         }
+        // Password verification must not hold a MySQL row lock or a pooled connection.
+        Account candidate;
+        try (Connection connection = connections.getConnection()) {
+            candidate = findAccount(connection, username, false);
+        }
+        // MySQL may match the username case-insensitively. Always do one password check.
+        boolean exact = candidate != null && username.equals(candidate.user().username());
+        boolean matches = passwords.verify(password, exact ? candidate.passwordHash() : dummyHash);
+        if (!exact || !matches || !"HOAT_DONG".equals(candidate.status())) {
+            return AuthResponse.error("INVALID_CREDENTIALS", INVALID_CREDENTIALS);
+        }
+        String token = randomToken();
+        String clientInfo = normalizeClientInfo(request.clientInfo());
         try (Connection connection = connections.getConnection()) {
             connection.setAutoCommit(false);
             try {
-                Account account = findAccount(connection, username);
-                // MySQL's existing case-insensitive collation may find TranKhoa for trankhoa.
-                // Require the exact stored username before accepting credentials, independent of
-                // collation.
-                boolean exactUsername =
-                        account != null && account.user().username().equals(username);
-                boolean matches =
-                        passwords.verify(
-                                password, exactUsername ? account.passwordHash() : dummyHash);
-                if (!exactUsername || !matches || !"HOAT_DONG".equals(account.status())) {
+                // Revalidate under the account lock before replacing any device sessions.
+                Account account;
+                try {
+                    account = findAccount(connection, username, true);
+                } catch (SQLException locked) {
+                    // MySQL ER_LOCK_NOWAIT, or a driver reporting a lock timeout.
+                    if (locked.getErrorCode() != 3572 && !(locked instanceof java.sql.SQLTimeoutException)) {
+                        throw locked;
+                    }
+                    connection.rollback();
+                    return AuthResponse.error("LOGIN_BUSY",
+                            "Tài khoản đang được cập nhật. Vui lòng thử đăng nhập lại sau vài giây.");
+                }
+                if (account == null || account.user().id() != candidate.user().id()
+                        || !username.equals(account.user().username())
+                        || !candidate.passwordHash().equals(account.passwordHash())
+                        || !"HOAT_DONG".equals(account.status())) {
                     connection.rollback();
                     return AuthResponse.error("INVALID_CREDENTIALS", INVALID_CREDENTIALS);
                 }
-                String token = randomToken();
                 Instant now = clock.instant();
                 Instant expiry = now.plus(sessionLifetime);
-                String clientInfo = normalizeClientInfo(request.clientInfo());
                 boolean deviceColumn = clientInfo != null && hasClientInfoColumn(connection);
                 int sessionLimit = server.admin.AdminPolicy.value(common.admin.Limit.SESSIONS);
-                if (sessionLimit > 0) {
-                    try (var lock = connection.prepareStatement("SELECT Ma_Nguoi_Dung FROM Nguoi_Dung WHERE Ma_Nguoi_Dung=? FOR UPDATE")) {
-                        lock.setLong(1, account.user().id());
-                        lock.executeQuery().close();
-                    }
-                }
                 List<String> revoked =
                         deviceColumn
                                 ? revokeDeviceSessions(
@@ -465,6 +477,7 @@ AND Thu_Hoi_Luc IS NULL AND Het_Han_Luc>?
 
     private AuthResponse accountEmailCommand(AuthRequest request) throws SQLException {
         if (emailOtp == null) return otpUnavailable();
+        long accountId;
         try (Connection connection = connections.getConnection()) {
             connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
             connection.setAutoCommit(false);
@@ -480,38 +493,25 @@ AND Thu_Hoi_Luc IS NULL AND Het_Han_Luc>?
                             "VALIDATION_ERROR",
                             "Vui lòng lưu email vào tài khoản trước khi xác thực.");
                 }
-                AuthResponse response =
-                        switch (request.action().toUpperCase(Locale.ROOT)) {
-                            case "VERIFY_EMAIL" ->
-                                    emailOtp.verifyAccountEmail(
-                                            connection,
-                                            account.user().id(),
-                                            request.email(),
-                                            request.otp());
-                            case "REQUEST_ACCOUNT_PASSWORD_RESET" ->
-                                    emailOtp.requestAccountPasswordReset(
-                                            connection, account.user().id(), request.email());
-                            default ->
-                                    emailOtp.requestAccountEmail(
-                                            connection, account.user().id(), request.email());
-                        };
-                if ("VERIFY_EMAIL".equalsIgnoreCase(request.action()) && response.success()) {
-                    response =
-                            AuthResponse.ok(
-                                    response.message(),
-                                    verifiedUser(connection, account.user()),
-                                    null,
-                                    null);
+                if ("VERIFY_EMAIL".equalsIgnoreCase(request.action())) {
+                    AuthResponse response = emailOtp.verifyAccountEmail(
+                            connection, account.user().id(), request.email(), request.otp());
+                    if (response.success()) {
+                        response = AuthResponse.ok(response.message(),
+                                verifiedUser(connection, account.user()), null, null);
+                    }
+                    connection.commit(); // Also persist wrong-code attempts.
+                    return response;
                 }
-                // Wrong-code attempts and failed SMTP deliveries must also retain their rate
-                // limits.
+                accountId = account.user().id();
                 connection.commit();
-                return response;
             } catch (SQLException | RuntimeException failure) {
                 rollback(connection, failure);
                 throw failure;
             }
         }
+        return emailOtp.requestAccountCode(accountId, request.email(),
+                "REQUEST_ACCOUNT_PASSWORD_RESET".equalsIgnoreCase(request.action()));
     }
 
     private AuthResponse resetAccountPassword(AuthRequest request) throws SQLException {
@@ -851,11 +851,12 @@ FROM Nguoi_Dung WHERE Ma_Nguoi_Dung=? FOR UPDATE
         }
     }
 
-    private static Account findAccount(Connection connection, String username) throws SQLException {
+    private static Account findAccount(Connection connection, String username, boolean lock) throws SQLException {
         try (PreparedStatement statement =
                 connection.prepareStatement(
                         "SELECT Ma_Nguoi_Dung, Ten_Dang_Nhap, Ten_Hien_Thi, Email, Mat_Khau_Bam,"
-                            + " Trang_Thai FROM Nguoi_Dung WHERE Ten_Dang_Nhap = ? FOR UPDATE")) {
+                            + " Trang_Thai FROM Nguoi_Dung WHERE Ten_Dang_Nhap = ?"
+                            + (lock ? " FOR UPDATE NOWAIT" : ""))) {
             statement.setString(1, username);
             try (ResultSet result = statement.executeQuery()) {
                 if (!result.next()) {

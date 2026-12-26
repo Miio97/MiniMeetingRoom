@@ -5,9 +5,16 @@ auth.bind=0.0.0.0
 auth.port=8443
 signaling.bind=0.0.0.0
 signaling.port=8444
+# Transport available for fallback. Admin FILE_BACKUP is off by default.
+file.transfer.enabled=true
 file.transfer.port=9001
+file.transfer.max-file-size-mb=1024
+file.transfer.storage-quota-mb=10240
+file.transfer.resume-enabled=true
 web.enabled=true
 web.bind=0.0.0.0
+# Enable only behind a single local proxy that replaces X-Forwarded-For. Bind Web to 127.0.0.1.
+web.trust-loopback-proxy=false
 web.origins=https://meet.example.org:9443
 web.signaling.url=wss://meet.example.org:9444/signaling
 web.port=9443

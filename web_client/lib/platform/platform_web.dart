@@ -330,9 +330,9 @@ Future<PickedFile?> pickFile(int maximum, {String accept = ''}) async {
             return;
           }
           if (file.size > maximum) {
-            throw const MeetingException(
+            throw MeetingException(
               'FILE_TOO_LARGE',
-              'Web hỗ trợ tệp tối đa 64 MiB.',
+              'Tệp vượt giới hạn ${maximum ~/ 1048576} MiB.',
             );
           }
           result.complete(

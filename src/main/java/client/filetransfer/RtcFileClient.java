@@ -2,6 +2,7 @@ package client.filetransfer;
 
 import com.google.gson.JsonObject;
 import common.filetransfer.FileMetadata;
+import common.filetransfer.TransferException;
 import common.filetransfer.TransferProtocol;
 import dev.onvoid.webrtc.*;
 import dev.onvoid.webrtc.media.audio.AudioDeviceModule;
@@ -15,9 +16,9 @@ import java.util.*;
 import java.util.concurrent.*;
 import static client.filetransfer.FileTransferClient.*;
 
-/** Ordered pull protocol: one decimal byte offset, one binary chunk, at most 16 KiB in flight. */
+/** Ordered pull protocol: one 16 KiB chunk per offset, up to 16 outstanding after negotiation. */
 public final class RtcFileClient implements AutoCloseable {
-    private static final int CHUNK = 16384;
+    private static final int CHUNK = 16384, WINDOW = 16;
     private final PeerFileClient.Signaling signal;
     private final Map<String, Upload> shared = new ConcurrentHashMap<>();
     private final Map<String, Exchange> active = new HashMap<>();
@@ -26,6 +27,10 @@ public final class RtcFileClient implements AutoCloseable {
     public RtcFileClient(PeerFileClient.Signaling signal) { this.signal = signal; }
 
     public FileMetadata share(Upload file, Cancellation cancel) throws IOException {
+        return share(file, cancel, false);
+    }
+
+    public FileMetadata share(Upload file, Cancellation cancel, boolean backup) throws IOException {
         cancel.check();
         checkSource(file);
         String id = file.transferId().toString();
@@ -33,14 +38,20 @@ public final class RtcFileClient implements AutoCloseable {
         body.addProperty("shareId", id); body.addProperty("name", file.originalName());
         body.addProperty("mimeType", file.mimeType()); body.addProperty("sizeBytes", file.sizeBytes());
         body.addProperty("checksum", file.checksum());
+        if (backup) body.addProperty("backup", true);
         synchronized (this) {
             if (closed || shared.size() >= 16 && !shared.containsKey(id)) throw new IOException("P2P_BUSY");
             shared.put(id, file);
         }
-        var response = signal.request("P2P_RTC_SHARE", body);
-        var result = TransferProtocol.GSON.fromJson(response.get("file"), FileMetadata.class);
-        validateFile(result);
-        return result;
+        try {
+            var response = signal.request("P2P_RTC_SHARE", body);
+            var result = TransferProtocol.GSON.fromJson(response.get("file"), FileMetadata.class);
+            validateFile(result);
+            return result;
+        } catch (IOException | RuntimeException failure) {
+            shared.remove(id, file);
+            throw failure;
+        }
     }
 
     public void withdraw(UUID id) throws IOException {
@@ -71,6 +82,7 @@ public final class RtcFileClient implements AutoCloseable {
                 var ex = active.get(id);
                 if (ex != null) {
                     ex.participant = participant;
+                    ex.window = window(event);
                     ex.answer.complete(event.get("sdp").getAsString());
                 }
             }
@@ -82,10 +94,11 @@ public final class RtcFileClient implements AutoCloseable {
         final Exchange ex;
         try { ex = begin(id, participant); } catch (IOException busy) { return; }
         Thread.ofVirtual().name("rtc-file-sender").start(() -> {
-            try (var peer = new Peer(ex); var source = FileChannel.open(file.source(), StandardOpenOption.READ)) {
+            boolean relay = event.has("relay") && event.get("relay").getAsBoolean();
+            try (var peer = new Peer(ex, configuration(servers(), relay)); var source = FileChannel.open(file.source(), StandardOpenOption.READ)) {
                 checkSource(file);
                 peer.remote(RTCSdpType.OFFER, event.get("sdp").getAsString());
-                var reply = envelope(id, event.get("fileId").getAsLong(), peer.local(false));
+                var reply = envelope(id, event.get("fileId").getAsLong(), peer.local(false), relay, window(event));
                 signal.request("P2P_RTC_ANSWER", reply);
                 var channel = ex.await(ex.channel, null);
                 ex.await(ex.open, null);
@@ -110,33 +123,100 @@ public final class RtcFileClient implements AutoCloseable {
 
     void receive(FileMetadata file, FileChannel output, long offset, Cancellation cancel, Reporter progress)
             throws IOException {
-        String id = UUID.randomUUID().toString();
-        var ex = begin(id, null);
-        try (var peer = new Peer(ex)) {
-            var channel = peer.connection.createDataChannel("mmr-file-v1", new RTCDataChannelInit());
-            peer.attach(channel);
-            signal.request("P2P_RTC_OFFER", envelope(id, file.id(), peer.local(true)));
-            peer.remote(RTCSdpType.ANSWER, ex.await(ex.answer, cancel));
-            ex.await(ex.open, cancel);
-            output.position(offset);
-            while (offset < file.sizeBytes()) {
+        if (offset == file.sizeBytes()) return;
+        var servers = servers();
+        for (boolean relay : new boolean[]{false, true}) {
+            var config = configuration(servers, relay);
+            if (relay && config.iceServers.isEmpty()) break;
+            cancel.check();
+            progress.status(relay ? "Đang kết nối qua TURN" : "Đang kết nối trực tiếp", offset);
+            String id = UUID.randomUUID().toString();
+            var ex = begin(id, null);
+            try (var peer = new Peer(ex, config)) {
+                var channel = peer.connection.createDataChannel("mmr-file-v1", new RTCDataChannelInit());
+                peer.attach(channel);
+                signal.request("P2P_RTC_OFFER", envelope(id, file.id(), peer.local(true), relay, WINDOW));
+                peer.remote(RTCSdpType.ANSWER, ex.await(ex.answer, cancel));
+                ex.await(ex.open, cancel);
+                progress.status(relay ? "Đang tải qua TURN" : "Đang tải trực tiếp", offset);
+                output.position(offset);
+                long requested = offset;
+                while (offset < file.sizeBytes()) {
+                    cancel.check();
+                    while (requested < file.sizeBytes() && requested - offset < (long) ex.window * CHUNK) {
+                        channel.send(new RTCDataChannelBuffer(ByteBuffer.wrap(Long.toString(requested)
+                                .getBytes(StandardCharsets.US_ASCII)), false));
+                        requested += CHUNK;
+                    }
+                    byte[] data = ex.next(cancel, true);
+                    if (data.length != Math.min(CHUNK, file.sizeBytes() - offset))
+                        throw new TransferException("INVALID_CHUNK", "Kích thước gói tệp không hợp lệ.");
+                    var bytes = ByteBuffer.wrap(data);
+                    try {
+                        while (bytes.hasRemaining()) output.write(bytes);
+                    } catch (IOException failure) {
+                        throw new TransferException("DISK_WRITE", "Không ghi được tệp trên thiết bị.");
+                    }
+                    offset += data.length;
+                    progress.report(offset, offset == file.sizeBytes());
+                }
+                return;
+            } catch (TransferException failure) {
+                throw failure;
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IOException(interrupted);
+            } catch (Exception connectionFailed) {
                 cancel.check();
-                channel.send(new RTCDataChannelBuffer(ByteBuffer.wrap(Long.toString(offset)
-                        .getBytes(StandardCharsets.US_ASCII)), false));
-                byte[] data = ex.next(cancel, true);
-                if (data.length != Math.min(CHUNK, file.sizeBytes() - offset)) throw new IOException("INVALID_CHUNK");
-                var bytes = ByteBuffer.wrap(data);
-                while (bytes.hasRemaining()) output.write(bytes);
-                offset += data.length;
-                progress.report(offset, offset == file.sizeBytes());
-            }
-        } catch (Exception e) { throw new IOException("Không thể tải trực tiếp. Kiểm tra kết nối với người gửi rồi thử lại.", e); }
-        finally { finish(id); }
+                if (closed) throw new IOException("ROOM_LEFT");
+            } finally { finish(id); }
+        }
+        throw new TransferException("P2P_UNAVAILABLE", "Không kết nối được với người gửi.");
     }
 
-    private static JsonObject envelope(String id, long file, String sdp) {
+    private JsonObject servers() {
+        try { return signal.request("ICE_CONFIG", new JsonObject()); }
+        catch (IOException unavailable) { return new JsonObject(); }
+    }
+
+    static RTCConfiguration configuration(JsonObject data, boolean relay) {
+        var config = new RTCConfiguration();
+        if (relay) config.iceTransportPolicy = RTCIceTransportPolicy.RELAY;
+        if (data.has("iceServers")) for (var value : data.getAsJsonArray("iceServers")) {
+            var item = value.getAsJsonObject();
+            var server = new RTCIceServer();
+            var urls = item.get("urls");
+            var all = urls.isJsonArray() ? urls.getAsJsonArray().asList() : List.of(urls);
+            for (var url : all) {
+                String address = url.getAsString();
+                if (address.matches(relay ? "turns?:[^\\s@]+" : "stuns?:[^\\s@]+")) server.urls.add(address);
+            }
+            if (server.urls.isEmpty()) continue;
+            if (relay) {
+                if (!item.has("username") || !item.has("credential")) continue;
+                server.username = item.get("username").getAsString();
+                server.password = item.get("credential").getAsString();
+            }
+            config.iceServers.add(server);
+        }
+        var stun = System.getProperty("meeting.files.stun", "");
+        if (!relay && stun.matches("stuns?:[^\\s]+")) {
+            var server = new RTCIceServer();
+            server.urls.add(stun);
+            config.iceServers.add(server);
+        }
+        return config;
+    }
+
+    private static int window(JsonObject body) {
+        return body.has("window") && body.get("window").getAsInt() == WINDOW ? WINDOW : 1;
+    }
+
+    private static JsonObject envelope(String id, long file, String sdp, boolean relay, int window) {
         var body = new JsonObject();
         body.addProperty("transferId", id); body.addProperty("fileId", file); body.addProperty("sdp", sdp);
+        if (relay) body.addProperty("relay", true);
+        if (window == WINDOW) body.addProperty("window", WINDOW);
         return body;
     }
 
@@ -149,15 +229,16 @@ public final class RtcFileClient implements AutoCloseable {
     private record Packet(boolean binary, byte[] bytes) {}
     private static final class Exchange {
         volatile boolean ended;
+        volatile int window = 1;
+        final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
         volatile String participant;
         final CompletableFuture<String> answer = new CompletableFuture<>();
         final CompletableFuture<RTCDataChannel> channel = new CompletableFuture<>();
         final CompletableFuture<Boolean> open = new CompletableFuture<>();
-        final BlockingQueue<Packet> messages = new ArrayBlockingQueue<>(2);
+        final BlockingQueue<Packet> messages = new ArrayBlockingQueue<>(WINDOW);
 
         <T> T await(CompletableFuture<T> future, Cancellation cancel) throws Exception {
-            long start = System.nanoTime();
-            while (!ended && System.nanoTime() - start < TimeUnit.SECONDS.toNanos(25)) {
+            while (!ended && System.nanoTime() < deadline) {
                 if (cancel != null) cancel.check();
                 try { return future.get(200, TimeUnit.MILLISECONDS); } catch (TimeoutException waiting) {}
             }
@@ -184,13 +265,8 @@ public final class RtcFileClient implements AutoCloseable {
         final RTCPeerConnection connection;
         final CompletableFuture<Boolean> ice = new CompletableFuture<>();
         volatile RTCDataChannel data;
-        Peer(Exchange ex) {
+        Peer(Exchange ex, RTCConfiguration config) {
             this.ex = ex;
-            var config = new RTCConfiguration();
-            var stun = System.getProperty("meeting.files.stun", "");
-            if (stun.matches("stuns?:[^\\s]+")) {
-                var server = new RTCIceServer(); server.urls.add(stun); config.iceServers.add(server);
-            }
             connection = factory.createPeerConnection(config, this);
         }
         @Override public void onIceCandidate(RTCIceCandidate candidate) {}
@@ -228,11 +304,13 @@ public final class RtcFileClient implements AutoCloseable {
             if (offer) connection.createOffer(new RTCOfferOptions(), cb);
             else connection.createAnswer(new RTCAnswerOptions(), cb);
             set(ex.await(result, null), false);
-            ex.await(ice, null);
+            try { ice.get(3000, TimeUnit.MILLISECONDS); }
+            catch (TimeoutException slowNetwork) {
+                if (!connection.getLocalDescription().sdp.contains("a=candidate:")) ex.await(ice, null);
+            }
             return connection.getLocalDescription().sdp;
         }
         void remote(RTCSdpType type, String sdp) throws Exception {
-            if (sdp.contains(" typ relay")) throw new IOException("RELAY_DISABLED");
             set(new RTCSessionDescription(type, sdp), true);
         }
         void set(RTCSessionDescription sdp, boolean remote) throws Exception {

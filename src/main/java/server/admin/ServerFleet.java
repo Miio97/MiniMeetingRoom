@@ -49,6 +49,10 @@ public final class ServerFleet {
         for (String id : IDS) nodes.put(id, new Node(id));
     }
 
+    public synchronized void turnOnBackend() {
+        nodes.get("stun").local = true;
+    }
+
     public synchronized void register(String id, boolean local, BooleanSupplier healthy) {
         register(id, local, healthy, null);
     }
@@ -68,7 +72,7 @@ public final class ServerFleet {
         boolean localOnly = enabled && configured
                 && nodes.values().stream().noneMatch(n -> n.healthy != null && !n.local);
         for (Node node : nodes.values()) {
-            node.ignoreLoad = localOnly && (node.local || node.id.equals("backend"));
+            node.ignoreLoad = localOnly && !node.id.equals("stun") && (node.local || node.id.equals("backend"));
         }
     }
 
@@ -134,6 +138,7 @@ public final class ServerFleet {
         for (Node node : nodes.values()) {
             var s = out.getAsJsonObject(node.local ? "backend" : node.id);
             s = s == null ? new JsonObject() : s.deepCopy();
+            if (node.id.equals("stun") && node.local) s.addProperty("sharedWithBackend", true);
             s.addProperty("manual", node.manual);
             s.addProperty("revision", node.revision);
             s.addProperty("automatic", node.pausedByLoad());
@@ -142,6 +147,7 @@ public final class ServerFleet {
                     node.available() && (!node.id.startsWith("sfu-") || node.healthy != null));
             s.addProperty("peak", node.load);
             if (node.id.startsWith("sfu-")) {
+                s.addProperty("configured", node.healthy != null);
                 s.addProperty("engine", node.healthy != null && node.healthy.getAsBoolean());
                 s.addProperty("newRooms", node.acceptsNewRooms());
                 s.addProperty("assigned", node.rooms);

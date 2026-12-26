@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Buổi 1 · Đưa trang đầu tiên lên AWS | MiniMeetingRoom</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f5;color:#172e3b;font:17px/1.6 "Segoe UI",Arial,sans-serif}
+main{max-width:850px;margin:auto;padding:30px 18px 60px}header,section{border-radius:18px;padding:clamp(18px,4vw,34px)}
+header{color:#fff;background:#113646}header p{max-width:640px;color:#e5f0f3}h1,h2{line-height:1.24;margin:.45em 0}
+h1{font-size:clamp(28px,5vw,42px);letter-spacing:-.02em}h2{font-size:24px}section{background:white;border:1px solid #dbe5e4;margin-top:18px}
+b,strong{font-weight:650}small,label{font-weight:650;font-size:14px}header small{letter-spacing:.12em;color:#a3e8dc}
+p,li{margin:.6em 0}ul,ol{padding-left:1.45em}a{color:#006e70;text-underline-offset:.2em}code,pre{font: .9em/1.6 Consolas,monospace}
+code{background:#ebf0f3;padding:.1em .27em;border-radius:4px;overflow-wrap:anywhere}
+pre{margin:5px 0 12px;border-radius:10px;overflow:auto;background:#112c3a;color:#f3fcfd;padding:15px}
+aside,#mode{margin-top:16px;padding:12px 16px;background:#e6f7f2;color:#084c44;border-radius:10px}
+aside.warn{background:#fff2dc;color:#684200}label{color:#086a61}summary{cursor:pointer;font-weight:650}
+details{padding:.65em 0;border-bottom:1px solid #dbe5e4}footer{padding:15px 6px;font-size:15px}
+@media print{body{background:white;color:black}section,header{border:none;padding:5px}pre{white-space:pre-wrap;overflow-wrap:anywhere}header,header p,header small,pre{background:white;color:black}h2, label{break-after:avoid}pre{break-inside:avoid}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<small>MINIMEETINGROOM &nbsp; / &nbsp; BUỔI 01</small>
+<h1>Đưa trang đầu tiên lên AWS</h1>
+<p>Bạn sẽ dùng chính tệp hướng dẫn này để tập đăng nhập, chép tệp và chạy một dịch vụ Web trên một máy Linux. Chưa cần tên miền, Docker hay cơ sở dữ liệu.</p>
+<div id="mode">Xem thanh địa chỉ để biết trang đang được mở từ tệp hay qua HTTP.</div>
+</header>
+<section>
+<h2>1. Tìm đúng máy trên AWS</h2>
+<p>Vào <a href="https://console.aws.amazon.com/ec2/" target="_blank" rel="noreferrer">EC2</a> → chọn đúng <b>Region</b> ở thanh trên cùng → <b>Instances</b> → chọn máy của bạn. Region là khu vực đặt máy. Nếu danh sách trống, kiểm tra khu vực trước khi tạo thêm máy.</p>
+<ul>
+<li><b>Instance state</b> cần là Running và <b>Status checks</b> đã qua.</li>
+<li><b>Public IPv4 address</b> là địa chỉ đích để kết nối từ Windows qua Internet. Ghi lại trên máy. Nếu ô trống, dừng để chọn cách kết nối phù hợp.</li>
+<li><b>AMI name</b> cho biết hệ điều hành gốc. <b>Instance type</b> cho biết loại máy. Ghi lại cả hai để chọn cách cài Docker sau này.</li>
+<li><b>Key pair name</b> cho biết cặp khóa đã chọn lúc tạo máy. Tệp <code>.pem</code> tương ứng phải được giữ riêng trên Windows. Không gửi vào chat, không dán nội dung khóa vào lệnh và không chép khóa lên VPS.</li>
+</ul>
+<p>Chọn <b>Connect → SSH client</b> để xem lệnh mẫu. Trong đoạn <code>ubuntu@...</code>, phần trước dấu @ là tên đăng nhập. Ubuntu thường dùng <code>ubuntu</code>, Amazon Linux thường dùng <code>ec2-user</code>. Ưu tiên thông tin của máy bạn.</p>
+<aside class="warn">Nếu thấy Windows Server, dừng ở đây vì các lệnh bên dưới dành cho Linux. Nếu máy thuộc <a href="https://lightsail.aws.amazon.com/" target="_blank" rel="noreferrer">Lightsail</a>, chọn máy ở Instances, xem địa chỉ và tài khoản trong Connect, kiểm tra tường lửa ở Networking. Dùng hướng dẫn <a href="https://docs.aws.amazon.com/lightsail/latest/userguide/amazon-lightsail-ssh-using-terminal.html">SSH của Lightsail</a> thay cho phần giao diện EC2.</aside>
+</section>
+<section>
+<h2>2. Kiểm tra quyền kết nối</h2>
+<p>Trên EC2, mở <b>Security → Security groups</b>, bấm vào nhóm gắn với máy và xem <b>Inbound rules</b>. Đây là các quy tắc cho phép kết nối đi vào máy.</p>
+<p>Nếu chưa cho phép máy bạn vào, dùng <b>Edit inbound rules → Add rule</b>. Chọn <b>SSH · TCP · 22 · My IP</b> rồi lưu. My IP là IP Internet hiện tại của máy bạn. Khi đổi mạng, bạn có thể cần cập nhật lại nguồn.</p>
+<p>Tránh mở SSH cho <code>0.0.0.0/0</code> hoặc <code>::/0</code>. Nếu đã có quy tắc mở rộng, thêm My IP vẫn giữ nguyên quyền rộng cũ. Kiểm tra các máy khác dùng chung nhóm trước khi thu hẹp quy tắc. Bài này chỉ cần cổng SSH, không mở 18080, 3306 hay các cổng họp.</p>
+<p>Để xác nhận máy chủ lần đầu, chọn lại máy → <b>Actions → Monitor and troubleshoot → Get system log</b>. Tìm <code>BEGIN SSH HOST KEY FINGERPRINTS</code> và giữ trang đó để đối chiếu ở bước 3.</p>
+</section>
+<section>
+<h2>3. Đăng nhập từ Windows</h2>
+<p>Mở PowerShell. Giữ nguyên cửa sổ này cho cả bài. Chạy từng dòng. Khi được hỏi đường dẫn khóa, bạn có thể dùng <b>Copy as path</b> trên tệp .pem rồi dán đường dẫn vào PowerShell.</p>
+<label>Windows · PowerShell</label>
+<pre>$key = (Read-Host "Đường dẫn tệp .pem").Trim('"')
+Test-Path -LiteralPath $key -PathType Leaf</pre>
+<p>Chỉ tiếp tục khi thấy <b>True</b>. Nhập các giá trị từ bước 1 trên máy của bạn.</p>
+<label>Windows · PowerShell</label>
+<pre>$ip = Read-Host "Public IPv4 của VPS"
+$userNameVps = Read-Host "Tên đăng nhập Linux"
+$server = "$userNameVps@$ip"
+ssh -i "$key" "$server"</pre>
+<p>Lần đầu SSH hiện dấu vân tay của máy chủ. So sánh chuỗi SHA256 với dòng cùng loại khóa, ví dụ ED25519, trong nhật ký hệ thống. Chỉ gõ <code>yes</code> nếu khớp. Dấu vân tay này thuộc về máy chủ, khác với dấu vân tay của key pair cá nhân. Nếu chưa xác minh được, dừng và kiểm tra qua AWS.</p>
+<aside>Đăng nhập thành công khi dấu nhắc đổi từ <b>PS C:\…&gt;</b> sang dạng <b>ubuntu@ip-…:~$</b> hoặc <b>[ec2-user@ip-… ~]$</b>. Từ đây, lệnh bạn gõ chạy trên VPS.</aside>
+</section>
+<section>
+<h2>4. Nhận biết máy vừa đăng nhập</h2>
+<label>VPS · Linux qua SSH</label>
+<pre>whoami
+grep '^PRETTY_NAME=' /etc/os-release
+uname -m
+nproc
+free -h
+df -h /
+python3 --version
+docker --version
+docker compose version</pre>
+<p>Các dòng lần lượt kiểm tra tài khoản, hệ điều hành, kiến trúc CPU, số CPU khả dụng, RAM, đĩa, Python và Docker. Dùng cột <b>Avail</b> ở dòng ổ đĩa để xem chỗ trống.</p>
+<p>Nếu Docker báo <code>command not found</code>, vẫn có thể làm bước 5. Nếu thiếu Python 3.7 trở lên, dừng trước phần chạy Web. Nếu kiến trúc là <code>aarch64</code>, ghi lại để kiểm tra tương thích trước khi build ứng dụng. Bộ hướng dẫn hai VPS hiện nhắm đến <code>x86_64</code>.</p>
+<aside><b>Điểm dừng đầu tiên.</b> Bạn có thể gửi tên hệ điều hành, kiến trúc, số CPU, RAM, dung lượng trống và phiên bản Docker để chọn bài tiếp theo. Che IP, tên máy, tài khoản AWS và mọi bí mật.</aside>
+</section>
+<section>
+<h2>5. Chép chính trang này lên VPS</h2>
+<p>Tạo một thư mục riêng chỉ cho bài tập. Nếu thư mục đã tồn tại, dừng và kiểm tra nội dung trước khi dùng để tránh ghi đè hoặc phục vụ nhầm dữ liệu.</p>
+<label>VPS · Linux qua SSH</label>
+<pre>mkdir -m 700 "$HOME/mmr-hoc-01"</pre>
+<p>Khi lệnh thành công, gõ <code>exit</code> để về PowerShell. Lệnh này đóng phiên SSH, VPS vẫn chạy.</p>
+<label>Windows · Cùng cửa sổ PowerShell</label>
+<pre>$page = "C:\MMT\MiniMeetingRoom\deployment\lam-quen-vps.html"
+Get-FileHash -Algorithm SHA256 -LiteralPath $page
+scp -i "$key" "$page" "${server}:mmr-hoc-01/index.html"</pre>
+<p><b>SCP</b> dùng SSH để chép tệp. Biến <code>$key</code> giúp bạn đăng nhập. Tệp được gửi là <code>$page</code>. Trên máy chủ, tên mới là <code>index.html</code>.</p>
+</section>
+<section>
+<h2>6. Xem trang qua đường hầm SSH</h2>
+<p>Lệnh dưới đây mở lại phiên SSH và nối cổng 18080 trên máy bạn với cổng 18080 của chính VPS. Hai đầu đều chỉ nghe trên địa chỉ nội bộ của từng máy.</p>
+<label>Windows · PowerShell</label>
+<pre>ssh -i "$key" -o ExitOnForwardFailure=yes -L 127.0.0.1:18080:127.0.0.1:18080 "$server"</pre>
+<label>VPS · Linux qua SSH</label>
+<pre>sha256sum "$HOME/mmr-hoc-01/index.html"</pre>
+<p>So sánh với SHA256 ở bước 5, bỏ qua chữ hoa hay thường. Nếu khớp, chạy máy chủ thử trong đúng thư mục bài tập.</p>
+<label>VPS · Linux qua SSH</label>
+<pre>python3 -m http.server 18080 --bind 127.0.0.1 --directory "$HOME/mmr-hoc-01"</pre>
+<p>Giữ cửa sổ này mở. Trên Windows, mở <a href="http://127.0.0.1:18080/" target="_blank" rel="noreferrer">http://127.0.0.1:18080/</a>. Thanh trạng thái đầu trang sẽ đổi. Trong terminal VPS, tìm một dòng <code>GET / HTTP/1.1</code> kèm mã <code>200</code>. Đó là bằng chứng VPS đã trả trang cho trình duyệt.</p>
+<aside><b>Kết thúc bài.</b> Trong phiên SSH, nhấn <b>Ctrl+C</b> để dừng máy chủ Web thử, rồi gõ <code>exit</code>. Tệp bài tập vẫn ở trên VPS. Python http.server chỉ dùng để học. MiniMeetingRoom chưa được khởi động.</aside>
+</section>
+<section>
+<h2>Nếu chưa kết nối được</h2>
+<details><summary>Test-Path trả về False</summary><p>Chọn đúng tệp .pem trên Windows và sao chép lại đường dẫn đầy đủ. Kiểm tra cả đuôi tệp. Bạn không cần mở nội dung tệp.</p></details>
+<details><summary>Connection timed out</summary><p>Kiểm tra máy Running, IP công khai hiện tại, quy tắc SSH từ My IP và mạng bạn đang dùng. Nếu máy không có IP công khai hoặc nằm trong mạng riêng, cần chọn cách kết nối khác.</p></details>
+<details><summary>Permission denied (publickey)</summary><p>Đối chiếu tên đăng nhập trước dấu @ trong lệnh mẫu và Key pair name lúc tạo máy. Giữ nguyên khóa cũ trong lúc kiểm tra.</p></details>
+<details><summary>UNPROTECTED PRIVATE KEY FILE</summary><p>Trong File Explorer, xem Properties → Security → Advanced của riêng tệp .pem. Đảm bảo tài khoản Windows của bạn vẫn có quyền đọc và chỉ tài khoản của bạn đọc được tệp. Xem hướng dẫn Windows của AWS bên dưới trước khi sửa quyền.</p></details>
+<details><summary>REMOTE HOST IDENTIFICATION HAS CHANGED</summary><p>Dừng đăng nhập. Kiểm tra IP, máy hiện tại và đối chiếu dấu vân tay qua AWS. Không bỏ qua cảnh báo hay tắt kiểm tra danh tính.</p></details>
+<details><summary>Không mở được trang ở cổng 18080</summary><p>Kiểm tra đang dùng đúng phiên SSH có tùy chọn -L, Python vẫn chạy, cổng chưa bị chiếm và trình duyệt đang mở http://127.0.0.1:18080/. Giữ quy tắc AWS ở bước 2.</p></details>
+</section>
+<section>
+<h2>Từ trang thử đến MiniMeetingRoom</h2>
+<ol>
+<li>Chọn cấu hình theo hệ điều hành, RAM và CPU thực tế. Có thể thử backend và một SFU chung máy nếu đủ tài nguyên. SFU là dịch vụ chuyển tiếp âm thanh và video cho cuộc họp nhóm.</li>
+<li>Cài Docker Engine và Compose trên Linux. Docker chạy từng dịch vụ trong môi trường riêng. Compose mô tả cách khởi động chúng cùng nhau.</li>
+<li>Chọn cơ sở dữ liệu mới hoặc lên kế hoạch chuyển dữ liệu cũ có sao lưu. Chuẩn bị SMTP để gửi OTP.</li>
+<li>Cấu hình tên miền, DNS, chứng chỉ HTTPS, đường truyền WebRTC và tường lửa. Kiểm tra họp, truyền tệp và khởi động lại trước khi công khai.</li>
+</ol>
+<p>Hai gói <code>mmr-vps1.tar.gz</code> và <code>mmr-vps2.tar.gz</code> được chuẩn bị cho hai vai trò. Gói đầu chứa backend và Web. Gói thứ hai có mã SFU và thành phần giám sát. Muốn chạy chung một máy cần chỉnh cấu hình theo máy đó.</p>
+</section>
+<footer>Tra cứu · <a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/connection-prereqs-general.html">Máy, khóa và dấu vân tay EC2</a> · <a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/security-group-rules-reference.html">Quy tắc SSH</a> · <a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/connect-linux-inst-ssh.html">Đăng nhập AWS</a> · <a href="https://man.openbsd.org/ssh.1">SSH -L</a> · <a href="https://docs.python.org/3/library/http.server.html">Máy chủ Web thử</a></footer>
+</main>
+<script>
+const mode = document.getElementById('mode');
+if (location.protocol === 'file:') mode.textContent = 'Bạn đang đọc bản trên máy cá nhân. Bắt đầu từ bước 1.';
+if (location.origin === 'http://127.0.0.1:18080') mode.textContent = 'Bạn đang xem trang qua HTTP ở cổng 18080. Kiểm tra dòng GET trên VPS để xác nhận bước 6.';
+</script>
+</body>
+</html>

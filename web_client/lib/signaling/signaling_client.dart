@@ -30,7 +30,7 @@ class SignalingClient {
   bool _hasConnected = false;
   bool connected = false;
   String? roomId;
-  bool serverFiles = false, rtcFiles = false;
+  bool serverFiles = false, rtcFiles = false, fileBackup = false;
   void Function()? onDisconnected;
 
   Future<void> connect(Uri uri, String token) async {
@@ -54,6 +54,7 @@ class SignalingClient {
               final body = message['body'] as JsonMap;
               rtcFiles = body['rtcFiles'] == true;
               serverFiles = body['serverFiles'] == true;
+              fileBackup = serverFiles && body['fileBackup'] == true;
               _welcomed?.complete();
               return;
             }

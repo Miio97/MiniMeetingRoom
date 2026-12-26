@@ -65,6 +65,8 @@ public final class StaticFileHandler implements HttpHandler {
         String type = name.endsWith(".html") ? "text/html; charset=utf-8"
                 : name.endsWith(".js") || name.endsWith(".mjs") ? "application/javascript"
                 : name.endsWith(".wasm") ? "application/wasm"
+                : name.endsWith(".ttf") ? "font/ttf"
+                : name.endsWith(".otf") ? "font/otf"
                 : name.endsWith(".json") ? "application/json"
                 : name.endsWith(".css") ? "text/css"
                 : name.endsWith(".png") ? "image/png"

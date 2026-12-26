@@ -17,6 +17,7 @@
   <!-- Only servers that refresh the build ID on deployment should opt into
        immutable asset URLs. Earlier servers serve this base with revalidation. -->
   <base href="$FLUTTER_BASE_HREF" data-versioned>
+  <link rel="preload" href="main.dart.js" as="script">
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
@@ -68,16 +69,6 @@
     <div class="track" aria-hidden="true"></div>
   </div>
   <script>
-    if (new Date().getMonth() === 11) {
-      const icon = document.querySelector('link[rel="icon"]');
-      icon.type = 'image/png';
-      icon.href = 'favicon.png';
-      const mark = new Image(84, 84);
-      mark.alt = '';
-      mark.style.margin = 'auto';
-      mark.onload = () => document.querySelector('#startup svg')?.replaceWith(mark);
-      mark.src = icon.href;
-    }
     window.addEventListener('flutter-first-frame', function () {
       document.getElementById('startup')?.remove();
     }, { once: true });

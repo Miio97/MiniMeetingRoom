@@ -861,6 +861,8 @@ public final class MeetingSession implements AutoCloseable {
 
     public boolean rtcFiles() { return client != null && client.rtcFiles(); }
 
+    public boolean fileBackup() { return client != null && client.fileBackup(); }
+
     public boolean serverFiles() { return client != null && client.serverFiles(); }
 
     public String effectCatalog() {
@@ -1937,6 +1939,13 @@ public final class MeetingSession implements AutoCloseable {
         }
         if ("ADMISSION_CHANGED".equals(message.type())) {
             acceptAdmission(connection, message.body());
+            return;
+        }
+        if ("P2P_RTC_BACKUP".equals(message.type()) || "P2P_RTC_BACKUP_FAILED".equals(message.type())) {
+            synchronized (peerFilesLock) {
+                if (peerFiles != null && active != null && recovery == null && peerFilesTransport == connection)
+                    peerFiles.backupEvent(message.type(), message.body());
+            }
             return;
         }
         if ("P2P_RTC_OFFER".equals(message.type()) || "P2P_RTC_ANSWER".equals(message.type())) {

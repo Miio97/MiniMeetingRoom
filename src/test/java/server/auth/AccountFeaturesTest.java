@@ -3,12 +3,14 @@ package server.auth;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.google.gson.JsonObject;
+import common.auth.AuthRequest;
 import java.awt.image.BufferedImage;
 import java.io.*;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.DriverManager;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.UUID;
 import javax.imageio.ImageIO;
@@ -38,6 +40,46 @@ class AccountFeaturesTest {
     private JsonObject image(String action, String token, long id, String version, byte[] data)
             throws Exception {
         return avatars.handle(action, token, id, version, new ByteArrayInputStream(data), -1, (a, b) -> false);
+    }
+
+    @Test void loginDoesNotWaitBehindAnotherLoginOrAcceptAChangedPassword() throws Exception {
+        var hasher = new PasswordHasher();
+        var login = AuthRequest.login("Member", "Example-987", "Web");
+        try (var db = database.getConnection(); var sql = db.createStatement()) {
+            sql.execute("ALTER TABLE Nguoi_Dung ADD Ten_Dang_Nhap VARCHAR_IGNORECASE(50)");
+            sql.execute("ALTER TABLE Nguoi_Dung ADD Mat_Khau_Bam VARCHAR(255)");
+            sql.execute("ALTER TABLE Nguoi_Dung ADD Lan_Dang_Nhap_Cuoi TIMESTAMP");
+            sql.execute("ALTER TABLE Phien_Dang_Nhap ADD Ngay_Tao TIMESTAMP");
+            sql.execute("ALTER TABLE Phien_Dang_Nhap ADD Thong_Tin_Client VARCHAR(255)");
+            sql.execute("CREATE SEQUENCE logins START WITH 100");
+            sql.execute("ALTER TABLE Phien_Dang_Nhap ALTER COLUMN Ma_Phien SET DEFAULT NEXT VALUE FOR logins");
+            sql.execute("UPDATE Nguoi_Dung SET Ten_Dang_Nhap='Member', Mat_Khau_Bam='"
+                    + hasher.hash(login.password()) + "' WHERE Ma_Nguoi_Dung=1");
+            var service = new AuthService(database, hasher, Clock.systemUTC(), Duration.ofHours(1));
+            db.setAutoCommit(false);
+            sql.execute("SELECT * FROM Nguoi_Dung WHERE Ma_Nguoi_Dung=1 FOR UPDATE");
+            assertEquals("LOGIN_BUSY", service.handle(login).code());
+            db.rollback();
+            db.setAutoCommit(true);
+            assertEquals("INVALID_CREDENTIALS",
+                    service.handle(AuthRequest.login("member", login.password(), "Web")).code());
+            var first = service.handle(login);
+            assertTrue(first.success());
+            var second = service.handle(login);
+            assertTrue(second.success());
+            assertFalse(service.handle(AuthRequest.resumeSession(first.token(), "Web")).success());
+            assertTrue(service.handle(AuthRequest.resumeSession(second.token(), "Web")).success());
+
+            var reads = new java.util.concurrent.atomic.AtomicInteger();
+            var concurrentChange = new AuthService(() -> {
+                if (reads.incrementAndGet() == 2) {
+                    sql.execute("UPDATE Nguoi_Dung SET Mat_Khau_Bam='changed' WHERE Ma_Nguoi_Dung=1");
+                }
+                return database.getConnection();
+            }, hasher, Clock.systemUTC(), Duration.ofHours(1));
+            assertEquals("INVALID_CREDENTIALS", concurrentChange.handle(login).code());
+            assertTrue(service.handle(AuthRequest.resumeSession(second.token(), "Web")).success());
+        }
     }
 
     @Test void oneShotTicketCropCacheAndDeletion() throws Exception {

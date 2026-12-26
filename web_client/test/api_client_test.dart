@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +8,26 @@ import 'package:minimeeting_web/core/api_client.dart';
 import 'package:minimeeting_web/state/app_controller.dart';
 
 void main() {
+  test('A slow config fetch does not block the sign-in form', () async {
+    final response = Completer<http.Response>();
+    final api = ApiClient(
+      Uri.parse('https://cold-start.test'),
+      client: MockClient((request) => response.future),
+    );
+    final app = AppController(api);
+    addTearDown(app.dispose);
+    final init = app.perform(app.initialize);
+    await Future<void>.delayed(Duration.zero);
+    final blocked = app.busy;
+    response.completeError(TimeoutException('config'));
+    await init;
+    await Future<void>.delayed(Duration.zero);
+    expect(blocked, isFalse);
+    expect(app.error, isNull);
+    expect(app.user, isNull);
+    expect(app.config, isNull);
+  });
+
   test(
     'Registration verification does not create a logged-in session',
     () async {
