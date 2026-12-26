@@ -14,29 +14,24 @@ Mở **Cài đặt → Trợ lý thông minh** ở sảnh hoặc ở phần cài
 
 Khi thiết bị không trả kết quả camera, bộ đếm không suy đoán vắng mặt. Nếu cần bảo đảm riêng tư, hãy bấm tắt camera. Chuyển tab phòng giải phóng camera cử chỉ. Quy tắc này không thay đổi cơ chế chuyển tab của camera đã phát trước đó trong dự án.
 
-## Cài gói giọng nói nếu cần
+## Giọng nói tiếng Việt tích hợp sẵn
 
-Mặc định tắt. Không tải Vosk khi Maven khởi động và không thêm model vào Git. Bản Desktop cần Windows x64, JNA đã có trong dự án. Bản Web cần HTTPS hoặc localhost, WebAssembly, Web Worker và AudioWorklet. Máy chạy script cần PowerShell, tar.exe và truy cập HTTPS tới các nguồn bên dưới.
+Mở **Cài đặt → Trợ lý thông minh → Nhận diện giọng nói cục bộ**. Công tắc mặc định tắt. Khi bật và vào phòng, trợ lý nạp mô hình và xử lý âm thanh trên thiết bị. Người dùng không cần tải gói riêng.
 
-Từ thư mục gốc chạy **một** trong các lệnh sau. Chọn Desktop trên máy dùng client. Chọn Web trên máy build ứng dụng Web. Chọn Both nếu dùng chung máy.
+- **Desktop Windows x64** đi kèm mô hình và bốn DLL trong `tools/voice-vn-0.4`. Giải nén toàn bộ ZIP trước khi chạy. Nếu thiếu tệp, giải nén lại bản phát hành. Thư mục phát triển là `.tools/voice-vn-0.4`. Tham số JVM `-Dmmr.voice.dir=...` được ưu tiên. Nếu không có cả hai thư mục, ứng dụng vẫn nhận gói cũ ở `%LOCALAPPDATA%\MiniMeetingRoom\voice-vn-0.4`.
+- **Web** tự tải nền khoảng 39 MB từ cùng máy chủ sau khi đăng nhập hoặc khôi phục phiên và nạp xong danh sách phòng. Trình duyệt lưu tệp vào bộ nhớ đệm HTTP mà không mở mic. Trình duyệt có thể tải lại khi phiên bản Web đổi hoặc bộ nhớ đệm bị xóa. Nếu tải nền lỗi, lúc bật nhận diện ứng dụng vẫn thử nạp trực tiếp. Cần HTTPS hoặc localhost, WebAssembly, Web Worker và AudioWorklet. Nếu âm thanh bị tạm dừng, bấm vào tab phòng.
+
+### Chuẩn bị bản build
+
+Các script `start-client.ps1`, `package-portable.ps1` (bao gồm EXE), `start-web-meeting-server.ps1` khi build và `deployment/build-images.ps1` tự chuẩn bị gói tương ứng. Với NetBeans hoặc Flutter chạy thủ công, chuẩn bị từ gốc dự án trên Windows trước lần đầu. Chọn `Desktop`, `Web` hoặc `Both`.
 
 ```powershell
-.\scripts\prepare-assistant-voice.ps1 -Target Desktop
-.\scripts\prepare-assistant-voice.ps1 -Target Web
 .\scripts\prepare-assistant-voice.ps1 -Target Both
-```
-
-Script kiểm tra SHA-256 trước khi giải nén và từ chối ghi đè thư mục có sẵn. Nếu một gói đã cài, chỉ chọn gói còn thiếu.
-
-- **Desktop** lưu tại `%LOCALAPPDATA%\MiniMeetingRoom\voice-vn-0.4`. Cần `model\am\final.mdl`, các thư mục đi kèm model và 4 DLL nằm trực tiếp trong thư mục gói. Có thể đổi vị trí bằng `-DesktopDirectory` kèm tham số JVM `-Dmmr.voice.dir=...` tương ứng. Mở lại cài đặt để bật. Chạy client theo cấu hình NetBeans đang dùng. Không cần đổi file config kết nối.
-- **Web** tạo `web_client/web/assistant-assets/vosk.js` và `model.tar.gz`. Build lại theo lệnh dưới và triển khai cả thư mục `web_client/build/web` theo [hướng dẫn Web](WEB_CLIENT.md). Không đặt thư mục gói ở nơi khác nếu dùng đường dẫn mặc định. Khi người dùng bật giọng nói và vào phòng, trình duyệt lấy tài nguyên tĩnh từ cùng máy chủ. Bấm trong trang nếu AudioContext đang bị tạm dừng. Bật thông báo Desktop trong phần thông báo Web và cấp quyền trình duyệt nếu cần thông báo hệ điều hành.
-
-```powershell
 Set-Location web_client
 flutter build web --release --no-web-resources-cdn
 ```
 
-Để gỡ, tắt tùy chọn giọng nói trước. Với Desktop đóng ứng dụng rồi bỏ riêng thư mục `voice-vn-0.4`. Với Web, người triển khai bỏ riêng `assistant-assets` khỏi nguồn, build lại và triển khai bản mới. Trình duyệt có thể giữ gói trong dữ liệu của trang. Xóa toàn bộ dữ liệu trang cũng có thể đăng xuất tài khoản và mất các lựa chọn cục bộ.
+PowerShell và `tar.exe` giải nén các tệp sau khi kiểm tra SHA-256. Lần đầu cần mạng. Thêm `-Offline` để chỉ dùng kho `.tools/voice-cache` đã xác minh. Không đưa tệp nhị phân vào Git. Triển khai toàn bộ `web_client/build/web`, gồm `assistant-assets/vosk.js`, `model.tar.gz` và giấy phép đi kèm. Xem [hướng dẫn Web](WEB_CLIENT.md).
 
 ### Tài nguyên đã đo
 

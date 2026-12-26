@@ -119,6 +119,7 @@ class _UnavailableMedia extends MeetingMedia {
 Widget localVideo(PickedFile file) => const SizedBox();
 Future<bool> requestNotices() async => false;
 void desktopNotice(String title, String detail) {}
+void prepareAssistantVoice() {}
 void assistantNotice(String room, String text, bool mention, bool desktop) {}
 JsonMap assistantSync(MeetingMedia media, bool face, bool palm, bool remote, bool mic) => {};
 Future<bool> startLocalGestures(String id) async => false;

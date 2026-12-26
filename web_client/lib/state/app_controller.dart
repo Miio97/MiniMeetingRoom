@@ -1165,6 +1165,7 @@ class AppController extends ChangeNotifier {
     await watchCatalog();
     unawaited(syncInbox());
     _notify();
+    prepareAssistantVoice();
   }
 
   Future<void> watchCatalog() async {

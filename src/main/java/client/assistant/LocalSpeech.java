@@ -7,7 +7,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.BiConsumer;
 
-/** Optional Windows pack. Only the worker owns recognizers and calls the native API. */
+/** Bundled Windows speech pack. Only the worker owns recognizers and calls the native API. */
 public final class LocalSpeech implements AutoCloseable {
     public interface Api extends Library {
         void vosk_set_log_level(int level);
@@ -20,16 +20,26 @@ public final class LocalSpeech implements AutoCloseable {
         String vosk_recognizer_partial_result(Pointer recognizer);
     }
 
+    private static final String PACK = "voice-vn-0.4";
+    private static final List<String> DLLS = List.of("libwinpthread-1.dll", "libgcc_s_seh-1.dll", "libstdc++-6.dll");
+
     private static Path directory() {
-        return Path.of(System.getProperty("mmr.voice.dir",
-                Path.of(System.getenv().getOrDefault("LOCALAPPDATA", System.getProperty("user.home")),
-                        "MiniMeetingRoom", "voice-vn-0.4").toString())).toAbsolutePath();
+        String override = System.getProperty("mmr.voice.dir");
+        if (override != null) return Path.of(override).toAbsolutePath().normalize();
+        for (String folder : List.of("tools", ".tools")) {
+            Path bundled = Path.of(folder, PACK).toAbsolutePath().normalize();
+            if (Files.isDirectory(bundled)) return bundled;
+        }
+        return Path.of(System.getenv().getOrDefault("LOCALAPPDATA", System.getProperty("user.home")),
+                "MiniMeetingRoom", PACK).toAbsolutePath();
     }
 
     public static boolean installed() {
         Path base = directory();
         return Files.isRegularFile(base.resolve("model/am/final.mdl"))
-                && Files.isRegularFile(base.resolve("libvosk.dll"));
+                && Files.isRegularFile(base.resolve("model/graph/HCLr.fst"))
+                && Files.isRegularFile(base.resolve("libvosk.dll"))
+                && DLLS.stream().allMatch(name -> Files.isRegularFile(base.resolve(name)));
     }
 
     private static final List<NativeLibrary> dependencies = new ArrayList<>();
@@ -39,7 +49,7 @@ public final class LocalSpeech implements AutoCloseable {
     private static synchronized void acquire() {
         Path base = directory();
         if (api == null) {
-            for (String dll : List.of("libwinpthread-1.dll", "libgcc_s_seh-1.dll", "libstdc++-6.dll"))
+            for (String dll : DLLS)
                 dependencies.add(NativeLibrary.getInstance(base.resolve(dll).toString()));
             api = Native.load(base.resolve("libvosk.dll").toString(), Api.class,
                     Map.of(Library.OPTION_STRING_ENCODING, "UTF-8"));

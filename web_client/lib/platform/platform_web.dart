@@ -49,6 +49,8 @@ void replayReset(MeetingMedia media) {
   }
 }
 
+@JS('mmrAssistant.prepareVoice')
+external void prepareAssistantVoice();
 @JS('mmrAssistant.notice')
 external void assistantNotice(String room, String text, bool mention, bool desktop);
 @JS('mmrAssistant.sync')

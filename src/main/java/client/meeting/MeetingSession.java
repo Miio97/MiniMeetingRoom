@@ -410,6 +410,28 @@ public final class MeetingSession implements AutoCloseable {
         return submit(() -> command(type, null, body, UUID.randomUUID().toString()).body());
     }
 
+    // Only the Admin window uses this path. Keep connection setup and writes on
+    // the owner queue, but allow up to three independent reads to await replies
+    // outside it. Extra reads use the existing serial path.
+    private final Semaphore adminReads = new Semaphore(3);
+
+    public CompletableFuture<JsonObject> adminRequest(String type, JsonObject body) {
+        switch (type) {
+            case "ADMIN_OVERVIEW", "ADMIN_SFU_LIST", "ADMIN_LIVE", "ADMIN_DRAFT",
+                    "ADMIN_FEEDBACK", "ADMIN_LOG", "ADMIN_TRASH", "ADMIN_EFFECT_LIST",
+                    "ADMIN_EFFECT_IMAGE" -> {
+                if (adminReads.tryAcquire()) {
+                    return submit(() -> {
+                        connect();
+                        return client.request(type, null, body);
+                    }).thenCompose(reply -> reply).thenApply(SignalMessage::body)
+                            .whenComplete((data, error) -> adminReads.release());
+                }
+            }
+        }
+        return applicationRequest(type, body);
+    }
+
     /** Pass the last sfuId from the previous page, or null for the first page. */
     public CompletableFuture<JsonObject> adminSfuList(String after) {
         var body = new JsonObject();

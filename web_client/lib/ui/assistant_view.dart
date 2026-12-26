@@ -56,7 +56,7 @@ void _showAssistant(BuildContext context, AppController app) => _settingDetails(
             'loading' => 'Đang nạp gói Vosk…',
             'ready' => 'Sẵn sàng · Âm thanh được xử lý trên thiết bị.',
             'suspended' => 'Bấm trong tab phòng để cho phép xử lý âm thanh.',
-            _ => 'Bật để tải gói tiếng Việt (~39 MB) khi vào phòng. Dùng âm thanh phòng kể cả tab nền và mic khi đang bật.',
+            _ => 'Tiếng Việt được tải nền sau đăng nhập. Khi bật, trợ lý xử lý âm thanh phòng kể cả tab nền và mic đang mở.',
           }, style: TextStyle(fontSize: 13, color: _muted(dialog))),
           const SizedBox(height: 8),
           option('privacy', 'Tắt camera khi không thấy mặt'),

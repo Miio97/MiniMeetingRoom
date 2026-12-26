@@ -60,6 +60,7 @@ không đồng bộ sang thiết bị khác. Giao diện sáng/tối cũng đư�
 ```powershell
 flutter analyze --no-pub
 flutter test --no-pub
+..\scripts\prepare-assistant-voice.ps1 -Target Web
 flutter build web --release --no-pub
 ```
 

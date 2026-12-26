@@ -68,6 +68,7 @@ làm theo phần khởi tạo desktop trong README trước. Chỉ sử dụng m
 
 ```powershell
 java scripts/PrepareEffects.java web
+.\scripts\prepare-assistant-voice.ps1 -Target Web
 cd web_client
 flutter pub get
 flutter run -d web-server --web-hostname localhost --web-port 8080 --dart-define=API_BASE_URL=https://localhost:9443

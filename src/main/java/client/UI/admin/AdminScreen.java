@@ -9,7 +9,6 @@ import com.google.gson.*;
 import common.signaling.SignalException;
 
 import javafx.animation.*;
-import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
 import javafx.css.PseudoClass;
 import javafx.geometry.*;
@@ -26,7 +25,7 @@ public final class AdminScreen extends HBox {
     private static final String[] PAGES = {
         "Dashboard", "Cấu hình và cập nhật", "Khám phá", "Trợ giúp và phản hồi", "Thùng rác", "Máy chủ"
     };
-    private final Api api;
+    private final AdminReadCache reads;
     private final String name;
     private int ticks;
     private final VBox sheet = new VBox(16);
@@ -60,11 +59,15 @@ public final class AdminScreen extends HBox {
     private client.UI.screens.ExploreScreen studio;
 
     public AdminScreen(MeetingSession session, JsonObject profile, String name, Runnable logout) {
-        this(session::applicationRequest, profile, name, logout);
+        this(session::adminRequest, profile, name, logout);
     }
 
     AdminScreen(Api api, JsonObject profile, String name, Runnable logout) {
-        this.api = api;
+        this(api, profile, name, logout, System::nanoTime);
+    }
+
+    AdminScreen(Api api, JsonObject profile, String name, Runnable logout, java.util.function.LongSupplier clock) {
+        reads = new AdminReadCache(api, clock);
         this.profile = profile;
         this.name = name;
         getStyleClass().add("admin");
@@ -88,7 +91,7 @@ public final class AdminScreen extends HBox {
                         gap(),
                         alert,
                         sync,
-                        round("reload", "Tải lại", () -> navigate(page)),
+                        round("reload", "Tải lại", this::reload),
                         round("bell", "Thông báo bảo trì", () -> settings(2)),
                         round("settings", "Cấu hình", () -> settings(0)));
         bar.getStyleClass().add("bar");
@@ -115,7 +118,10 @@ public final class AdminScreen extends HBox {
         var main = new VBox(14, bar, message, scroll);
         main.setMinWidth(0);
         getChildren().addAll(rail, grow(main));
-        timer = new Timeline(new KeyFrame(Duration.seconds(5), e -> live()));
+        timer = new Timeline(new KeyFrame(Duration.seconds(5), e -> {
+            reads.expireLive();
+            live();
+        }));
         timer.setCycleCount(Animation.INDEFINITE);
         navigate(0);
     }
@@ -355,14 +361,20 @@ public final class AdminScreen extends HBox {
         scroll.setVvalue(0);
     }
 
+    void reload() {
+        reads.clear();
+        navigate(page);
+    }
+
     private void navigate(int index) {
+        if (closed) return;
         if (studio != null) {
             studio.dispose();
             studio = null;
         }
         page = index;
         generation++;
-        timer.playFromStart();
+        timer.play();
         if (index == 5) serverPanel.completed();
         livePending = false;
         refreshOverview = null;
@@ -381,7 +393,7 @@ public final class AdminScreen extends HBox {
         if (page == 5) {
             sheet.getChildren().addAll(row(label("Quản lý máy chủ", "head"), gap(),
                     label("Cập nhật mỗi 5 giây", "muted")), serverPanel);
-            serverPanel.update(new JsonObject());
+            if (reads.recentLive() == null) serverPanel.update(new JsonObject());
             live();
             return;
         }
@@ -425,103 +437,91 @@ public final class AdminScreen extends HBox {
     }
 
     void load(String type, JsonObject body, Consumer<JsonObject> done, Runnable failed) {
+        if (closed) return;
         int g = generation;
-        api.call(type, body)
-                .whenComplete(
-                        (result, error) ->
-                                Platform.runLater(
-                                        () -> {
-                                            if (closed || (g != generation && !type.startsWith("ADMIN_SYNC")
-                                                    && !(type.equals("ADMIN_SAVE") && localDraft()))) return;
-                                            if (type.equals("ADMIN_LIVE")) livePending = false;
-                                            if (error != null) {
-                                                failed.run();
-                                                Throwable cause = error;
-                                                while (cause.getCause() != null)
-                                                    cause = cause.getCause();
-                                                String code =
-                                                        cause instanceof SignalException se
-                                                                ? se.code()
-                                                                : "";
-                                                if (code.equals("UNKNOWN_OPERATION")
-                                                        && (type.equals("ADMIN_DRAFT") || type.equals("ADMIN_SYNC_PREVIEW"))) {
-                                                    legacySettings(type, done);
-                                                    return;
-                                                }
-                                                if (code.equals("ADMIN_REQUIRED")) {
-                                                    timer.stop();
-                                                    sync.setDisable(true);
-                                                    if (studio != null) {
-                                                        studio.dispose();
-                                                        studio = null;
-                                                    }
-                                                    sheet.getChildren()
-                                                            .setAll(
-                                                                    label(
-                                                                            "Tài khoản không còn"
-                                                                                + " quyền quản"
-                                                                                + " trị.",
-                                                                            "section"));
-                                                }
-                                                status.set("●  Chưa đồng bộ");
-                                                notifyUser(
-                                                        switch (code) {
-                                                            case "UNKNOWN_OPERATION" ->
-                                                                    "Máy chủ chưa hỗ trợ chức năng này. Hãy nâng cấp backend và chạy bản 018.";
-                                                            case "PUBLISH_SCHEMA_REQUIRED" ->
-                                                                    "Máy chủ cần chạy scripts/018-publish-admin.sql.";
-                                                            case "NOTHING_TO_SYNC" ->
-                                                                    "Chưa có thay đổi cần đồng bộ.";
-                                                            case "STALE_EFFECT" ->
-                                                                    "Danh mục đã thay đổi. Hãy tải lại trước khi sửa.";
-                                                            case "EFFECT_DUPLICATE" ->
-                                                                    "Tên này đã có trong danh mục.";
-                                                            case "EFFECT_SCHEMA_REQUIRED" ->
-                                                                    "Máy chủ chưa khởi tạo kho hiệu ứng.";
-                                                            case "EFFECT_STORAGE" ->
-                                                                    "Không lưu được ảnh trên máy chủ.";
-                                                            case "EFFECT_IMAGE_REQUIRED" ->
-                                                                    "Hãy chọn ảnh cho sticker.";
-                                                            case "EFFECT_UPLOAD_EXPIRED" ->
-                                                                    "Phiên tải ảnh đã hết hạn. Hãy lưu lại.";
-                                                            case "SERVER_BUSY" ->
-                                                                    "Máy chủ đang bận. Vui lòng thử lại.";
-                                                            case "STALE_SETTINGS" ->
-                                                                    type.equals("ADMIN_SYNC")
-                                                                            ? "Bản nháp đã thay đổi. Bấm Đồng bộ để xem lại."
-                                                                            : "Cấu hình đã thay đổi. Hãy tải lại trước khi lưu.";
-                                                            case "ADMIN_REQUIRED" -> "Tài khoản không còn quyền quản trị.";
-                                                            case "INVALID_IMAGE" ->
-                                                                    type.startsWith("ADMIN_EFFECT_")
-                                                                            ? "Chọn ảnh PNG hoặc JPEG tối đa 4 MB, 16 triệu điểm ảnh và 8192 px mỗi chiều."
-                                                                            : localDraft() && body.has("logo")
-                                                                            ? "Máy chủ cũ từ chối logo. Hãy cập nhật backend và chạy bản 018."
-                                                                            : "Vui lòng kiểm tra ảnh đã chọn.";
-                                                            case "INVALID_REQUEST" ->
-                                                                    "Vui lòng kiểm tra dữ liệu"
-                                                                        + " nhập, ảnh và thời"
-                                                                        + " gian.";
-                                                            case "TRASH_BUSY" ->
-                                                                    "Dữ liệu đã thay đổi hoặc đang"
-                                                                        + " được sử dụng. Chưa xóa"
-                                                                        + " mục nào.";
-                                                            default ->
-                                                                    "Không thể hoàn tất yêu cầu. "
-                                                                            + code;
-                                                        });
-                                            } else {
-                                                status.set(
-                                                        "●  Cập nhật lúc "
-                                                                + java.time.LocalTime.now()
-                                                                        .format(
-                                                                                java.time.format
-                                                                                        .DateTimeFormatter
-                                                                                        .ofPattern(
-                                                                                                "HH:mm:ss")));
-                                                if (type.equals("ADMIN_DRAFT")) localChanges = null;
-                                                done.accept(result);
-                                            }
-                                        }));
+        reads.request(type, body, page == 1 && settingsTab == 2, (result, error) -> {
+            if (closed) return;
+            Throwable cause = error;
+            while (cause != null && cause.getCause() != null) cause = cause.getCause();
+            String code = cause instanceof SignalException se ? se.code() : "";
+            // A reply to an earlier tab can still revoke access to this window.
+            if (Set.of("ADMIN_REQUIRED", "SESSION_INVALID", "SESSION_REVOKED", "SESSION_EXPIRED").contains(code)) {
+                revoke();
+                return;
+            }
+            if (g != generation && !type.startsWith("ADMIN_SYNC")
+                    && !(type.equals("ADMIN_SAVE") && localDraft())) return;
+            if (error instanceof AdminReadCache.Superseded) {
+                // A write invalidated this read while the same tab was still visible.
+                load(type, body, done, failed);
+                return;
+            }
+            if (type.equals("ADMIN_LIVE")) livePending = false;
+            if (error != null) {
+                failed.run();
+                if (code.equals("UNKNOWN_OPERATION")
+                        && (type.equals("ADMIN_DRAFT") || type.equals("ADMIN_SYNC_PREVIEW"))) {
+                    legacySettings(type, done);
+                    return;
+                }
+                status.set("●  Chưa đồng bộ");
+                notifyUser(
+                        switch (code) {
+                            case "UNKNOWN_OPERATION" ->
+                                    "Máy chủ chưa hỗ trợ chức năng này. Hãy nâng cấp backend và chạy bản 018.";
+                            case "PUBLISH_SCHEMA_REQUIRED" ->
+                                    "Máy chủ cần chạy scripts/018-publish-admin.sql.";
+                            case "NOTHING_TO_SYNC" ->
+                                    "Chưa có thay đổi cần đồng bộ.";
+                            case "STALE_EFFECT" ->
+                                    "Danh mục đã thay đổi. Hãy tải lại trước khi sửa.";
+                            case "EFFECT_DUPLICATE" ->
+                                    "Tên này đã có trong danh mục.";
+                            case "EFFECT_SCHEMA_REQUIRED" ->
+                                    "Máy chủ chưa khởi tạo kho hiệu ứng.";
+                            case "EFFECT_STORAGE" ->
+                                    "Không lưu được ảnh trên máy chủ.";
+                            case "EFFECT_IMAGE_REQUIRED" ->
+                                    "Hãy chọn ảnh cho sticker.";
+                            case "EFFECT_UPLOAD_EXPIRED" ->
+                                    "Phiên tải ảnh đã hết hạn. Hãy lưu lại.";
+                            case "SERVER_BUSY" ->
+                                    "Máy chủ đang bận. Vui lòng thử lại.";
+                            case "STALE_SETTINGS" ->
+                                    type.equals("ADMIN_SYNC")
+                                            ? "Bản nháp đã thay đổi. Bấm Đồng bộ để xem lại."
+                                            : "Cấu hình đã thay đổi. Hãy tải lại trước khi lưu.";
+                            case "INVALID_IMAGE" ->
+                                    type.startsWith("ADMIN_EFFECT_")
+                                            ? "Chọn ảnh PNG hoặc JPEG tối đa 4 MB, 16 triệu điểm ảnh và 8192 px mỗi chiều."
+                                            : localDraft() && body.has("logo")
+                                            ? "Máy chủ cũ từ chối logo. Hãy cập nhật backend và chạy bản 018."
+                                            : "Vui lòng kiểm tra ảnh đã chọn.";
+                            case "INVALID_REQUEST" ->
+                                    "Vui lòng kiểm tra dữ liệu"
+                                        + " nhập, ảnh và thời"
+                                        + " gian.";
+                            case "TRASH_BUSY" ->
+                                    "Dữ liệu đã thay đổi hoặc đang"
+                                        + " được sử dụng. Chưa xóa"
+                                        + " mục nào.";
+                            default ->
+                                    "Không thể hoàn tất yêu cầu. "
+                                            + code;
+                        });
+            } else {
+                status.set(
+                        "●  Hiển thị lúc "
+                                + java.time.LocalTime.now()
+                                        .format(
+                                                java.time.format
+                                                        .DateTimeFormatter
+                                                        .ofPattern(
+                                                                "HH:mm:ss")));
+                if (type.equals("ADMIN_DRAFT")) localChanges = null;
+                done.accept(result);
+            }
+        });
     }
 
     void saved() {
@@ -620,7 +620,9 @@ public final class AdminScreen extends HBox {
                                                         gap(),
                                                         trend));
                                 updateBadges(d);
-                                update(d);
+                                var sample = reads.recentLive();
+                                if (sample != null) update(sample);
+                                else live();
                             });
                     load(
                             "ADMIN_SFU_LIST",
@@ -631,7 +633,6 @@ public final class AdminScreen extends HBox {
                             });
                 };
         refreshOverview.run();
-        timer.playFromStart();
     }
 
     private Runnable refreshOverview;
@@ -850,13 +851,32 @@ public final class AdminScreen extends HBox {
         }
     }
 
+    private void revoke() {
+        dispose();
+        sync.setDisable(true);
+        localChanges = null;
+        profile = new JsonObject();
+        nodes = new JsonObject();
+        hosts = null;
+        serverPanel.update(new JsonObject());
+        sheet.getChildren().setAll(label("Phiên đã hết hạn hoặc tài khoản không còn quyền quản trị. Hãy đăng xuất.", "section"));
+    }
+
     public void settingsChanged(JsonObject update) {
+        if (closed) return;
+        if (update.has("admin") && !yes(update, "admin")) {
+            revoke();
+            return;
+        }
+        reads.settingsChanged();
         profile = update;
         refreshBrand();
     }
 
     public void dispose() {
+        if (closed) return;
         closed = true;
+        reads.clear();
         if (studio != null) studio.dispose();
         timer.stop();
         dismiss.stop();

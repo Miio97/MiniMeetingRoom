@@ -98,11 +98,22 @@
       } catch (_) { fail(); }
     }, 160);
   }
+  const scriptUrl = url('assistant-assets/vosk.js');
+  const modelUrl = url('assistant-assets/model.tar.gz');
+  let warming;
+  function prepareVoice() {
+    // Warm the versioned HTTP cache only. No worker, audio context or microphone.
+    warming ??= Promise.all([scriptUrl, modelUrl].map(async asset => {
+      const response = await fetch(asset, {priority: 'low'});
+      if (!response.ok) throw new Error('Voice asset unavailable');
+      await response.body.pipeTo(new WritableStream());
+    })).catch(() => { warming = null; });
+  }
   function loadScript() {
     if (window.Vosk) return Promise.resolve();
     return loadingScript ??= new Promise((resolve, reject) => {
       const tag = document.createElement('script');
-      tag.src = url('assistant-assets/vosk.js');
+      tag.src = scriptUrl;
       tag.onload = resolve;
       tag.onerror = () => { loadingScript = null; tag.remove(); reject(); };
       document.head.append(tag);
@@ -136,7 +147,7 @@
       owner.context = new AudioContext({sampleRate:16000});
       await Promise.all([loadScript(), owner.context.audioWorklet.addModule(url('assistant-pcm.js'))]);
       if (speech !== owner) return;
-      const model = owner.model = new Vosk.Model(url('assistant-assets/model.tar.gz'), -1);
+      const model = owner.model = new Vosk.Model(modelUrl, -1);
       owner.timeout = setTimeout(() => failVoice(owner), 90000);
       model.on('error', () => failVoice(owner));
       model.on('load', message => {
@@ -233,6 +244,6 @@
     if (speech?.context?.state === 'suspended') speech.context.resume().catch(() => {});
   });
   window.addEventListener('pagehide', reset);
-  window.mmrAssistant = {sync, notice, startLocal, stopLocal, reset,
+  window.mmrAssistant = {sync, notice, startLocal, stopLocal, reset, prepareVoice,
     camera:(output, input) => raw.set(output, input)};
 })();
