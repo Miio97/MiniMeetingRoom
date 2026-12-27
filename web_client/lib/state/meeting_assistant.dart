@@ -50,6 +50,100 @@ bool assistantShare(String text, bool own) {
   ).hasMatch(line);
 }
 
+// Voice rules are mirrored in Assistant.java. Chat keeps exact matching.
+final _address = RegExp(
+  r'^(a|nhe|ha|nay|giup|mo|bat|noi|tra|gui|trinh|xem|kiem|nghe|vui|share|chia)$',
+);
+
+bool spokenName(String text, String aliases) {
+  final line = assistantWords(text);
+  final tokens = line.split(' ');
+  for (final alias in aliases.split(RegExp('[,;]'))) {
+    final name = assistantWords(
+      alias.replaceAllMapped(
+        RegExp('([a-z])([A-Z])'),
+        (m) => '${m[1]} ${m[2]}',
+      ),
+    );
+    if (name.length < 2) continue;
+    if (name.contains(' ') &&
+        (' $line '.contains(' $name ') ||
+            ' $line '.contains(' ${assistantWords(alias)} '))) {
+      return true;
+    }
+    final given = name.split(' ').last;
+    if (given.length < 2) continue;
+    for (var i = 0; i < tokens.length; i++) {
+      final after = i + 1 < tokens.length ? tokens[i + 1] : '';
+      final call =
+          after == 'oi' ||
+          (i > 0 && tokens[i - 1] == 'moi') ||
+          (i > 1 &&
+              tokens[i - 2] == 'moi' &&
+              const {'ban', 'anh', 'chi', 'em'}.contains(tokens[i - 1]));
+      if (given == tokens[i]) {
+        if (call ||
+            (given.length >= 4 &&
+                given != 'minh' &&
+                i == 0 &&
+                (tokens.length == 1 || _address.hasMatch(after)))) {
+          return true;
+        }
+      } else if (call && _nearName(given, tokens[i])) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+String _sound(String word) => word
+    .replaceFirst(RegExp('^(gi|r)'), 'd')
+    .replaceFirst(RegExp('^tr'), 'ch')
+    .replaceFirst(RegExp('^x'), 's');
+
+bool _nearName(String name, String heard) {
+  if (name.length < 3 || heard.length < 3) return false;
+  if (_sound(name) == _sound(heard)) return true;
+  if (name.length < 4 ||
+      name[0] != heard[0] ||
+      (name.length - heard.length).abs() > 1) {
+    return false;
+  }
+  // Bounded Levenshtein: at most one insertion, deletion or substitution.
+  var i = 0;
+  final n = math.min(name.length, heard.length);
+  while (i < n && name[i] == heard[i]) {
+    i++;
+  }
+  return i == n ||
+      name.substring(i + (name.length >= heard.length ? 1 : 0)) ==
+          heard.substring(i + (heard.length >= name.length ? 1 : 0));
+}
+
+final _screenWords = RegExp(r'\b(mang? (hinh|hin|hihn)|screen)\b');
+final _cancelShare = RegExp(
+  r'\b(khong can|khoi|(dung|ngung) nhin|(dung|ngung|khong( muon| nen)?)( bat| mo)? (chia se|share)|tat (chia se|share)|(thay|xem duoc) (man hinh )?roi)\b',
+);
+final _present = RegExp(
+  r'\b(nhin (len |vao )?man hinh|(thay|xem duoc) man hinh.* (khong|chua)|(toi|minh|em) (se )?(share|chia se) man hinh)\b',
+);
+final _missing = RegExp(
+  r'\b((chua|khong) (nhin )?(thay|xem) (duoc )?man hinh|chua (bat |mo )?(share|chia se))\b',
+);
+final _requestShare = RegExp(
+  r'(^|\b(ban|anh|chi|em|oi|nho|giup|vui long) )(share|chia se) man hinh\b|\b(share|chia se) man hinh (di|voi|nhe|giup|lai)\b|\b(bat|mo) (chia se|share)\b',
+);
+final _statement = RegExp(r'\b(da|dang|se|vua) (bat |mo )?(share|chia se)\b');
+
+bool spokenShare(String text, bool own) {
+  final line = assistantWords(text).replaceAll(_screenWords, 'man hinh');
+  if (_cancelShare.hasMatch(line)) return false;
+  if (own) return _present.hasMatch(line);
+  return _missing.hasMatch(line) ||
+      (!_statement.hasMatch(line) && _requestShare.hasMatch(line));
+}
+
 class AssistantVision {
   int? _absent, _raised, _lowered, _last;
   bool _automatic = false, _blocked = false;
@@ -226,10 +320,12 @@ class MeetingAssistant {
   }
 
   void _text(bool own, String text, [int? id]) {
+    final matchName = id == null ? spokenName : assistantName;
+    final matchShare = id == null ? spokenShare : assistantShare;
     if (!own &&
         option('names') &&
         _now >= _nameAfter &&
-        assistantName(
+        matchName(
           text,
           "${app.user?['displayName'] ?? ''},${app.user?['username'] ?? ''},$aliases",
         )) {
@@ -242,7 +338,7 @@ class MeetingAssistant {
     if (option('share') &&
         !sharing &&
         _now >= _shareAfter &&
-        assistantShare(text, own)) {
+        matchShare(text, own)) {
       _shareAfter = _now + 30000;
       _notice('missing', 'Bạn chưa chia sẻ màn hình.');
     }
@@ -307,7 +403,7 @@ class MeetingAssistant {
       app.media,
       privacy,
       gestures,
-      listen && option('names'),
+      listen && (option('names') || option('share')),
       listen && option('share') && app.roomForeground,
     );
     voice = result['voice'] ?? '';

@@ -216,8 +216,10 @@
     pc._mmrLimit = limit;
     pc._mmrApply?.().catch(() => {});
   };
-  window.mmrReceiveQuality = (pc, ceiling, choose) => {
+  window.mmrReceiveQuality = (pc, ceiling, choose, screen = false) => {
     let layer = ceiling,
+      waitingForScreen = screen,
+      screenRetries = 0,
       healthySince = 0,
       busy = false,
       last = 0,
@@ -242,6 +244,7 @@
           )
             rtt = s.currentRoundTripTime;
           if (s.type === "inbound-rtp" && s.kind === "video") {
+            if ((s.framesDecoded ?? s.framesReceived) > 0) waitingForScreen = false;
             const old = previous.get(s.id);
             if (old) {
               const dl = s.packetsLost - old.lost,
@@ -260,6 +263,18 @@
         });
         const loss = measured ? lost / (lost + received) : null,
           now = Date.now();
+        // A connected transport may have no RTP for the requested screen RID.
+        // Switch once to low, then request a keyframe if still waiting. After
+        // the first decode, static slides must not trigger the startup fallback.
+        if (waitingForScreen) {
+          if (pc.connectionState !== "connected" || screenRetries >= 2 ||
+              (screenRetries && now - last < 8000)) return;
+          last = now;
+          screenRetries++;
+          await choose("low");
+          layer = "low";
+          return;
+        }
         if (!Number.isFinite(rtt) && loss === null) return;
         const poor = rtt > 0.4 || loss > 0.04,
           severe = rtt > 0.8 || loss > 0.1;

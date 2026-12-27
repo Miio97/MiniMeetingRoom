@@ -49,8 +49,6 @@ void replayReset(MeetingMedia media) {
   }
 }
 
-@JS('mmrAssistant.prepareVoice')
-external void prepareAssistantVoice();
 @JS('mmrAssistant.notice')
 external void assistantNotice(String room, String text, bool mention, bool desktop);
 @JS('mmrAssistant.sync')
@@ -1278,6 +1276,7 @@ class BrowserMedia extends MeetingMedia {
                         .then((_) => null)
                         .toJS)
                     .toJS,
+                peer.kind == 'SCREEN',
               );
             }
             continue;
@@ -1416,6 +1415,7 @@ class BrowserMedia extends MeetingMedia {
                         .then((_) => null)
                         .toJS)
                     .toJS,
+                target.kind == 'SCREEN',
               );
             }
             _subscribers[entry.key] = owned;
@@ -1525,6 +1525,10 @@ class BrowserVideo extends StatefulWidget {
 
 class _BrowserVideoState extends State<BrowserVideo> {
   web.HTMLVideoElement? element;
+  bool _playing = false;
+
+  bool get _remoteScreen => !widget.feed.local && widget.feed.kind == 'SCREEN';
+
   @override
   void didUpdateWidget(covariant BrowserVideo oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -1543,7 +1547,10 @@ class _BrowserVideoState extends State<BrowserVideo> {
     } else {
       video.removeAttribute('data-meeting-audio');
     }
-    video.muted = widget.feed.local || (remoteAudio && web.document.hidden);
+    // System audio is played by SCREEN_AUDIO, independently of the display.
+    video.muted = widget.feed.local ||
+        _remoteScreen ||
+        (remoteAudio && web.document.hidden);
     video.setAttribute('playsinline', '');
     video.setAttribute('data-meeting-media', widget.feed.id);
     video.setAttribute('data-meeting-local', widget.feed.local.toString());
@@ -1568,8 +1575,15 @@ class _BrowserVideoState extends State<BrowserVideo> {
       closeScreenScan();
       _sharedVideo = null;
     }
+    _playing = false;
+    video.onplaying = ((web.Event _) {
+      if (mounted && _remoteScreen && !_playing &&
+          video.srcObject == widget.feed.stream) {
+        setState(() => _playing = true);
+      }
+    }).toJS;
     video.srcObject = widget.feed.stream as web.MediaStream;
-    if (!widget.feed.local && BrowserVideo.outputId.isNotEmpty) {
+    if (remoteAudio && BrowserVideo.outputId.isNotEmpty) {
       video
           .setSinkId(BrowserVideo.outputId)
           .toDart
@@ -1579,19 +1593,38 @@ class _BrowserVideoState extends State<BrowserVideo> {
   }
 
   @override
-  Widget build(BuildContext context) => HtmlElementView.fromTagName(
-    tagName: 'video',
-    onElementCreated: (Object value) {
-      element = value as web.HTMLVideoElement;
-      _bind(element!);
-    },
-  );
+  Widget build(BuildContext context) {
+    final view = HtmlElementView.fromTagName(
+      tagName: 'video',
+      onElementCreated: (Object value) {
+        element = value as web.HTMLVideoElement;
+        _bind(element!);
+      },
+    );
+    if (widget.feed.kind != 'SCREEN') return view;
+    return Stack(fit: StackFit.expand, children: [
+      view,
+      if (_remoteScreen && !_playing)
+        GestureDetector(
+          onTap: () => element?.play().toDart.catchError((Object _) => null),
+          child: const ColoredBox(
+            color: Color(0xff102b24),
+            child: Center(
+              child: Text('Đang nhận màn hình… Nhấn để thử phát lại.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Color(0xffffffff), fontSize: 14)),
+            ),
+          ),
+        ),
+    ]);
+  }
   @override
   void dispose() {
     if (_sharedVideo != null && _sharedVideo == element) {
       closeScreenScan();
       _sharedVideo = null;
     }
+    element?.onplaying = null;
     element?.pause();
     element?.srcObject = null;
     super.dispose();

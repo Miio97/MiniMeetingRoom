@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="vi">
 <head>
+  <meta charset="UTF-8">
   <!--
     If you are serving your web app in a path other than the root, change the
     href value below to reflect the base path you are serving from.
@@ -17,9 +18,16 @@
   <!-- Only servers that refresh the build ID on deployment should opt into
        immutable asset URLs. Earlier servers serve this base with revalidation. -->
   <base href="$FLUTTER_BASE_HREF" data-versioned>
-  <link rel="preload" href="main.dart.js" as="script">
-
-  <meta charset="UTF-8">
+  <link rel="preload" href="main.dart.js" as="script" fetchpriority="high">
+  <link rel="preload" href="assets/FontManifest.json" as="fetch" crossorigin>
+  <link rel="preload" href="assets/assets/fonts/NotoSans.ttf" as="fetch" crossorigin>
+  <!-- Flutter waits for the bundled fonts before painting the first frame. -->
+  <link rel="preload" href="assets/assets/fonts/InstrumentSans.ttf" as="fetch" crossorigin>
+  <link rel="preload" href="assets/assets/fonts/Lora-Italic.ttf" as="fetch" crossorigin>
+  <link rel="preload" href="assets/assets/fonts/SourceCodePro.ttf" as="fetch" crossorigin>
+  <link rel="preload" href="assets/fonts/fallback/Roboto-Regular.ttf" as="fetch" crossorigin>
+  <link rel="preload" href="assets/fonts/MaterialIcons-Regular.otf" as="fetch" crossorigin>
+  <link rel="preload" href="assets/packages/cupertino_icons/assets/CupertinoIcons.ttf" as="fetch" crossorigin>
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="description" content="MiniMeeting — họp trực tuyến trên web và desktop.">
   <meta name="theme-color" content="#182e29">
@@ -73,21 +81,12 @@
       document.getElementById('startup')?.remove();
     }, { once: true });
   </script>
-  <!--
-    You can customize the "flutter_bootstrap.js" script.
-    This is useful to provide a custom configuration to the Flutter loader
-    or to give the user feedback during the initialization process.
-
-    For more details:
-    * https://docs.flutter.dev/platform-integration/web/initialization
-  -->
-  <script src="meeting_io.js"></script>
+  <script>{{flutter_bootstrap_js}}</script>
   <link rel="stylesheet" href="screen-scan.css">
-  <script src="screen-scan.js"></script>
-  <script src="catchup.js"></script>
-  <script src="assistant.js"></script>
-  <script src="effects/camera.js"></script>
-
-  <script src="flutter_bootstrap.js" async onerror="document.getElementById('startup-message').textContent='Không tải được ứng dụng. Vui lòng tải lại trang.'"></script>
+  <script defer src="meeting_io.js"></script>
+  <script defer src="screen-scan.js"></script>
+  <script defer src="catchup.js"></script>
+  <script defer src="assistant.js"></script>
+  <script defer src="effects/camera.js"></script>
 </body>
 </html>

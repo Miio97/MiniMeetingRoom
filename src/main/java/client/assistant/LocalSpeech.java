@@ -17,7 +17,6 @@ public final class LocalSpeech implements AutoCloseable {
         void vosk_recognizer_free(Pointer recognizer);
         int vosk_recognizer_accept_waveform(Pointer recognizer, byte[] bytes, int length);
         String vosk_recognizer_result(Pointer recognizer);
-        String vosk_recognizer_partial_result(Pointer recognizer);
     }
 
     private static final String PACK = "voice-vn-0.4";
@@ -90,8 +89,7 @@ public final class LocalSpeech implements AutoCloseable {
     private static final class Decoder {
         final Pointer recognizer;
         final int rate;
-        long lastVoice, lastRead;
-        String previous = "";
+        long lastVoice;
         Decoder(int rate) {
             this.rate = rate;
             recognizer = Objects.requireNonNull(api.vosk_recognizer_new(model, rate));
@@ -115,7 +113,8 @@ public final class LocalSpeech implements AutoCloseable {
                 boolean voiced = false;
                 for (int i = 1; i < c.pcm.length; i += 8)
                     if (Math.abs((int)c.pcm[i]) >= 2) { voiced = true; break; }
-                if (!voiced && (d == null || now - d.lastVoice > 1100)) continue;
+                // The longest silence endpoint in the VN model is two seconds.
+                if (!voiced && (d == null || now - d.lastVoice > 2200)) continue;
                 if (d == null) {
                     if (!c.speaker.isEmpty() && decoders.size() - (decoders.containsKey("") ? 1 : 0) >= 2) {
                         var idle = decoders.entrySet().stream().filter(e -> !e.getKey().isEmpty())
@@ -129,14 +128,11 @@ public final class LocalSpeech implements AutoCloseable {
                 if (voiced) d.lastVoice = now;
                 int state = api.vosk_recognizer_accept_waveform(d.recognizer, c.pcm, c.pcm.length);
                 if (state < 0) throw new IllegalStateException();
-                if (state == 0 && now - d.lastRead < 350) continue;
-                d.lastRead = now;
-                String json = state == 0 ? api.vosk_recognizer_partial_result(d.recognizer)
-                        : api.vosk_recognizer_result(d.recognizer);
+                if (state == 0) continue;
+                String json = api.vosk_recognizer_result(d.recognizer);
                 String line = JsonParser.parseString(json).getAsJsonObject()
-                        .get(state == 0 ? "partial" : "text").getAsString();
-                if (!line.isBlank() && !line.equals(d.previous) && !stopped) result.accept(c.speaker.isEmpty(), line);
-                d.previous = state == 0 ? line : "";
+                        .get("text").getAsString();
+                if (!line.isBlank() && !stopped) result.accept(c.speaker.isEmpty(), line);
             }
         } catch (InterruptedException ignored) {
             Thread.currentThread().interrupt();

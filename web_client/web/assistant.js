@@ -100,15 +100,6 @@
   }
   const scriptUrl = url('assistant-assets/vosk.js');
   const modelUrl = url('assistant-assets/model.tar.gz');
-  let warming;
-  function prepareVoice() {
-    // Warm the versioned HTTP cache only. No worker, audio context or microphone.
-    warming ??= Promise.all([scriptUrl, modelUrl].map(async asset => {
-      const response = await fetch(asset, {priority: 'low'});
-      if (!response.ok) throw new Error('Voice asset unavailable');
-      await response.body.pipeTo(new WritableStream());
-    })).catch(() => { warming = null; });
-  }
   function loadScript() {
     if (window.Vosk) return Promise.resolve();
     return loadingScript ??= new Promise((resolve, reject) => {
@@ -144,11 +135,12 @@
   async function voice() {
     const owner = speech = {inputs:new Map(), lines:[]};
     try {
+      owner.timeout = setTimeout(() => failVoice(owner), 240000);
       owner.context = new AudioContext({sampleRate:16000});
       await Promise.all([loadScript(), owner.context.audioWorklet.addModule(url('assistant-pcm.js'))]);
       if (speech !== owner) return;
+      // Vosk's worker fetches and extracts the compressed model off the UI thread.
       const model = owner.model = new Vosk.Model(modelUrl, -1);
-      owner.timeout = setTimeout(() => failVoice(owner), 90000);
       model.on('error', () => failVoice(owner));
       model.on('load', message => {
         if (!message.result) return failVoice(owner);
@@ -168,7 +160,8 @@
       tap.port.postMessage(true);
       const now = performance.now();
       if (data.some(x => Math.abs(x) > .015)) input.last = now;
-      else if (!input.last || now - input.last > 1200) return;
+      // Allow the Vietnamese model's two-second endpoint to finish a phrase.
+      else if (!input.last || now - input.last > 2200) return;
       if (!input.recognizer) {
         // Limit native decoders, not the number of people who can speak in a meeting.
         const others = [...owner.inputs.values()].filter(i => i.recognizer && !i.own);
@@ -183,18 +176,20 @@
         const result = msg => {
           if (owner !== speech || input.recognizer !== recognizer || !owner.inputs.has(stream)) return;
           input.unprocessed = Math.max(0, input.unprocessed - 1);
-          const text = msg.result?.text || msg.result?.partial;
-          if (text && input.previous !== text) {
+          // Partial hypotheses acknowledge work but can still change meaning.
+          const text = msg.event === 'result' && msg.result?.text;
+          if (text && text.trim()) {
             owner.lines.push({own, text});
             if (owner.lines.length > 8) owner.lines.shift();
           }
-          input.previous = msg.event === 'result' ? '' : text;
         };
         recognizer.on('partialresult', result);
         recognizer.on('result', result);
         recognizer.on('error', () => failVoice(owner));
       }
-      if (input.unprocessed >= 4) return;
+      // Absorb decoder startup without losing the start of a call.
+      // 32 blocks of 2048 samples at 16 kHz cap the backlog at 4.1 s per speaker.
+      if (input.unprocessed >= 32) return;
       input.unprocessed++;
       input.recognizer.acceptWaveformFloat(data, ctx.sampleRate);
     };
@@ -244,6 +239,6 @@
     if (speech?.context?.state === 'suspended') speech.context.resume().catch(() => {});
   });
   window.addEventListener('pagehide', reset);
-  window.mmrAssistant = {sync, notice, startLocal, stopLocal, reset, prepareVoice,
+  window.mmrAssistant = {sync, notice, startLocal, stopLocal, reset,
     camera:(output, input) => raw.set(output, input)};
 })();

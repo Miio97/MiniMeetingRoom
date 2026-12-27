@@ -19,7 +19,7 @@ Khi thiết bị không trả kết quả camera, bộ đếm không suy đoán 
 Mở **Cài đặt → Trợ lý thông minh → Nhận diện giọng nói cục bộ**. Công tắc mặc định tắt. Khi bật và vào phòng, trợ lý nạp mô hình và xử lý âm thanh trên thiết bị. Người dùng không cần tải gói riêng.
 
 - **Desktop Windows x64** đi kèm mô hình và bốn DLL trong `tools/voice-vn-0.4`. Giải nén toàn bộ ZIP trước khi chạy. Nếu thiếu tệp, giải nén lại bản phát hành. Thư mục phát triển là `.tools/voice-vn-0.4`. Tham số JVM `-Dmmr.voice.dir=...` được ưu tiên. Nếu không có cả hai thư mục, ứng dụng vẫn nhận gói cũ ở `%LOCALAPPDATA%\MiniMeetingRoom\voice-vn-0.4`.
-- **Web** tự tải nền khoảng 39 MB từ cùng máy chủ sau khi đăng nhập hoặc khôi phục phiên và nạp xong danh sách phòng. Trình duyệt lưu tệp vào bộ nhớ đệm HTTP mà không mở mic. Trình duyệt có thể tải lại khi phiên bản Web đổi hoặc bộ nhớ đệm bị xóa. Nếu tải nền lỗi, lúc bật nhận diện ứng dụng vẫn thử nạp trực tiếp. Cần HTTPS hoặc localhost, WebAssembly, Web Worker và AudioWorklet. Nếu âm thanh bị tạm dừng, bấm vào tab phòng.
+- **Web** chỉ yêu cầu Vosk khi đang ở trong phòng và bật nhận diện cùng ít nhất một chức năng dùng giọng nói. Đăng nhập, khôi phục phiên ở sảnh và xem danh sách phòng không tải gói. Lần đầu, trình duyệt tải thư viện và mô hình tiếng Việt `model.tar.gz` (khoảng 33,6 MB cho mô hình). Web Worker của Vosk tải và giải nén mô hình trên máy người dùng. Trong lúc chờ có thể tiếp tục họp. Trình duyệt có thể tải lại khi phiên bản Web đổi hoặc bộ nhớ đệm bị xóa. Cần HTTPS hoặc localhost, WebAssembly, Web Worker và AudioWorklet. Nếu âm thanh bị tạm dừng, bấm vào tab phòng.
 
 ### Chuẩn bị bản build
 
@@ -47,12 +47,16 @@ Kích thước trên đĩa khác RAM khi chạy. Windows dùng chung một model
 
 ## Luồng xử lý và giới hạn
 
-- Chat và giọng nói dùng quy tắc từ khóa tiếng Việt. Không có tóm tắt AI hoặc dịch vụ nhận diện từ xa. Nhận diện lời của người khác để tìm tên và tín hiệu chưa thấy màn hình. Mic của chính mình chỉ được xét khi đang phát, ví dụ “mọi người nhìn lên màn hình”. Không mở mic mới, không dùng audio của luồng chia sẻ.
+- Trợ lý giữ cách nhận diện tên trong chat theo từ hoặc cụm từ đầy đủ. Với giọng nói, trợ lý đợi Vosk chốt câu nên thông báo có thể đến sau khi người nói ngắt lời. Nếu Vosk bỏ mất tên hoặc người nói tắt mic giữa câu, trợ lý có thể bỏ sót.
+- Trợ lý xét tên hiển thị, tên đăng nhập và các tên thường gọi cách nhau bằng dấu phẩy hoặc dấu chấm phẩy. Khi nghe “ơi”, “mời” hay “mời bạn”, trợ lý chấp nhận một số âm đầu gần nhau và cho phép lệch một ký tự với tên từ bốn chữ, cùng chữ đầu. Ví dụ “Híu ơi” có thể báo cho Hiếu, còn “tôi hiểu rồi” thì không. Hãy dùng “An ơi” hoặc “mời An” với tên ngắn. Các tên gần âm vẫn có thể bị nhầm.
+- Khi nhận diện giọng nói đang bật, tắt **Gọi tên** vẫn cho phép **Chia sẻ** nghe lời nhắc từ người khác như “chưa thấy màng hình”. Trợ lý bỏ qua các câu như “không cần chia sẻ màn hình”. Mic của mình chỉ được xét khi đang phát, ví dụ “mọi người nhìn lên màn hình”. Trợ lý không mở mic mới và không dùng âm thanh của luồng chia sẻ.
 - Bộ nhận diện dùng PCM của client. Hàng đợi có giới hạn. Trong mỗi phòng xử lý tối đa hai người nói từ xa đồng thời và một mic mình. Có thể bỏ sót khi nhiều người nói chồng, tên riêng được phiên âm khác hoặc tab bị trình duyệt đình chỉ. Âm báo và khả năng đưa tab lên trước phụ thuộc hệ điều hành.
 - Camera dùng MediaPipe sẵn có, đọc ảnh trước hiệu ứng. Tính năng cục bộ không gửi thêm ảnh, PCM, transcript hoặc danh sách câu hỏi đến server. Chat, audio và video đã được người dùng phát vẫn truyền theo luồng họp bình thường. Giơ tay gửi lệnh `HAND_SET` đã có và dùng trạng thái phòng để hiển thị.
 - Mã Java nằm ở `client.assistant`, `client.UI.components.MeetingAssistant`, các controller media và màn hình họp. Web dùng `lib/state/meeting_assistant.dart`, `lib/ui/assistant_view.dart`, `lib/platform/platform_web.dart` và `web/assistant*.js`. Tài liệu Mobile nằm trong repo Flutter riêng tại `docs/meeting-assistant.md`.
 
 ## Kiểm thử
+
+Desktop và Web cùng đọc `web_client/test/voice_cases.txt`. Mỗi dòng ghi loại tín hiệu, kết quả mong đợi (1 là báo, 0 là bỏ qua), tên và câu đã nhận diện. Bộ này kiểm tra quy tắc sau khi chuyển giọng nói thành văn bản. Đo riêng số lần bỏ sót và báo nhầm khi thử bằng mic trong cuộc họp.
 
 ```powershell
 mvn "-Dtest=AssistantTest,EffectsInputTest,CameraEffectsTest,RecordingAudioTest" test

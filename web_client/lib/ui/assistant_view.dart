@@ -53,10 +53,10 @@ void _showAssistant(BuildContext context, AppController app) => _settingDetails(
           option('voice', 'Nhận diện giọng nói cục bộ'),
           Text(switch (a.voice) {
             'error' => 'Không nạp được gói tiếng Việt trên máy chủ Web.',
-            'loading' => 'Đang nạp gói Vosk…',
+            'loading' => 'Đang nạp tiếng Việt trong nền. Bạn vẫn có thể họp.',
             'ready' => 'Sẵn sàng · Âm thanh được xử lý trên thiết bị.',
             'suspended' => 'Bấm trong tab phòng để cho phép xử lý âm thanh.',
-            _ => 'Tiếng Việt được tải nền sau đăng nhập. Khi bật, trợ lý xử lý âm thanh phòng kể cả tab nền và mic đang mở.',
+            _ => 'Gói tiếng Việt chỉ tải khi dùng nhận diện trong phòng. Trợ lý xử lý trên thiết bị cả âm thanh tab nền và mic đang mở.',
           }, style: TextStyle(fontSize: 13, color: _muted(dialog))),
           const SizedBox(height: 8),
           option('privacy', 'Tắt camera khi không thấy mặt'),

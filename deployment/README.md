@@ -116,9 +116,41 @@ Với Caddy chạy trên cùng máy qua mạng host, giữ hai cổng Java 9443 
 `/etc/caddy`. Chứng chỉ phải hợp lệ cho địa chỉ upstream. Thay tên miền ví dụ
 bằng tên miền đã khai báo trong `web.origins` và `web.signaling.url`.
 
+Để các lượt tải lớn không giữ kết nối Java, đặt `backend/stage-web.py` cạnh
+`compose.yaml` trên Ubuntu 24.04, cùng thư mục chứa `caddy/` được gắn chỉ đọc
+vào `/etc/caddy`. Sau khi build image và trước khi chuyển phiên bản, chạy
+`nice -n 12 python3 stage-web.py mmr/backend:VERSION` với đúng tag của image mới.
+Script dùng Python 3.12 và Docker, chỉ lấy `/app/web` từ container chưa chạy.
+Script tính cùng mã phiên bản với Java, tạo gzip và thêm Brotli nếu có lệnh
+`brotli` trong PATH. Mô hình `.tar.gz` đã nén sẵn. Mỗi phiên bản có thư mục
+riêng dưới `caddy/web/_build/`. Giữ phiên bản cũ để các tab đang mở có thể
+tải tiếp. Không đặt cấu hình, chứng chỉ hoặc tệp riêng trong thư mục Web.
+
 ```caddyfile
 meeting.example.org {
-    encode /_build/* zstd gzip
+    @webResponses path / /index.html /_build/*
+    encode @webResponses zstd gzip
+
+    @webAssets {
+        path /_build/*
+        not path */index.html */flutter_bootstrap.js */version.json */flutter_service_worker.js
+        file {
+            root /etc/caddy/web
+            try_files {path}
+        }
+    }
+    handle @webAssets {
+        root * /etc/caddy/web
+        header {
+            Cache-Control "public, max-age=31536000, immutable"
+            X-Content-Type-Options nosniff
+            Referrer-Policy no-referrer
+            Permissions-Policy "camera=(self), microphone=(self), display-capture=(self)"
+        }
+        file_server {
+            precompressed br gzip
+        }
+    }
 
     reverse_proxy /signaling https://127.0.0.1:9444 {
         transport http {
@@ -140,7 +172,11 @@ meeting.example.org {
 }
 ```
 
-Chỉ nén tài nguyên Web có đường dẫn theo phiên bản. Caddy bỏ kết nối upstream
+Caddy đọc trực tiếp tài nguyên tĩnh đã chuẩn bị. Trang chính, cấu hình khởi
+động, API và những tệp chưa được chuẩn bị vẫn theo đường dẫn đến Java.
+Kiểm tra `Content-Encoding` với `Accept-Encoding: br, gzip` cho `main.dart.js`
+và `Content-Type: application/wasm` cho CanvasKit dưới đường dẫn của bản mới.
+Caddy bỏ kết nối upstream
 rảnh sau 10 giây, sớm hơn ngưỡng 15 giây của Java. Kiểm tra bằng
 `sudo docker exec mmr-caddy caddy validate --config /etc/caddy/Caddyfile`
 trước khi nạp bằng `sudo docker exec mmr-caddy caddy reload --config /etc/caddy/Caddyfile`.

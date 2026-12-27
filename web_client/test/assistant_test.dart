@@ -1,7 +1,19 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minimeeting_web/state/app_controller.dart';
 
 void main() {
+  test('Vietnamese speech examples shared with Desktop', () {
+    for (final row in File('test/voice_cases.txt').readAsLinesSync()) {
+      final fields = row.split('|');
+      final actual = fields[0] == 'name'
+          ? spokenName(fields[3], fields[2])
+          : spokenShare(fields[3], fields[0] == 'own');
+      expect(actual, fields[1] == '1', reason: row);
+    }
+  });
+
   test('Vietnamese names, questions, and sharing intent', () {
     expect(assistantName('Khoa ơi', 'An, Khóa'), isTrue);
     expect(assistantName('khoang hành lý', 'an,khoa'), isFalse);

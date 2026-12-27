@@ -42,6 +42,11 @@ public final class AdminScreen extends HBox {
     private final ServerPanel serverPanel = new ServerPanel(this::admission);
     private final Button alert = button("", "danger", () -> navigate(5));
     private final GridPane servers = new GridPane(14, 12);
+    private final Label comparison = wrap("Đang chờ số liệu…", "muted");
+    private final Button markLoad = button("Lấy mốc", "small", this::markLoad);
+    private JsonObject baseline;
+    private int meeting = -1;
+    private String sampleAt;
     private final Label brand = label("", "rail-name");
     private final Button sync = button("Đồng bộ", "ink", this::publish);
     private final Label monitoring = label("", "tag");
@@ -107,6 +112,8 @@ public final class AdminScreen extends HBox {
         heightProperty().addListener((o, old, h) -> sheet.pseudoClassStateChanged(compact, h.doubleValue() < 800));
         gauge.prefHeightProperty().bind(Bindings.max(124, Bindings.min(250, heightProperty().subtract(680))));
         servers.getStyleClass().add("host-metrics");
+        markLoad.setDisable(true);
+        markLoad.setTooltip(new Tooltip("So với mẫu hiện tại. Mốc tự đổi khi số người đang họp thay đổi."));
         for (double width : new double[] {22, 17, 17, 17, 13.5, 13.5}) {
             var column = new ColumnConstraints();
             column.setPercentWidth(width);
@@ -559,7 +566,8 @@ public final class AdminScreen extends HBox {
                 card(
                         row(
                                 label("Hạ tầng máy chủ", "section"),
-                                gap(),
+                                grow(comparison),
+                                markLoad,
                                 button("Phân bổ phòng", "small", this::allocations)),
                         servers);
         sheet.getChildren().addAll(stats, row(grow(chart), meter), serverCard);
@@ -691,8 +699,10 @@ public final class AdminScreen extends HBox {
             livePending = true;
             load("ADMIN_LIVE", new JsonObject(), data -> {
                 report(data);
+                trackLoad(data);
                 if (page == 5) serverPanel.update(data);
             }, () -> {
+                lostSample();
                 if (page == 5) serverPanel.update(new JsonObject());
             });
             return;
@@ -703,14 +713,52 @@ public final class AdminScreen extends HBox {
             return;
         }
         livePending = true;
-        load("ADMIN_LIVE", new JsonObject(), this::update);
+        load("ADMIN_LIVE", new JsonObject(), this::update, this::lostSample);
     }
 
-    private void update(JsonObject d) {
+    private void lostSample() {
+        baseline = hosts = null;
+        meeting = -1;
+        servers.getChildren().clear();
+        markLoad.setDisable(true);
+        comparison.setText("Gián đoạn cập nhật · Đang chờ mẫu mới");
+    }
+
+    private void markLoad() {
+        baseline = hosts.deepCopy();
+        comparison.setText("Toàn hệ thống · " + meeting + " người · Mốc " + sampleAt);
+        updateServers();
+    }
+
+    void update(JsonObject d) {
         stats.live(d);
         report(d);
-        hosts = d.getAsJsonObject("hosts");
-        updateServers();
+        trackLoad(d);
+        if (hosts != null) updateServers();
+    }
+
+    private void trackLoad(JsonObject d) {
+        var next = d.getAsJsonObject("hosts");
+        if (next == null || !d.has("meeting")) {
+            lostSample();
+            return;
+        }
+        int count = num(d, "meeting");
+        if (meeting < 0) {
+            comparison.setText("Toàn hệ thống · " + count + " người đang họp");
+        } else if (count != meeting) {
+            // Keep the last sample before the change while media streams settle.
+            baseline = hosts.deepCopy();
+            comparison.setText(String.format("Toàn hệ thống · %d → %d người (%+d) · Mốc %s",
+                    meeting, count, count - meeting, sampleAt));
+        }
+        meeting = count;
+        sampleAt = java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss"));
+        hosts = next;
+        markLoad.setDisable(false);
+        if (baseline != null) {
+            baseline.entrySet().removeIf(e -> !next.has(e.getKey()) || !yes(next.getAsJsonObject(e.getKey()), "online"));
+        }
     }
 
     private void updateServers() {
@@ -742,12 +790,33 @@ public final class AdminScreen extends HBox {
                 servers.add(label(state, "muted"), 1, index, 5, 1);
                 continue;
             }
-            servers.add(resource(data, "cpu"), 1, index);
-            servers.add(resource(data, "ram"), 2, index);
-            servers.add(resource(data, "disk"), 3, index);
-            servers.add(traffic(data, "up"), 4, index);
-            servers.add(traffic(data, "down"), 5, index);
+            var before = baseline == null ? null : baseline.getAsJsonObject(id);
+            int column = 1;
+            for (String key : List.of("cpu", "ram", "disk", "up", "down")) {
+                var current = column < 4 ? resource(data, key) : traffic(data, key);
+                String change = delta(before, data, key);
+                if (change != null) {
+                    String style = change.startsWith("+") ? "load-rise" : change.startsWith("-") ? "load-fall" : "muted";
+                    current = new VBox(1, current, label(change, style));
+                }
+                servers.add(current, column++, index);
+            }
         }
+    }
+
+    private static String delta(JsonObject before, JsonObject now, String key) {
+        if (before == null || !yes(before, "online") || !before.has(key) || !now.has(key)) return null;
+        if (before.has("time") && now.has("time") && now.get("time").getAsLong() <= before.get("time").getAsLong())
+            return "Chờ mẫu mới";
+        double diff = now.get(key).getAsDouble() - before.get(key).getAsDouble();
+        String unit = " điểm %";
+        if (key.equals("up") || key.equals("down")) unit = " Mbps";
+        if (key.equals("ram") && now.has("ramGb") && now.get("ramGb").getAsDouble() > 0
+                && now.get("ramGb").equals(before.get("ramGb"))) {
+            diff *= now.get("ramGb").getAsDouble() * 1024 / 100;
+            unit = " MiB";
+        }
+        return Math.abs(diff) < .005 ? "Không đổi" : String.format(Locale.ROOT, "%+.2f", diff) + unit;
     }
 
     private static Node resource(JsonObject data, String key) {

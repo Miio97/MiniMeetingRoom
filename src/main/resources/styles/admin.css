@@ -35,6 +35,10 @@
 .admin .label.section { -fx-font-size:16px; -fx-font-weight:bold; }
 .admin .label.strong { -fx-font-weight:bold; }
 .admin .label.muted { -fx-font-size:12px; -fx-text-fill:-text-muted; }
+.admin .host-metrics .label.load-rise { -fx-font-size:12px; -fx-text-fill:#ffcb85; }
+.admin .host-metrics .label.load-fall { -fx-font-size:12px; -fx-text-fill:#70dfb7; }
+.admin.light-mode .host-metrics .label.load-rise { -fx-text-fill:#934800; }
+.admin.light-mode .host-metrics .label.load-fall { -fx-text-fill:#116246; }
 .admin .label.rail-name { -fx-font-weight:bold; -fx-font-size:14px; }
 .admin .label.white { -fx-text-fill:white; -fx-font-weight:bold; -fx-font-size:14px; }
 .admin .label.fog { -fx-text-fill:-text-muted; -fx-font-size:11px; }
