@@ -26,8 +26,9 @@ external JSFunction _speech(web.RTCPeerConnection peer, JSFunction send);
 external JSFunction _receiveQuality(
   web.RTCPeerConnection peer,
   String ceiling,
-  JSFunction choose,
-);
+  JSFunction choose, [
+  bool screen,
+]);
 
 @JS('mmrCache')
 external JSPromise<JSString?> _cache(JSString key, JSString? value);

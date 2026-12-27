@@ -138,6 +138,18 @@ Trên Windows dùng `target/classes;target/dependency/*`. Chương trình gửi 
 dung lượng ổ chứa thư mục chạy và Mbps gửi/nhận là số liệu cấp máy. Phân bổ
 phòng lấy từ cơ sở dữ liệu SFU.
 
+Trong **Admin → Dashboard → Hạ tầng máy chủ**, mở bảng trước khi có người vào
+hoặc rời phòng. Khi số tài khoản đang họp thay đổi, Admin lấy mẫu liền trước
+làm mốc và cập nhật chênh lệch khoảng 5 giây một lần. Bấm **Lấy mốc** để so
+sánh từ mẫu hiện tại, ví dụ trước khi bật camera. Mốc được thay thế vào lần
+thay đổi số người tiếp theo. Ổ đĩa được đo lại mỗi 60 giây.
+
+CPU và ổ đĩa tính theo điểm phần trăm. RAM tính theo MiB nếu biết tổng RAM,
+nếu thiếu thì dùng điểm phần trăm. Gửi và nhận tính theo Mbps. Mỗi dòng phản
+ánh toàn bộ tải trên một VPS. Số người là tổng tài khoản đang họp trên toàn
+hệ thống. Hai người vào và ra trong cùng kỳ có thể bù trừ nhau. Dùng **Phân
+bổ phòng** để xem phòng đang nằm trên SFU nào.
+
 Số nguồn phát lấy từ trạng thái SFU. Để xem số phiên TURN, dùng bản Coturn hỗ trợ
 [Prometheus](https://github.com/coturn/coturn/blob/master/examples/etc/turnserver.conf).
 Chặn truy cập từ bên ngoài đến cổng số liệu trước khi bật `prometheus`.

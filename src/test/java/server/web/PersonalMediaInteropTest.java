@@ -70,7 +70,16 @@ class PersonalMediaInteropTest {
         var tls = WebTestSupport.clientTls();
         return new MeetingSession(String.valueOf((char) ('A' + user - 1)).repeat(43), Instant.now().plusSeconds(240),
                 listener -> new SignalingClient(new SignalingClient.Settings("localhost", port,
-                        directory.resolve("unused.cer"), SignalWire.DEFAULT_MAX_BYTES), tls, listener),
+                        directory.resolve("unused.cer"), SignalWire.DEFAULT_MAX_BYTES), tls, event -> {
+                    // Simulate a sender whose HD screen encoder never starts. Keep real ICE,
+                    // SFU forwarding and the browser subscription unchanged.
+                    if (Boolean.getBoolean("mmr.screen.lowOnly") && event.type().equals("MEDIA_SOURCES")) {
+                        var demands = event.body().getAsJsonObject("demands");
+                        if (demands != null && demands.has("SCREEN"))
+                            demands.add("SCREEN", JSON.toJsonTree(List.of("low")));
+                    }
+                    listener.accept(event);
+                }),
                 session -> new VideoCallController((action, body, id) ->
                         action.equals("DIRECT_ANSWER") && Boolean.getBoolean("mmr.dropAnswer")
                                 ? CompletableFuture.completedFuture(new JsonObject()) : session.videoRequest(action, body, id), session::snapshot, session::selfParticipantId,
@@ -208,7 +217,8 @@ class PersonalMediaInteropTest {
     @Test void twoEndpointsAndDirectFailure() throws Exception {
         int port;
         try (var socket = new ServerSocket(0)) { port = socket.getLocalPort(); }
-        boolean needsSfu = Boolean.getBoolean("mmr.grid") || Boolean.getBoolean("mmr.social");
+        boolean needsSfu = Boolean.getBoolean("mmr.grid") || Boolean.getBoolean("mmr.social")
+                || Boolean.getBoolean("mmr.screen.web");
         var process = new ProcessBuilder(Path.of(".tools/bin/mmr-direct-test.exe").toAbsolutePath().toString());
         var key = new byte[32];
         new java.security.SecureRandom().nextBytes(key);
@@ -263,7 +273,6 @@ class PersonalMediaInteropTest {
         } finally {
             for (var child : children) {
                 var helpers = child.descendants().toList();
-                helpers.forEach(ProcessHandle::destroy);
                 child.destroyForcibly().waitFor(3, TimeUnit.SECONDS);
                 for (var helper : helpers) {
                     if (helper.isAlive()) helper.destroyForcibly();
@@ -378,6 +387,20 @@ class PersonalMediaInteropTest {
                     await("grid " + layer, () -> box.receivedFrames() > before + 5);
                     System.out.println("Grid " + layer + " " + a.video().latestStats());
                 }
+                return;
+            }
+            if (Boolean.getBoolean("mmr.screen.web")) {
+                var room = a.create(new CreateRoomParams("Screen", "", 0, false, "MEETING")).get(10, TimeUnit.SECONDS);
+                a.join(false, false).get(10, TimeUnit.SECONDS);
+                a.video().publishPreparedCamera().get(5, TimeUnit.SECONDS);
+                browser(httpPort, wss.getPort(), room.roomId(), room.joinCode(), "B");
+                await("first viewer joined", () -> rooms.participantCount() == 2);
+                browser(httpPort, wss.getPort(), room.roomId(), room.joinCode(), "C");
+                await("web joined", () -> rooms.participantCount() == 3);
+                a.video().startInput(Camera::new).get(12, TimeUnit.SECONDS);
+                await("camera before screen", () -> Collections.frequency(reports, "playing VIDEO") == 2);
+                a.video().screen().toggleInput(Camera::new).get(10, TimeUnit.SECONDS);
+                await("web screen", () -> Collections.frequency(reports, "playing SCREEN") == 2);
                 return;
             }
             var preview = a.create(new CreateRoomParams("Pair", "", 2, false, "PERSONAL")).get(10, TimeUnit.SECONDS);

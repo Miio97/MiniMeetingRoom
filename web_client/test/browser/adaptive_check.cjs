@@ -9,7 +9,7 @@ let tick,
   rtt = 0.1,
   last;
 const context = {
-  window: {},
+  window: { addEventListener() {} },
   Date: { now: () => clock },
   setInterval: (fn) => ((tick = fn), 1),
   clearInterval: () => {},
@@ -163,6 +163,37 @@ const pc = {
     [false, false, true],
   );
   stopOrdered();
+  // ICE can be connected and RTT healthy even when the requested screen RID
+  // has not delivered a single decodable frame.
+  const choices = [];
+  let framesDecoded = 0;
+  const receiver = {
+    connectionState: "connected",
+    getStats: async () => [
+      { type: "candidate-pair", nominated: true, state: "succeeded", currentRoundTripTime: .08 },
+      { type: "inbound-rtp", kind: "video", id: "screen", framesDecoded,
+        packetsLost: 0, packetsReceived: 0 },
+    ],
+  };
+  const stopScreen = context.window.mmrReceiveQuality(
+    receiver, "high", async (layer) => choices.push(layer), true,
+  );
+  const advance = async (count) => {
+    for (let i = 0; i < count; i++) {
+      clock += 2000;
+      await tick();
+    }
+  };
+  await advance(3);
+  assert.deepEqual(choices, ["low"], "Recover a screen missing its first frame");
+  await advance(2);
+  assert.deepEqual(choices, ["low"], "Avoid a retry storm");
+  framesDecoded = 1;
+  await advance(6);
+  assert.deepEqual(choices, ["low", "high"], "Restore HD after a healthy start");
+  await advance(6);
+  assert.deepEqual(choices, ["low", "high"], "A static slide is not a missing first frame");
+  stopScreen();
   console.log(
     "PASS adaptive video reduces bitrate under loss and recovers with hysteresis",
   );

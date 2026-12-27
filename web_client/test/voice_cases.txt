@@ -1,0 +1,83 @@
+name|1|Hiếu|Hiếu ơi, nghe thấy mình không
+name|1|Hiếu|Híu ơi, em chưa bật chia sẻ màng hình
+name|1|Hiếu|Hiều ơi
+name|1|Nguyễn Văn Hiếu|Híu ơi mở mic nhé
+name|1|HieuHoc|hiếu học ơi
+name|1|Học; Khoa, Bắp|Bắp ơi
+name|1|An|An ơi
+name|1|Vy|Mời Vy phát biểu
+name|1|Khoa|Kha ơi
+name|1|Trung|Chung ơi
+name|1|Dũng|Giũng ơi
+name|1|Sơn|Xơn ơi
+name|1|Minh Anh|Minh Anh gửi lại nhé
+name|1|Hoàng|Hoàn ơi bạn nghe được không
+name|1|Quỳnh|Mời Quỳn trình bày
+name|1|Phương|Phương ơi
+name|1|Minh|Minh ơi
+name|1|Hiếu|Mời bạn hiểu phát biểu
+name|1|Hiếu|Mời anh Híu phát biểu
+name|1|Hiếu|Hiếu bật mic lên
+name|1|HieuHoc|HieuHoc vừa vào
+name|1|Vy|Mời chị Vy nói
+name|0|Minh|Mình mở mic rồi
+name|0|Minh|Mình có thấy
+name|0|Hiếu|Hiểu cho mình nhé
+name|0|Khoa|Khoang hành lý
+name|0|An|An toàn thông tin
+name|0|An|Bạn ăn cơm chưa
+name|0|Vy|Vì sao chưa vào
+name|0|Hiếu|Tôi hiểu rồi
+name|0|Hiếu|Híu đang họp
+name|0|Hiếu|Diệu ơi
+name|0|Hiếu|Hòa ơi
+name|0|Minh|Mình sẽ trình bày
+name|0|Anh|Anh em nghe rõ không
+name|0|Khoa|Từ khóa đăng nhập
+name|0|Trung|Chung một nhóm
+name|0|An|Lan ơi
+name|0|Nguyễn Văn Hiếu|Tôi chưa hiểu câu hỏi
+name|0|Minh Anh|Mình đang làm bài với anh ấy
+name|0|Vy|My ơi
+name|0|Học|Hôm nay học gì
+name|0|Tuấn|Tuần sau họp nhé
+remote|1|-|Híu ơi, em chưa bật chia sẻ màng hình
+remote|1|-|Em chưa thấy màn hìn
+remote|1|-|Không nhìn thấy màn hình của bạn
+remote|1|-|Mình chưa xem được màn hình
+remote|1|-|Không thấy được màng hình
+remote|1|-|Bạn bật chia sẻ đi
+remote|1|-|Chưa share
+remote|1|-|Khoa share screen đi
+remote|1|-|Bạn chia sẽ màn hình giúp mình nhé
+remote|1|-|Chưa thấy màn hinh
+remote|1|-|Em không thấy màn hình
+remote|1|-|Dũng ơi, em chưa thấy màn hình
+remote|0|-|Mình đã bật chia sẻ màn hình
+remote|0|-|Đừng chia sẻ màn hình
+remote|0|-|Không nên bật chia sẻ
+remote|0|-|Ngừng chia sẻ màn hình
+remote|0|-|Đã thấy màn hình rồi
+remote|0|-|Mình đang chia sẻ màn hình
+remote|0|-|Không cần chia sẻ màn hình
+remote|0|-|Tắt chia sẻ màn hình đi
+remote|0|-|Đừng bật chia sẻ
+remote|0|-|Em chưa thấy màn hình à thấy rồi
+remote|0|-|Chưa thấy bài tập
+remote|0|-|Giải thích chức năng chia sẻ màn hình
+remote|0|-|Mọi người nhìn lên màn hình nhé
+remote|0|-|Mình sẽ chia sẻ màn hình
+remote|0|-|Tôi không chia sẻ màn hình
+remote|0|-|Chưa bật mic
+own|1|-|Mọi người nhìn lên màn hình
+own|1|-|Các bạn có thấy màn hình của mình không
+own|1|-|Mình sẽ chia sẻ màng hình
+own|1|-|Cả lớp nhìn vào màn hìn
+own|1|-|Tôi share màn hình nhé
+own|1|-|Mọi người xem được màn hình chưa
+own|0|-|Mình chưa thấy màn hình
+own|0|-|Tôi không chia sẻ màn hình
+own|0|-|Không cần nhìn lên màn hình
+own|0|-|Chưa thấy màn hình
+own|0|-|Các bạn tắt màn hình đi
+own|0|-|Mình đang xem màn hình

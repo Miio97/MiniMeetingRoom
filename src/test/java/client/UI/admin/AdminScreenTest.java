@@ -231,6 +231,65 @@ class AdminScreenTest {
     }
 
     @Test
+    void liveLoadComparesAgainstTheLastSampleBeforeJoiningOrLeaving() throws Exception {
+        FxTestSupport.start();
+        fx(() -> {
+            var screen = new AdminScreen((action, body) -> new CompletableFuture<>(),
+                    new JsonObject(), "Admin", () -> {});
+            var scene = new Scene(screen, 1280, 800);
+            scene.getStylesheets().add(getClass().getResource("/styles/app.css").toExternalForm());
+            screen.getStyleClass().add("light-mode");
+            screen.applyCss();
+            screen.layout();
+            try {
+                var sample = JsonParser.parseString("""
+                    {"meeting":1,"hosts":{"sfu-01":{"online":true,"time":1000,"cpu":12,"ram":50,
+                    "ramGb":2,"disk":30,"up":1,"down":2}}}
+                    """).getAsJsonObject();
+                var sfu = sample.getAsJsonObject("hosts").getAsJsonObject("sfu-01");
+                java.util.function.Predicate<String> shows = text -> screen.lookupAll(".label").stream()
+                        .anyMatch(n -> n instanceof Label l && l.getText().contains(text));
+                screen.update(sample.deepCopy());
+                assertFalse(shows.test("điểm %"));
+                sample.addProperty("meeting", 2);
+                screen.update(sample.deepCopy());
+                assertTrue(shows.test("1 → 2 người (+1)"));
+                assertTrue(shows.test("Chờ mẫu mới"));
+                sfu.addProperty("time", 6000);
+                sfu.addProperty("cpu", 16);
+                sfu.addProperty("ram", 51);
+                sfu.addProperty("up", 3.5);
+                screen.update(sample.deepCopy());
+                assertTrue(shows.test("+4.00 điểm %"));
+                assertTrue(shows.test("+20.48 MiB"));
+                assertTrue(shows.test("+2.50 Mbps"));
+                assertTrue(shows.test("Không đổi"));
+                sfu.addProperty("time", 11000);
+                sfu.addProperty("up", 4);
+                screen.update(sample.deepCopy());
+                assertTrue(shows.test("+3.00 Mbps"));
+                sample.addProperty("meeting", 1);
+                sfu.addProperty("time", 16000);
+                sfu.addProperty("up", 1.5);
+                screen.update(sample.deepCopy());
+                assertTrue(shows.test("2 → 1 người (-1)"));
+                assertTrue(shows.test("-2.50 Mbps"));
+                button(screen, "Lấy mốc").fire();
+                assertTrue(shows.test("Chờ mẫu mới"));
+                sfu.addProperty("online", false);
+                screen.update(sample.deepCopy());
+                sfu.addProperty("online", true);
+                sfu.addProperty("time", 41000);
+                screen.update(sample);
+                assertFalse(shows.test("điểm %"));
+            } finally {
+                screen.dispose();
+            }
+            return null;
+        });
+    }
+
+    @Test
     void overviewFitsFourStatsOnDesktopAndReflowsOnResize() throws Exception {
         FxTestSupport.start();
         var overview = JsonParser.parseString("""
@@ -310,6 +369,21 @@ class AdminScreenTest {
                         FxTestSupport.snapshot(screen, "target/admin-overview-collapsed.png");
                         toggle.fire();
                     }
+                }
+                if (Boolean.getBoolean("mmr.snapshot")) {
+                    var joined = overview.deepCopy();
+                    joined.addProperty("meeting", 1);
+                    joined.addProperty("activeRooms", 1);
+                    var host = joined.getAsJsonObject("hosts").getAsJsonObject("sfu-01");
+                    host.addProperty("assigned", 1);
+                    host.addProperty("cpu", 18.2);
+                    host.addProperty("up", 37.8);
+                    host.addProperty("down", 24.5);
+                    screen.update(joined);
+                    screen.resize(1440, 960);
+                    screen.applyCss();
+                    screen.layout();
+                    FxTestSupport.snapshot(screen, "target/admin-load-change.png");
                 }
                 screen.getStyleClass().remove("light-mode");
                 screen.applyCss();

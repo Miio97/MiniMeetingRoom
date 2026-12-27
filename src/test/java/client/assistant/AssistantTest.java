@@ -6,6 +6,23 @@ import static org.junit.jupiter.api.Assertions.*;
 import static client.assistant.Assistant.Action.*;
 
 class AssistantTest {
+    @Test void voiceExamples() throws Exception {
+        var cases = java.nio.file.Files.readAllLines(java.nio.file.Path.of("web_client/test/voice_cases.txt"));
+        int missed = 0, falseAlerts = 0;
+        for (var row : cases) {
+            var fields = row.split("[|]");
+            boolean actual = fields[0].equals("name")
+                    ? Assistant.spokenName(fields[3], fields[2])
+                    : Assistant.spokenShare(fields[3], fields[0].equals("own"));
+            if (actual != fields[1].equals("1")) {
+                if (actual) falseAlerts++;
+                else missed++;
+                System.out.println("Mismatch: " + row);
+            }
+        }
+        assertEquals(0, missed + falseAlerts, "missed=" + missed + " falseAlerts=" + falseAlerts);
+    }
+
     private final Assistant state = new Assistant();
     private Assistant.Action frame(int t, boolean palm, boolean raised) {
         return state.update(new Assistant.Frame(t, true, palm), true, 10, true, raised);

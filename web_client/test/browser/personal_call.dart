@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop';
 
+import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 import 'package:minimeeting_web/core/api_client.dart';
 import 'package:minimeeting_web/platform/platform_web.dart';
@@ -41,8 +42,11 @@ Future<void> main() async {
       'boardViewVersion': 0,
     });
     final info = joined['join']['room'];
-    if (info['roomType'] != 'PERSONAL') throw StateError('Missing room type');
-    media.personalRoom(true, true, false);
+    final personal = info['roomType'] == 'PERSONAL';
+    if (!personal && info['roomType'] != 'MEETING') {
+      throw StateError('Unexpected room type');
+    }
+    media.personalRoom(personal, true, false);
     var version = -1;
     void sources(JsonMap body) {
       if (body['revision'] <= version) return;
@@ -58,13 +62,37 @@ Future<void> main() async {
       if (type == 'MEDIA_SOURCES') sources(e['body']);
     });
     sources(await signal.request('MEDIA_WATCH', {}));
-    await media.toggle('VIDEO');
-    await media.toggle('AUDIO');
+    if (personal) {
+      await media.toggle('VIDEO');
+      await media.toggle('AUDIO');
+    } else {
+      runApp(Directionality(
+        textDirection: TextDirection.ltr,
+        child: ListenableBuilder(
+          listenable: media,
+          builder: (_, _) {
+            final screen = media.feeds.where((f) => f.kind == 'SCREEN').firstOrNull;
+            return screen == null
+                ? const SizedBox.shrink()
+                : mediaView(screen, key: const ValueKey('main-screen-video'));
+          },
+        ),
+      ));
+    }
     final seen = <String>{};
     for (int i = 0; i < 350; i++) {
       for (final feed in media.feeds.where((f) => !f.local)) {
         final stream = feed.stream as web.MediaStream;
         final id = feed.kind + stream.id;
+        if (!personal && feed.kind == 'SCREEN') {
+          final video = web.document.querySelector('video[data-meeting-media^="SCREEN-"]')
+              as web.HTMLVideoElement?;
+          if (video != null && video.srcObject == stream && !video.paused &&
+              video.videoWidth > 0 && video.currentTime > .1 && seen.add(id)) {
+            await report('playing SCREEN');
+          }
+          continue;
+        }
         if (!seen.add(id)) continue;
         final element = web.HTMLVideoElement()
           ..muted = true

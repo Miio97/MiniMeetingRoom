@@ -415,7 +415,10 @@ FILES_DELTA mang metadata thêm/sửa và khóa bị xóa; người gửi ngắt
 Client cập nhật danh sách trong RAM, chỉ lấy snapshot khi vào lại phòng, kết nối lại hoặc lệch phiên bản.
 Byte của tệp vẫn đi qua cơ chế tải tương ứng.
 
+Trang đầu nhúng trình khởi động Flutter để tải CanvasKit song song với Dart và các tệp JavaScript của phòng. Các hàm JavaScript phải sẵn sàng trước khi chạy ứng dụng. Khi kiểm tra với bộ nhớ đệm trống, đo đến sự kiện `flutter-first-frame`. Xem Network để xác nhận phông Noto Sans chỉ tải một lần và chưa có `assistant-assets/` ở màn hình đăng nhập và sảnh. Vào phòng, bật nhận diện cùng nhắc gọi tên, kiểm tra `vosk.js` và `model.tar.gz` mỗi tệp chỉ tải một lần.
+
 Tài nguyên Flutter Web được phục vụ dưới `/_build/<hash>/...`, cache HTTP dài hạn theo bản build.
+Khi dùng Caddy, [chuẩn bị bản nén tĩnh](deployment/README.md#web-qua-caddy-trên-vps-backend) trước khi chuyển phiên bản.
 HTML, bootstrap, version và service worker dùng no-cache cùng ETag để kiểm tra lại;
 API và dữ liệu riêng tư giữ no-store. Hash được tính một lần cho mỗi tiến trình server:
 hãy build xong Flutter Web rồi khởi động lại server, và giữ nguyên thư mục build trong lúc phục vụ bản đó.

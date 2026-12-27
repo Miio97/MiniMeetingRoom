@@ -142,10 +142,12 @@ public final class MeetingAssistant extends VBox implements AutoCloseable {
     private boolean checkText(boolean own, String line, long id) {
         if (closed) return false;
         long time = now();
-        boolean mention = !own && enabled("names") && Assistant.named(line,
-                manager.user() + "," + manager.username() + "," + prefs.get("aliases", ""));
+        String names = manager.user() + "," + manager.username() + "," + prefs.get("aliases", "");
+        boolean mention = !own && enabled("names") &&
+                (id == 0 ? Assistant.spokenName(line, names) : Assistant.named(line, names));
         if (enabled("share") && !video.screen().sharingNow() && !video.screen().requestedProperty().get()
-                && Assistant.shareCue(line, own) && (lastShare == 0 || time - lastShare >= 30000)) {
+                && (id == 0 ? Assistant.spokenShare(line, own) : Assistant.shareCue(line, own))
+                && (lastShare == 0 || time - lastShare >= 30000)) {
             lastShare = time;
             manager.assistantNotice(manager.room().name(), "Chưa chia sẻ màn hình · Chọn nguồn", false, () -> {
                 if (!closed && !video.screen().sharingNow() && !video.screen().requestedProperty().get()) share.run();
@@ -248,8 +250,8 @@ public final class MeetingAssistant extends VBox implements AutoCloseable {
     public void manual() { state.manual(); }
 
     private void voice() {
-        boolean remote = enabled("names"), mic = enabled("share");
-        boolean on = prefs.getBoolean("voice", false) && (remote || mic);
+        boolean mic = enabled("share"), remote = enabled("names") || mic;
+        boolean on = prefs.getBoolean("voice", false) && remote;
         if (!on) failed = false;
         if (on && !failed && speech == null && LocalSpeech.installed()) {
             speech = new LocalSpeech((own, line) -> Platform.runLater(() -> {
